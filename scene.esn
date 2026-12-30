@@ -62,31 +62,6 @@ input thumbs: Image = "__world__/thumbs.png";
 // Fixed 8-char label slots (slots 0..54).
 input labels: Rows<Int> = text "STUDIO  PARAMS  GRAPH   PAUSE   PLAY    RESET   DOCK    OVER    FPS     MS      ON      OFF     STATE   OUT     NO PARAMNO NODESF12 HIDENODES   NEBULA  DAG     RADIAL  GRID    FIT     SNAP    PURE    IN      INSPECT NO NODE KERNEL  TIMING  PORTS   LINKS   SOUL    NOIR    BLENDER MONO    ALPHA   UPFLOW  ADD NODEPREVIEW DELETE  WIRE    UNWIRE  RO CAPS UNDO    REDO    ALL     SEARCH  THUMBS  PROBE   LAYOUT  ADD     EDIT    PIE     PROTO   ";
 
-// Creation Protocol JSON command templates.
-input tpl_id: Rows<Int> = text "{\"id\":";
-input tpl_pause: Rows<Int> = text ",\"op\":\"pause\"}";
-input tpl_reset: Rows<Int> = text ",\"op\":\"reset\"}";
-input tpl_reset_n: Rows<Int> = text ",\"op\":\"reset\",\"node\":\"";
-input tpl_param: Rows<Int> = text ",\"op\":\"param\",\"name\":\"";
-input tpl_val: Rows<Int> = text "\",\"value\":";
-input tpl_true: Rows<Int> = text "true}";
-input tpl_false: Rows<Int> = text "false}";
-input tpl_del_a: Rows<Int> = text ",\"op\":\"compose\",\"edits\":[{\"node\":\"";
-input tpl_del_b: Rows<Int> = text "\",\"text\":null}]}";
-input tpl_mem_a: Rows<Int> = text "\",\"member\":\"";
-input tpl_mem_t: Rows<Int> = text "\",\"text\":\"";
-input tpl_end_e: Rows<Int> = text ";\"}]}";
-input tpl_prev_a: Rows<Int> = text ",\"op\":\"preview\",\"node\":\"";
-input tpl_add_a: Rows<Int> = text ",\"op\":\"compose\",\"edits\":[{\"text\":\"node n_";
-input tpl_dom_img: Rows<Int> = text "domain = window(); ";
-input tpl_dom_row: Rows<Int> = text "domain = 1; ";
-input tpl_add_end: Rows<Int> = text "\"}]}";
-input tpl_undo: Rows<Int> = text ",\"op\":\"undo\"}";
-input tpl_redo: Rows<Int> = text ",\"op\":\"redo\"}";
-input tpl_thumbs: Rows<Int> = text ",\"op\":\"thumbs\",\"enabled\":";
-input tpl_save: Rows<Int> = text ",\"op\":\"save\"}";
-input tpl_revert: Rows<Int> = text ",\"op\":\"revert\"}";
-
 // Frame-0 GPU Atlas Bakes (TrueType font + monochrome SDF icons + 7 static data-type previews -> 0.00 ms steady-state!).
 node ascii: studio.ascii_codes@1 { domain = 95; }
 node ttf: font "assets/CascadiaMono.ttf" { codes <- ascii.result; }
@@ -273,7 +248,7 @@ node blur_v: studio.blur_v@1 {
     domain = size(blur_h);
 }
 
-// Stage input/viewport/cursor router (7 slots: ptr, kbd, vx, vy, vw, vh, cursor) & JSON command emitter.
+// Stage input/viewport/cursor router (7 slots: ptr, kbd, vx, vy, vw, vh, cursor) & typed Creation Protocol emitter.
 node route: studio.route@1 {
     ui <- ui_state.result;
     domain = 7;
@@ -285,38 +260,7 @@ node cmd: studio.command@1 {
     nodes <- raw_nodes;
     ports <- ports;
     kernels <- kernels;
-    tpl_id <- tpl_id;
-    tpl_pause <- tpl_pause;
-    tpl_reset <- tpl_reset;
-    tpl_reset_n <- tpl_reset_n;
-    tpl_param <- tpl_param;
-    tpl_val <- tpl_val;
-    tpl_true <- tpl_true;
-    tpl_false <- tpl_false;
-    tpl_del_a <- tpl_del_a;
-    tpl_del_b <- tpl_del_b;
-    tpl_mem_a <- tpl_mem_a;
-    tpl_mem_t <- tpl_mem_t;
-    tpl_end_e <- tpl_end_e;
-    tpl_prev_a <- tpl_prev_a;
-    tpl_add_a <- tpl_add_a;
-    tpl_dom_img <- tpl_dom_img;
-    tpl_dom_row <- tpl_dom_row;
-    tpl_add_end <- tpl_add_end;
-    tpl_undo <- tpl_undo;
-    tpl_redo <- tpl_redo;
-    tpl_thumbs <- tpl_thumbs;
-    tpl_save <- tpl_save;
-    tpl_revert <- tpl_revert;
-    domain = 640;
-}
-
-node empty_proto_tx: Rows<Int> { domain = 640; value = 0; }
-node proto_tx: studio.proto_tx_latch@1 {
-    prev <~ proto_tx.result from empty_proto_tx.result;
-    cmd <- cmd.result;
-    ui <- ui_state.result;
-    domain = 640;
+    domain = 1;
 }
 
 node ui_cards: studio.ui_cards_emit@1 {
@@ -373,7 +317,6 @@ node prims_b0: studio.emit_pane_b@1 {
     timings <- timings;
     ports <- ports;
     proto_log <- proto_log;
-    proto_tx <- proto_tx.result;
     reply <- reply;
     widgets <- ui_widgets.result;
     cards <- ui_cards.result;
@@ -391,7 +334,6 @@ node prims_b1: studio.emit_pane_b@1 {
     timings <- timings;
     ports <- ports;
     proto_log <- proto_log;
-    proto_tx <- proto_tx.result;
     reply <- reply;
     widgets <- ui_widgets.result;
     cards <- ui_cards.result;
@@ -409,7 +351,6 @@ node prims_b2: studio.emit_pane_b@1 {
     timings <- timings;
     ports <- ports;
     proto_log <- proto_log;
-    proto_tx <- proto_tx.result;
     reply <- reply;
     widgets <- ui_widgets.result;
     cards <- ui_cards.result;
@@ -509,7 +450,6 @@ node view: studio.view@1 {
     labels <- labels;
     swatches <- swatches;
     proto_log <- proto_log;
-    proto_tx <- proto_tx.result;
     reply <- reply;
     workspace <- workspace.result;
     ui <- ui_state.result;

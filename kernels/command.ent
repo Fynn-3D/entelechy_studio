@@ -1,238 +1,224 @@
-// Pure-Kernel Creation Protocol JSON command generator (`domain = 640`).
-// Emits standard JSON protocol lines for:
-//   1/2/3 = scene param (Float / Int / Bool), 4 = pause, 5 = reset all,
-//   6 = reset node, 7 = compose delete node, 8 = compose wire port,
-//   9 = compose unwire port, 10 = non-destructive live preview node toggle,
-//   11 = compose smart add node (auto-wires up to 6 inputs + emits `@domain`!),
-//   12 = atomic undo, 13 = atomic redo,
-//   14 = compose node-local scalar/bool param edit,
-//   15 = compose node-local Vec3/Vec4 RGBA edit,
-//   16 = toggle thumbnails, 17 = save, 18 = revert, 19 = scene RGBA edit,
-//   20 = PROTO panel quick-op chip (0=status,1=graph,2=kernels,3=document list,4=history,5=prove,6=trace,7=evaluate),
-//   21 = PROTO panel custom live console command (raw JSON or shorthand op auto-wrap)!
+// Pure Typed Creation Protocol Request Emitter (`domain = 1`, ZERO JSON templates!).
+// Emits structured `Rows<ProtoCmd>` directly to the Host's `to protocol` device:
+//   - 1/2/3/19 = scene `param` (Float / Int / Bool / Vec3 RGB / Vec4 RGBA)
+//   - 4 = `pause`, 5/6 = `reset` (all / single node), 10 = `preview`, 12/13 = `undo`/`redo`
+//   - 16 = `thumbs`, 17 = `save`, 18 = `revert`
+//   - 7/8/9/11/14/15 = `compose` (delete / wire / unwire / add node / node-local param)
+//   - 20 = PROTO panel quick-op chips (status, graph, kernels, document list, history, prove, trace, evaluate)
+//   - 21 = PROTO panel custom console command (`raw` passthrough)
 use "text.entpkg";
 use "types.ent";
 
-fn str_len16(s: [Int; 16]) -> Int {
+/// Native typed Creation Protocol request emitted `to protocol` (`domain = 1`).
+/// Field names match standard Creation Protocol keys (`docs/PROTOCOL.md`).
+struct ProtoCmd {
+    id: Int;
+    op: [Int; 16];
+    name: [Int; 24];
+    node: [Int; 20];
+    member: [Int; 24];
+    kernel: [Int; 24];
+    text: [Int; 96];
+    raw: [Int; 64];
+    value_kind: Int;
+    value: Float;
+    vec: Vec4;
+    enabled: Bool;
+    clear: Bool;
+    list: Bool;
+}
+
+fn len16(s: [Int; 16]) -> Int {
     return loop 16 with acc = 0 {
-        let ch = s[index()];
-        if ch != 0 && acc == index() { acc + 1 } else { acc }
+        if s[index()] != 0 && acc == index() { acc + 1 } else { acc }
     };
 }
 
-fn str_len20(s: [Int; 20]) -> Int {
+fn len20(s: [Int; 20]) -> Int {
     return loop 20 with acc = 0 {
-        let ch = s[index()];
-        if ch != 0 && acc == index() { acc + 1 } else { acc }
+        if s[index()] != 0 && acc == index() { acc + 1 } else { acc }
     };
 }
 
-fn str_len24(s: [Int; 24]) -> Int {
+fn len24(s: [Int; 24]) -> Int {
     return loop 24 with acc = 0 {
-        let ch = s[index()];
-        if ch != 0 && acc == index() { acc + 1 } else { acc }
+        if s[index()] != 0 && acc == index() { acc + 1 } else { acc }
     };
 }
 
-fn str_len32(s: [Int; 32]) -> Int {
+fn len32(s: [Int; 32]) -> Int {
     return loop 32 with acc = 0 {
-        let ch = s[index()];
-        if ch != 0 && acc == index() { acc + 1 } else { acc }
+        if s[index()] != 0 && acc == index() { acc + 1 } else { acc }
     };
 }
 
-/// Character at offset `k` within `<in_name> <- <src_node>.<out_name>; `
-fn wire_clause_char(in_name: [Int; 16], src_node: [Int; 20], out_name: [Int; 16], k: Int) -> Int {
-    let l_in = str_len16(in_name);
-    let l_sn = str_len20(src_node);
-    let l_on = str_len16(out_name);
-    if k < l_in { return in_name[clamp(k, 0, 15)]; }
-    let k1 = k - l_in;
-    if k1 == 0 { return 32; } // ' '
-    if k1 == 1 { return 60; } // '<'
-    if k1 == 2 { return 45; } // '-'
-    if k1 == 3 { return 32; } // ' '
-    let k2 = k1 - 4;
-    if k2 < l_sn { return src_node[clamp(k2, 0, 19)]; }
-    let k3 = k2 - l_sn;
-    if k3 == 0 { return 46; } // '.'
-    let k4 = k3 - 1;
-    if k4 < l_on { return out_name[clamp(k4, 0, 15)]; }
-    let k5 = k4 - l_on;
-    return if k5 == 0 { 59 } else { 32 }; // "; "
+fn widen16_24(a: [Int; 16]) -> [Int; 24] {
+    var out = [0; 24];
+    loop 16 { out[index()] = a[index()]; }
+    return out;
 }
 
-/// Character at offset `k` within `domain = <expr>; ` (length = 9 + len(expr) + 2).
-fn domain_clause_char(expr: [Int; 32], k: Int) -> Int {
-    let pre = [100, 111, 109, 97, 105, 110, 32, 61, 32]; // "domain = "
-    if k < 9 { return pre[clamp(k, 0, 8)]; }
-    let l_e = str_len32(expr);
-    let k1 = k - 9;
-    if k1 < l_e { return expr[clamp(k1, 0, 31)]; }
-    let k2 = k1 - l_e;
-    return if k2 == 0 { 59 } else { 32 }; // "; "
-}
-
-/// Character at offset `k` within `vec3(r, g, b)` (2 decimals each).
-fn vec3_lit_len(v: Vec3) -> Int {
-    return 5 + number_width(v.x, 2) + 2 + number_width(v.y, 2) + 2 + number_width(v.z, 2) + 1;
-}
-
-fn vec3_lit_char(v: Vec3, k: Int) -> Int {
-    let pre = [118, 101, 99, 51, 40]; // "vec3("
-    if k < 5 { return pre[clamp(k, 0, 4)]; }
+/// Pure 1-word character evaluator for `.esn` `vec3(...)` / `vec4(...)` literals (zero large SSA merges).
+fn vec_lit_ch(v: Vec4, is_v4: Bool, k: Int) -> Int {
+    if k == 0 { return 118; } // 'v'
+    if k == 1 { return 101; } // 'e'
+    if k == 2 { return 99; }  // 'c'
+    if k == 3 { return if is_v4 { 52 } else { 51 }; } // '4' / '3'
+    if k == 4 { return 40; }  // '('
     let k1 = k - 5;
     let wx = number_width(v.x, 2);
     if k1 < wx { return number_code(v.x, 2, k1); }
     let k2 = k1 - wx;
-    if k2 == 0 { return 44; } // ','
-    if k2 == 1 { return 32; } // ' '
+    if k2 == 0 { return 44; }
+    if k2 == 1 { return 32; }
     let k3 = k2 - 2;
     let wy = number_width(v.y, 2);
     if k3 < wy { return number_code(v.y, 2, k3); }
     let k4 = k3 - wy;
-    if k4 == 0 { return 44; } // ','
-    if k4 == 1 { return 32; } // ' '
-    let k5 = k4 - 2;
-    let wz = number_width(v.z, 2);
-    if k5 < wz { return number_code(v.z, 2, k5); }
-    return 41; // ')'
-}
-
-/// Character at offset `k` within `vec4(r, g, b, a)` (2 decimals each).
-fn vec4_lit_len(v: Vec4) -> Int {
-    return 5 + number_width(v.x, 2) + 2 + number_width(v.y, 2) + 2 + number_width(v.z, 2) + 2 + number_width(v.w, 2) + 1;
-}
-
-fn vec4_lit_char(v: Vec4, k: Int) -> Int {
-    let pre = [118, 101, 99, 52, 40]; // "vec4("
-    if k < 5 { return pre[clamp(k, 0, 4)]; }
-    let k1 = k - 5;
-    let wx = number_width(v.x, 2);
-    if k1 < wx { return number_code(v.x, 2, k1); }
-    let k2 = k1 - wx;
-    if k2 == 0 { return 44; } // ','
-    if k2 == 1 { return 32; } // ' '
-    let k3 = k2 - 2;
-    let wy = number_width(v.y, 2);
-    if k3 < wy { return number_code(v.y, 2, k3); }
-    let k4 = k3 - wy;
-    if k4 == 0 { return 44; } // ','
-    if k4 == 1 { return 32; } // ' '
+    if k4 == 0 { return 44; }
+    if k4 == 1 { return 32; }
     let k5 = k4 - 2;
     let wz = number_width(v.z, 2);
     if k5 < wz { return number_code(v.z, 2, k5); }
     let k6 = k5 - wz;
-    if k6 == 0 { return 44; } // ','
-    if k6 == 1 { return 32; } // ' '
+    if !is_v4 { return if k6 == 0 { 41 } else if k6 == 1 { 59 } else { 0 }; } // ");"
+    if k6 == 0 { return 44; }
+    if k6 == 1 { return 32; }
     let k7 = k6 - 2;
     let ww = number_width(v.w, 2);
     if k7 < ww { return number_code(v.w, 2, k7); }
-    return 41; // ')'
+    let k8 = k7 - ww;
+    return if k8 == 0 { 41 } else if k8 == 1 { 59 } else { 0 };
 }
 
-/// Character at offset `k` within JSON array `[r,g,b]` or `[r,g,b,a]` (2 decimals each).
-fn json_vec_len(v: Vec4, is_rgba: Bool) -> Int {
-    let base = 1 + number_width(v.x, 2) + 1 + number_width(v.y, 2) + 1 + number_width(v.z, 2);
-    return if is_rgba { base + 1 + number_width(v.w, 2) + 1 } else { base + 1 };
-}
+/// Pure 1-word character evaluator for `.esn` `compose` source snippets (`wire`, `add node`, `node param`).
+fn compose_esn_ch(
+    u: UiState,
+    params: Rows<ParamRow>,
+    nodes: Rows<RawNodeRow>,
+    ports: Rows<PortRow>,
+    kernels: Rows<KernelRow>,
+    k: Int
+) -> Int {
+    // 8: `<in> <- <src>.<out>;`
+    if u.cmd_kind == 8 {
+        if u.cmd_param < 0 || u.cmd_param >= size(ports) || u.cmd_aux < 0 || u.cmd_aux >= size(ports) { return 0; }
+        let pin = at(ports, u.cmd_param);
+        let pout = at(ports, u.cmd_aux);
+        if pout.node < 0 || pout.node >= size(nodes) { return 0; }
+        let nsrc = at(nodes, pout.node);
+        let li = len16(pin.name);
+        if k < li { return pin.name[k]; }
+        let k1 = k - li;
+        if k1 == 0 || k1 == 3 { return 32; }
+        if k1 == 1 { return 60; } // '<'
+        if k1 == 2 { return 45; } // '-'
+        let k2 = k1 - 4;
+        let ls = len20(nsrc.id);
+        if k2 < ls { return nsrc.id[k2]; }
+        let k3 = k2 - ls;
+        if k3 == 0 { return 46; } // '.'
+        let k4 = k3 - 1;
+        let lo = len16(pout.name);
+        if k4 < lo { return pout.name[k4]; }
+        return if k4 == lo { 59 } else { 0 }; // ';'
+    }
 
-fn json_vec_char(v: Vec4, is_rgba: Bool, k: Int) -> Int {
-    if k == 0 { return 91; } // '['
-    let k1 = k - 1;
-    let wx = number_width(v.x, 2);
-    if k1 < wx { return number_code(v.x, 2, k1); }
-    let k2 = k1 - wx;
-    if k2 == 0 { return 44; } // ','
-    let k3 = k2 - 1;
-    let wy = number_width(v.y, 2);
-    if k3 < wy { return number_code(v.y, 2, k3); }
-    let k4 = k3 - wy;
-    if k4 == 0 { return 44; } // ','
-    let k5 = k4 - 1;
-    let wz = number_width(v.z, 2);
-    if k5 < wz { return number_code(v.z, 2, k5); }
-    let k6 = k5 - wz;
-    if !is_rgba {
-        return 93; // ']'
-    }
-    if k6 == 0 { return 44; } // ','
-    let k7 = k6 - 1;
-    let ww = number_width(v.w, 2);
-    if k7 < ww { return number_code(v.w, 2, k7); }
-    return 93; // ']'
-}
-
-/// Emits fixed ASCII suffix `,"op":"<op>"}` or `,"op":"document","list":true}` for PROTO quick ops 0..4,7.
-fn quick_op_simple_char(op_id: Int, k: Int) -> Int {
-    // 0: ,"op":"status"} (15)
-    if op_id == 0 {
-        let a = [44, 34, 111, 112, 34, 58, 34, 115, 116, 97, 116, 117, 115, 34, 125];
-        return if k >= 0 && k < 15 { a[clamp(k, 0, 14)] } else { 0 };
-    }
-    // 1: ,"op":"graph"} (14)
-    if op_id == 1 {
-        let a = [44, 34, 111, 112, 34, 58, 34, 103, 114, 97, 112, 104, 34, 125];
-        return if k >= 0 && k < 14 { a[clamp(k, 0, 13)] } else { 0 };
-    }
-    // 2: ,"op":"kernels"} (16)
-    if op_id == 2 {
-        let a = [44, 34, 111, 112, 34, 58, 34, 107, 101, 114, 110, 101, 108, 115, 34, 125];
-        return if k >= 0 && k < 16 { a[clamp(k, 0, 15)] } else { 0 };
-    }
-    // 3: ,"op":"document","list":true} (29)
-    if op_id == 3 {
-        let a = [44, 34, 111, 112, 34, 58, 34, 100, 111, 99, 117, 109, 101, 110, 116, 34, 44, 34, 108, 105, 115, 116, 34, 58, 116, 114, 117, 101, 125];
-        return if k >= 0 && k < 29 { a[clamp(k, 0, 28)] } else { 0 };
-    }
-    // 4: ,"op":"history"} (16)
-    if op_id == 4 {
-        let a = [44, 34, 111, 112, 34, 58, 34, 104, 105, 115, 116, 111, 114, 121, 34, 125];
-        return if k >= 0 && k < 16 { a[clamp(k, 0, 15)] } else { 0 };
-    }
-    // 7: ,"op":"evaluate"} (17)
-    let a = [44, 34, 111, 112, 34, 58, 34, 101, 118, 97, 108, 117, 97, 116, 101, 34, 125];
-    return if k >= 0 && k < 17 { a[clamp(k, 0, 16)] } else { 0 };
-}
-
-/// Emits live custom console command from `buf[0..blen]` (raw `{...}` JSON with auto-spliced `"id"`,
-/// or shorthand op word auto-wrapped into `{"id":<seq>,"op":"<word>"}`).
-fn proto_console_char(buf: [Int; 64], blen: Int, seq: Int, i: Int) -> Int {
-    if blen <= 0 { return 0; }
-    let d_seq = digit_count(seq);
-    let is_obj = buf[0] == 123; // '{'
-    if is_obj {
-        let has_id = blen >= 5 && buf[1] == 34 && buf[2] == 105 && buf[3] == 100 && buf[4] == 34; // {"id"
-        if has_id {
-            return if i >= 0 && i < blen { buf[clamp(i, 0, 63)] } else { 0 };
+    // 11: `node n_<seq>: <kernel> { [domain = <expr>; ]}`
+    if u.cmd_kind == 11 {
+        if u.cmd_param < 0 || u.cmd_param >= size(kernels) { return 0; }
+        let kr = at(kernels, u.cmd_param);
+        let pre = [110, 111, 100, 101, 32, 110, 95]; // "node n_"
+        if k < 7 { return pre[k]; }
+        let k1 = k - 7;
+        let ds = digit_count(u.cmd_seq);
+        if k1 < ds { return digit_code(u.cmd_seq, k1); }
+        let k2 = k1 - ds;
+        if k2 == 0 { return 58; } // ':'
+        if k2 == 1 { return 32; } // ' '
+        let k3 = k2 - 2;
+        let lk = len24(kr.id);
+        if k3 < lk { return kr.id[k3]; }
+        let k4 = k3 - lk;
+        if k4 == 0 || k4 == 2 { return 32; }
+        if k4 == 1 { return 123; } // '{'
+        let k5 = k4 - 3;
+        let has_dom = kr.domain_expr[0] != 0;
+        let need_dom = has_dom || kr.inputs == 0;
+        if !need_dom { return if k5 == 0 { 125 } else { 0 }; }
+        let dpre = [100, 111, 109, 97, 105, 110, 32, 61, 32]; // "domain = "
+        if k5 < 9 { return dpre[k5]; }
+        let k6 = k5 - 9;
+        let ld = if has_dom { len32(kr.domain_expr) } else if kernel_out_is_image(kr) { 8 } else { 1 };
+        if k6 < ld {
+            if has_dom { return kr.domain_expr[k6]; }
+            if kernel_out_is_image(kr) {
+                let dw = [119, 105, 110, 100, 111, 119, 40, 41]; // "window()"
+                return dw[k6];
+            }
+            return 49; // '1'
         }
-        // Splice `{"id":<seq>,` right before `buf[1..blen]` so repeated clicks always fire!
-        let pre = [123, 34, 105, 100, 34, 58]; // `{"id":`
-        if i < 6 { return pre[clamp(i, 0, 5)]; }
-        let i1 = i - 6;
-        if i1 < d_seq { return digit_code(seq, i1); }
-        let i2 = i1 - d_seq;
-        if i2 == 0 { return 44; } // ','
-        let bi = i2; // starts at buf[1]
-        return if bi < blen { buf[clamp(bi, 0, 63)] } else { 0 };
+        let k7 = k6 - ld;
+        if k7 == 0 { return 59; }  // ';'
+        if k7 == 1 { return 32; }  // ' '
+        if k7 == 2 { return 125; } // '}'
+        return 0;
     }
-    // Shorthand op name -> `{"id":<seq>,"op":"<buf>"}`
-    let pre = [123, 34, 105, 100, 34, 58];
-    if i < 6 { return pre[clamp(i, 0, 5)]; }
-    let i1 = i - 6;
-    if i1 < d_seq { return digit_code(seq, i1); }
-    let i2 = i1 - d_seq;
-    let mid = [44, 34, 111, 112, 34, 58, 34]; // `,"op":"`
-    if i2 < 7 { return mid[clamp(i2, 0, 6)]; }
-    let i3 = i2 - 7;
-    if i3 < blen { return buf[clamp(i3, 0, 63)]; }
-    let i4 = i3 - blen;
-    if i4 == 0 { return 34; }  // '"'
-    if i4 == 1 { return 125; } // '}'
+
+    // 14 / 15: `<pname> = <val|bool|vec3|vec4>;`
+    if u.cmd_kind == 14 || u.cmd_kind == 15 {
+        if u.cmd_param < 0 || u.cmd_param >= size(params) { return 0; }
+        let np = at(params, u.cmd_param);
+        let lp = len24(np.name);
+        if k < lp { return np.name[k]; }
+        let k1 = k - lp;
+        if k1 == 0 || k1 == 2 { return 32; }
+        if k1 == 1 { return 61; } // '='
+        let k2 = k1 - 3;
+        if u.cmd_kind == 15 { return vec_lit_ch(u.cmd_rgba, np.kind == 5, k2); }
+        if np.kind == 2 {
+            let on = u.cmd_value > 0.5;
+            let lb = if on { 4 } else { 5 };
+            if k2 < lb {
+                let t_a = [116, 114, 117, 101];
+                let f_a = [102, 97, 108, 115, 101];
+                return if on { t_a[k2] } else { f_a[k2] };
+            }
+            return if k2 == lb { 59 } else { 0 };
+        }
+        let places = if np.kind == 1 { 0 } else { 3 };
+        let vw = number_width(u.cmd_value, places);
+        if k2 < vw { return number_code(u.cmd_value, places, k2); }
+        return if k2 == vw { 59 } else { 0 };
+    }
     return 0;
 }
 
-/// Emits UTF-8 codepoints (zero-padded) for `to protocol`.
+fn cmd_op_name(code: Int) -> [Int; 16] {
+    return match code {
+        0 => [112, 97, 114, 97, 109, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],         // "param"
+        1 => [112, 97, 117, 115, 101, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],        // "pause"
+        2 => [114, 101, 115, 101, 116, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],       // "reset"
+        3 => [99, 111, 109, 112, 111, 115, 101, 0, 0, 0, 0, 0, 0, 0, 0, 0],    // "compose"
+        4 => [112, 114, 101, 118, 105, 101, 119, 0, 0, 0, 0, 0, 0, 0, 0, 0],   // "preview"
+        5 => [117, 110, 100, 111, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],         // "undo"
+        6 => [114, 101, 100, 111, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],         // "redo"
+        7 => [116, 104, 117, 109, 98, 115, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],      // "thumbs"
+        8 => [115, 97, 118, 101, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],          // "save"
+        9 => [114, 101, 118, 101, 114, 116, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],     // "revert"
+        10 => [115, 116, 97, 116, 117, 115, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],     // "status"
+        11 => [103, 114, 97, 112, 104, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],       // "graph"
+        12 => [107, 101, 114, 110, 101, 108, 115, 0, 0, 0, 0, 0, 0, 0, 0, 0],  // "kernels"
+        13 => [100, 111, 99, 117, 109, 101, 110, 116, 0, 0, 0, 0, 0, 0, 0, 0], // "document"
+        14 => [104, 105, 115, 116, 111, 114, 121, 0, 0, 0, 0, 0, 0, 0, 0, 0],  // "history"
+        15 => [112, 114, 111, 118, 101, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],      // "prove"
+        16 => [116, 114, 97, 99, 101, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],        // "trace"
+        17 => [101, 118, 97, 108, 117, 97, 116, 101, 0, 0, 0, 0, 0, 0, 0, 0],  // "evaluate"
+        _ => [0; 16]
+    };
+}
+
+/// Emits one typed `ProtoCmd` row (`domain = 1`) directly to `to protocol` with a single flat return.
 kernel studio.command@1 {
     requires { field.read; field.write; }
     input ui: Rows<UiState>;
@@ -240,359 +226,103 @@ kernel studio.command@1 {
     input nodes: Rows<RawNodeRow>;
     input ports: Rows<PortRow>;
     input kernels: Rows<KernelRow>;
-    input tpl_id: Rows<Int>;
-    input tpl_pause: Rows<Int>;
-    input tpl_reset: Rows<Int>;
-    input tpl_reset_n: Rows<Int>;
-    input tpl_param: Rows<Int>;
-    input tpl_val: Rows<Int>;
-    input tpl_true: Rows<Int>;
-    input tpl_false: Rows<Int>;
-    input tpl_del_a: Rows<Int>;
-    input tpl_del_b: Rows<Int>;
-    input tpl_mem_a: Rows<Int>;
-    input tpl_mem_t: Rows<Int>;
-    input tpl_end_e: Rows<Int>;
-    input tpl_prev_a: Rows<Int>;
-    input tpl_add_a: Rows<Int>;
-    input tpl_dom_img: Rows<Int>;
-    input tpl_dom_row: Rows<Int>;
-    input tpl_add_end: Rows<Int>;
-    input tpl_undo: Rows<Int>;
-    input tpl_redo: Rows<Int>;
-    input tpl_thumbs: Rows<Int>;
-    input tpl_save: Rows<Int>;
-    input tpl_revert: Rows<Int>;
-    output result: Rows<Int>;
+    output result: Rows<ProtoCmd>;
     compute {
         let u = at(ui, 0);
-        let i = element();
-        if u.cmd_kind == 0 { return 0; }
+        let ck = u.cmd_kind;
+        let z20 = [0; 20];
+        let z24 = [0; 24];
 
-        // 21: PROTO custom console command (raw JSON or shorthand op auto-wrap)
-        if u.cmd_kind == 21 {
-            return proto_console_char(u.proto_buf, u.proto_len, u.cmd_seq, i);
-        }
+        let p_ok = u.cmd_param >= 0 && u.cmd_param < size(params);
+        let n_ok = u.cmd_param >= 0 && u.cmd_param < size(nodes);
+        let pt_ok = u.cmd_param >= 0 && u.cmd_param < size(ports);
+        let k_ok = u.cmd_param >= 0 && u.cmd_param < size(kernels);
+        let quick_n = if u.cmd_aux >= 0 && u.cmd_aux < size(nodes) { u.cmd_aux } else if size(nodes) > 0 { 0 } else { -1 };
 
-        // Common JSON prefix: `{"id":<seq>`
-        let n_id = size(tpl_id);
-        if i < n_id { return at(tpl_id, i); }
-        let d_seq = digit_count(u.cmd_seq);
-        if i < n_id + d_seq { return digit_code(u.cmd_seq, i - n_id); }
-        let c0 = i - (n_id + d_seq);
+        let is_param = ck == 1 || ck == 2 || ck == 3 || ck == 19;
+        let is_node_op = ck == 6 || ck == 7 || ck == 10;
+        let is_port_op = ck == 8 || ck == 9;
+        let is_np_op = ck == 14 || ck == 15;
+        let is_quick_node = ck == 20 && (u.cmd_param == 5 || u.cmd_param == 6);
 
-        // 20: PROTO panel quick-op chips (0=status,1=graph,2=kernels,3=document list,4=history,5=prove,6=trace,7=evaluate)
-        if u.cmd_kind == 20 {
-            if u.cmd_param == 5 {
-                // ,"op":"prove","kernel":"<kernel>"}
-                let tidx = if u.cmd_aux >= 0 && u.cmd_aux < size(nodes) { u.cmd_aux } else if size(nodes) > 0 { 0 } else { -1 };
-                if tidx < 0 { return 0; }
-                let nd = at(nodes, tidx);
-                let pre = [44, 34, 111, 112, 34, 58, 34, 112, 114, 111, 118, 101, 34, 44, 34, 107, 101, 114, 110, 101, 108, 34, 58, 34];
-                if c0 < 24 { return pre[clamp(c0, 0, 23)]; }
-                let c1 = c0 - 24;
-                let lk = str_len24(nd.kernel);
-                if c1 < lk { return nd.kernel[clamp(c1, 0, 23)]; }
-                let c2 = c1 - lk;
-                return if c2 == 0 { 34 } else if c2 == 1 { 125 } else { 0 };
+        let pin = if is_port_op && pt_ok { at(ports, u.cmd_param) } else { at(ports, 0) };
+        let pout_ok = ck == 8 && u.cmd_aux >= 0 && u.cmd_aux < size(ports) && at(ports, u.cmd_aux).node >= 0 && at(ports, u.cmd_aux).node < size(nodes);
+        let np = if is_np_op && p_ok { at(params, u.cmd_param) } else { at(params, 0) };
+        let kr = if ck == 11 && k_ok { at(kernels, u.cmd_param) } else { at(kernels, 0) };
+
+        let valid_cmd = match ck {
+            0 => false,
+            1 => p_ok, 2 => p_ok, 3 => p_ok, 19 => p_ok,
+            6 => n_ok, 7 => n_ok, 10 => n_ok,
+            8 => pt_ok && pin.node >= 0 && pin.node < size(nodes) && pout_ok,
+            9 => pt_ok && pin.node >= 0 && pin.node < size(nodes),
+            11 => k_ok && kr.valid,
+            14 => p_ok && np.valid && np.node >= 0 && np.node < size(nodes),
+            15 => p_ok && np.valid && np.node >= 0 && np.node < size(nodes),
+            20 => if is_quick_node { quick_n >= 0 } else { true },
+            _ => true
+        };
+
+        let op_code = if !valid_cmd || ck == 21 {
+            -1
+        } else if is_param {
+            0
+        } else if ck == 20 {
+            match u.cmd_param { 0 => 10, 1 => 11, 2 => 12, 3 => 13, 4 => 14, 5 => 15, 6 => 16, _ => 17 }
+        } else {
+            match ck {
+                4 => 1, 5 => 2, 6 => 2, 7 => 3, 8 => 3, 9 => 3, 10 => 4,
+                11 => 3, 12 => 5, 13 => 6, 14 => 3, 15 => 3, 16 => 7, 17 => 8, 18 => 9, _ => -1
             }
-            if u.cmd_param == 6 {
-                // ,"op":"trace","node":"<id>"}
-                let tidx = if u.cmd_aux >= 0 && u.cmd_aux < size(nodes) { u.cmd_aux } else if size(nodes) > 0 { 0 } else { -1 };
-                if tidx < 0 { return 0; }
-                let nd = at(nodes, tidx);
-                let pre = [44, 34, 111, 112, 34, 58, 34, 116, 114, 97, 99, 101, 34, 44, 34, 110, 111, 100, 101, 34, 58, 34];
-                if c0 < 22 { return pre[clamp(c0, 0, 21)]; }
-                let c1 = c0 - 22;
-                let ln = str_len20(nd.id);
-                if c1 < ln { return nd.id[clamp(c1, 0, 19)]; }
-                let c2 = c1 - ln;
-                return if c2 == 0 { 34 } else if c2 == 1 { 125 } else { 0 };
+        };
+
+        let target_node_idx = if !valid_cmd { -1 }
+            else if is_node_op { u.cmd_param }
+            else if is_port_op { pin.node }
+            else if is_np_op { np.node }
+            else if ck == 20 && u.cmd_param == 6 { quick_n }
+            else { -1 };
+        let node_id = if target_node_idx >= 0 && target_node_idx < size(nodes) { at(nodes, target_node_idx).id } else { z20 };
+        let name_arr = if valid_cmd && is_param { at(params, u.cmd_param).name } else { z24 };
+        let member_arr = if !valid_cmd { z24 }
+            else if is_port_op { widen16_24(pin.name) }
+            else if is_np_op { np.name }
+            else { z24 };
+        let kernel_arr = if valid_cmd && ck == 20 && u.cmd_param == 5 && quick_n >= 0 { at(nodes, quick_n).kernel } else { z24 };
+        let raw_arr = if valid_cmd && ck == 21 { u.proto_buf } else { [0; 64] };
+
+        let need_text = valid_cmd && (ck == 8 || ck == 11 || ck == 14 || ck == 15);
+        var text_arr = [0; 96];
+        if need_text {
+            loop 96 {
+                let k = index();
+                let ch = compose_esn_ch(u, params, nodes, ports, kernels, k);
+                if ch == 0 { break; }
+                text_arr[k] = ch;
             }
-            return quick_op_simple_char(u.cmd_param, c0);
         }
 
-        // 4: pause toggle
-        if u.cmd_kind == 4 {
-            return if c0 < size(tpl_pause) { at(tpl_pause, c0) } else { 0 };
-        }
-        // 5: global reset
-        if u.cmd_kind == 5 {
-            return if c0 < size(tpl_reset) { at(tpl_reset, c0) } else { 0 };
-        }
-        // 12: atomic undo
-        if u.cmd_kind == 12 {
-            return if c0 < size(tpl_undo) { at(tpl_undo, c0) } else { 0 };
-        }
-        // 13: atomic redo
-        if u.cmd_kind == 13 {
-            return if c0 < size(tpl_redo) { at(tpl_redo, c0) } else { 0 };
-        }
-        // 17: explicit save working buffer to disk (`Ctrl+S` / Save button)
-        if u.cmd_kind == 17 {
-            return if c0 < size(tpl_save) { at(tpl_save, c0) } else { 0 };
-        }
-        // 18: discard unsaved edits and revert scene from disk
-        if u.cmd_kind == 18 {
-            return if c0 < size(tpl_revert) { at(tpl_revert, c0) } else { 0 };
-        }
-        // 16: toggle live node thumbnail previews -> `,"op":"thumbs","enabled":true|false}`
-        if u.cmd_kind == 16 {
-            let l_t = size(tpl_thumbs);
-            if c0 < l_t { return at(tpl_thumbs, c0); }
-            let c1 = c0 - l_t;
-            let on = u.cmd_value > 0.5;
-            if on { return if c1 < size(tpl_true) { at(tpl_true, c1) } else { 0 }; }
-            return if c1 < size(tpl_false) { at(tpl_false, c1) } else { 0 };
-        }
+        let p_row = if valid_cmd && is_param { at(params, u.cmd_param) } else { at(params, 0) };
+        let v_kind = if ck == 19 { if p_row.kind == 5 { 5 } else { 4 } }
+            else if ck == 3 { 2 }
+            else if ck == 2 { 1 }
+            else { 0 };
 
-        // 6: reset single node -> `,"op":"reset","node":"<id>"}`
-        if u.cmd_kind == 6 {
-            if u.cmd_param < 0 || u.cmd_param >= size(nodes) { return 0; }
-            let n = at(nodes, u.cmd_param);
-            let l_pre = size(tpl_reset_n);
-            if c0 < l_pre { return at(tpl_reset_n, c0); }
-            let c1 = c0 - l_pre;
-            let l_n = str_len20(n.id);
-            if c1 < l_n { return n.id[clamp(c1, 0, 19)]; }
-            let c2 = c1 - l_n;
-            if c2 == 0 { return 34; }  // '"'
-            if c2 == 1 { return 125; } // '}'
-            return 0;
-        }
-
-        // 7: compose delete node -> `,"op":"compose","edits":[{"node":"<id>","text":null}]}`
-        if u.cmd_kind == 7 {
-            if u.cmd_param < 0 || u.cmd_param >= size(nodes) { return 0; }
-            let n = at(nodes, u.cmd_param);
-            let l_a = size(tpl_del_a);
-            if c0 < l_a { return at(tpl_del_a, c0); }
-            let c1 = c0 - l_a;
-            let l_n = str_len20(n.id);
-            if c1 < l_n { return n.id[clamp(c1, 0, 19)]; }
-            let c2 = c1 - l_n;
-            return if c2 < size(tpl_del_b) { at(tpl_del_b, c2) } else { 0 };
-        }
-
-        // 8: compose wire port -> `,"op":"compose","edits":[{"node":"<dst>","member":"<in>","text":"<in> <- <src>.<out>;"}]}`
-        if u.cmd_kind == 8 {
-            if u.cmd_param < 0 || u.cmd_param >= size(ports) || u.cmd_aux < 0 || u.cmd_aux >= size(ports) { return 0; }
-            let pin = at(ports, u.cmd_param);
-            let pout = at(ports, u.cmd_aux);
-            if pin.node < 0 || pin.node >= size(nodes) || pout.node < 0 || pout.node >= size(nodes) { return 0; }
-            let ndst = at(nodes, pin.node);
-            let nsrc = at(nodes, pout.node);
-
-            let l_a = size(tpl_del_a);
-            if c0 < l_a { return at(tpl_del_a, c0); }
-            let c1 = c0 - l_a;
-            let l_dst = str_len20(ndst.id);
-            if c1 < l_dst { return ndst.id[clamp(c1, 0, 19)]; }
-            let c2 = c1 - l_dst;
-            let l_ma = size(tpl_mem_a);
-            if c2 < l_ma { return at(tpl_mem_a, c2); }
-            let c3 = c2 - l_ma;
-            let l_in = str_len16(pin.name);
-            if c3 < l_in { return pin.name[clamp(c3, 0, 15)]; }
-            let c4 = c3 - l_in;
-            let l_mt = size(tpl_mem_t);
-            if c4 < l_mt { return at(tpl_mem_t, c4); }
-            let c5 = c4 - l_mt;
-            let l_w = l_in + 4 + str_len20(nsrc.id) + 1 + str_len16(pout.name);
-            if c5 < l_w {
-                return wire_clause_char(pin.name, nsrc.id, pout.name, c5);
-            }
-            let c6 = c5 - l_w;
-            return if c6 < size(tpl_end_e) { at(tpl_end_e, c6) } else { 0 };
-        }
-
-        // 9: compose unwire port -> `,"op":"compose","edits":[{"node":"<dst>","member":"<in>","text":null}]}`
-        if u.cmd_kind == 9 {
-            if u.cmd_param < 0 || u.cmd_param >= size(ports) { return 0; }
-            let pin = at(ports, u.cmd_param);
-            if pin.node < 0 || pin.node >= size(nodes) { return 0; }
-            let ndst = at(nodes, pin.node);
-
-            let l_a = size(tpl_del_a);
-            if c0 < l_a { return at(tpl_del_a, c0); }
-            let c1 = c0 - l_a;
-            let l_dst = str_len20(ndst.id);
-            if c1 < l_dst { return ndst.id[clamp(c1, 0, 19)]; }
-            let c2 = c1 - l_dst;
-            let l_ma = size(tpl_mem_a);
-            if c2 < l_ma { return at(tpl_mem_a, c2); }
-            let c3 = c2 - l_ma;
-            let l_in = str_len16(pin.name);
-            if c3 < l_in { return pin.name[clamp(c3, 0, 15)]; }
-            let c4 = c3 - l_in;
-            return if c4 < size(tpl_del_b) { at(tpl_del_b, c4) } else { 0 };
-        }
-
-        // 10: non-destructive live preview node toggle -> `,"op":"preview","node":"<id>"}`
-        if u.cmd_kind == 10 {
-            if u.cmd_param < 0 || u.cmd_param >= size(nodes) { return 0; }
-            let n = at(nodes, u.cmd_param);
-            let l_a = size(tpl_prev_a);
-            if c0 < l_a { return at(tpl_prev_a, c0); }
-            let c1 = c0 - l_a;
-            let l_n = str_len20(n.id);
-            if c1 < l_n { return n.id[clamp(c1, 0, 19)]; }
-            let c2 = c1 - l_n;
-            if c2 == 0 { return 34; }  // '"'
-            if c2 == 1 { return 125; } // '}'
-            return 0;
-        }
-
-        // 11: compose clean unwired node -> emits `@domain(...)` ONLY (zero forced spaghetti wires;
-        //     unreachable draft nodes stay cleanly dormant until the creator connects their ports!).
-        if u.cmd_kind == 11 {
-            if u.cmd_param < 0 || u.cmd_param >= size(kernels) { return 0; }
-            let kr = at(kernels, u.cmd_param);
-            if !kr.valid { return 0; }
-
-            let l_a = size(tpl_add_a);
-            if c0 < l_a { return at(tpl_add_a, c0); }
-            let c1 = c0 - l_a;
-            if c1 < d_seq { return digit_code(u.cmd_seq, c1); }
-            let c2 = c1 - d_seq;
-            if c2 == 0 { return 58; } // ':'
-            if c2 == 1 { return 32; } // ' '
-            let c3 = c2 - 2;
-            let l_kid = str_len24(kr.id);
-            if c3 < l_kid { return kr.id[clamp(c3, 0, 23)]; }
-            let c4 = c3 - l_kid;
-            if c4 == 0 { return 32; }  // ' '
-            if c4 == 1 { return 123; } // '{'
-            if c4 == 2 { return 32; }  // ' '
-            let c5 = c4 - 3;
-
-            // Emit `@domain(...)` if declared, else valid fallback domain for 0-input generators.
-            let has_dom = kr.domain_expr[0] != 0;
-            let out_img = kernel_out_is_image(kr);
-            let l_dom = if has_dom {
-                9 + str_len32(kr.domain_expr) + 2
-            } else if kr.inputs == 0 {
-                if out_img { size(tpl_dom_img) } else { size(tpl_dom_row) }
-            } else {
-                0
-            };
-            if c5 < l_dom {
-                return if has_dom {
-                    domain_clause_char(kr.domain_expr, c5)
-                } else if out_img {
-                    at(tpl_dom_img, c5)
-                } else {
-                    at(tpl_dom_row, c5)
-                };
-            }
-            let c6 = c5 - l_dom;
-
-            if c6 == 0 { return 125; } // '}'
-            let c7 = c6 - 1;
-            return if c7 < size(tpl_add_end) { at(tpl_add_end, c7) } else { 0 };
-        }
-
-        // 14 / 15: compose node-local parameter edit ->
-        //   `,"op":"compose","edits":[{"node":"<id>","member":"<pname>","text":"<pname> = <val|vec3>;"}]}`
-        if u.cmd_kind == 14 || u.cmd_kind == 15 {
-            if u.cmd_param < 0 || u.cmd_param >= size(params) { return 0; }
-            let np = at(params, u.cmd_param);
-            if !np.valid || np.node < 0 || np.node >= size(nodes) { return 0; }
-            let nd = at(nodes, np.node);
-
-            let l_a = size(tpl_del_a);
-            if c0 < l_a { return at(tpl_del_a, c0); }
-            let c1 = c0 - l_a;
-            let l_nd = str_len20(nd.id);
-            if c1 < l_nd { return nd.id[clamp(c1, 0, 19)]; }
-            let c2 = c1 - l_nd;
-            let l_ma = size(tpl_mem_a);
-            if c2 < l_ma { return at(tpl_mem_a, c2); }
-            let c3 = c2 - l_ma;
-            let l_pn = str_len24(np.name);
-            if c3 < l_pn { return np.name[clamp(c3, 0, 23)]; }
-            let c4 = c3 - l_pn;
-            let l_mt = size(tpl_mem_t);
-            if c4 < l_mt { return at(tpl_mem_t, c4); }
-            let c5 = c4 - l_mt;
-            // `<pname> = <value>`
-            if c5 < l_pn { return np.name[clamp(c5, 0, 23)]; }
-            let c6 = c5 - l_pn;
-            if c6 == 0 { return 32; } // ' '
-            if c6 == 1 { return 61; } // '='
-            if c6 == 2 { return 32; } // ' '
-            let c7 = c6 - 3;
-
-            if u.cmd_kind == 15 {
-                let is_v4 = np.kind == 5;
-                let lv = if is_v4 { vec4_lit_len(u.cmd_rgba) } else { vec3_lit_len(u.cmd_rgba.rgb) };
-                if c7 < lv { return if is_v4 { vec4_lit_char(u.cmd_rgba, c7) } else { vec3_lit_char(u.cmd_rgba.rgb, c7) }; }
-                let c8 = c7 - lv;
-                return if c8 < size(tpl_end_e) { at(tpl_end_e, c8) } else { 0 };
-            }
-            if np.kind == 2 {
-                let on = u.cmd_value > 0.5;
-                let t_arr = [116, 114, 117, 101];       // "true"
-                let f_arr = [102, 97, 108, 115, 101];   // "false"
-                let lv = if on { 4 } else { 5 };
-                if c7 < lv { return if on { t_arr[clamp(c7, 0, 3)] } else { f_arr[clamp(c7, 0, 4)] }; }
-                let c8 = c7 - lv;
-                return if c8 < size(tpl_end_e) { at(tpl_end_e, c8) } else { 0 };
-            }
-            let places = if np.kind == 1 { 0 } else { 3 };
-            let vw = number_width(u.cmd_value, places);
-            if c7 < vw { return number_code(u.cmd_value, places, c7); }
-            let c8 = c7 - vw;
-            return if c8 < size(tpl_end_e) { at(tpl_end_e, c8) } else { 0 };
-        }
-
-        // 1 / 2 / 3 / 19: scene param mutation (Float / Int / Bool / Vec3 RGB / Vec4 RGBA)
-        if u.cmd_param < 0 || u.cmd_param >= size(params) { return 0; }
-        let p = at(params, u.cmd_param);
-        let n_pm = size(tpl_param);
-        if c0 < n_pm { return at(tpl_param, c0); }
-        let c1 = c0 - n_pm;
-        let name_len = str_len24(p.name);
-        if c1 < name_len { return p.name[clamp(c1, 0, 23)]; }
-        let c2 = c1 - name_len;
-        let n_val = size(tpl_val);
-        if c2 < n_val { return at(tpl_val, c2); }
-        let c3 = c2 - n_val;
-
-        if u.cmd_kind == 19 {
-            let is_v4 = p.kind == 5;
-            let lv = json_vec_len(u.cmd_rgba, is_v4);
-            if c3 < lv { return json_vec_char(u.cmd_rgba, is_v4, c3); }
-            if c3 == lv { return 125; } // '}'
-            return 0;
-        }
-        if u.cmd_kind == 3 {
-            let on = u.cmd_value > 0.5;
-            if on { return if c3 < size(tpl_true) { at(tpl_true, c3) } else { 0 }; }
-            return if c3 < size(tpl_false) { at(tpl_false, c3) } else { 0 };
-        }
-        let places = if u.cmd_kind == 2 { 0 } else { 3 };
-        let vw = number_width(u.cmd_value, places);
-        if c3 < vw { return number_code(u.cmd_value, places, c3); }
-        if c3 == vw { return 125; } // '}'
-        return 0;
-    }
-}
-
-/// Persistent GPU latch retaining the most recent non-empty Creation Protocol JSON request
-/// for live display in the `PROTO` panel's `TX REQ ->` wire box (never read by JIT `ui_state`!).
-kernel studio.proto_tx_latch@1 {
-    requires { field.read; field.write; }
-    input prev: Rows<Int>;
-    input cmd: Rows<Int>;
-    input ui: Rows<UiState>;
-    output result: Rows<Int>;
-    compute {
-        let i = element();
-        let u = at(ui, 0);
-        if u.cmd_kind != 0 {
-            return if i < size(cmd) { at(cmd, i) } else { 0 };
-        }
-        return if i < size(prev) { at(prev, i) } else { 0 };
+        return ProtoCmd {
+            id: if valid_cmd { u.cmd_seq } else { 0 },
+            op: cmd_op_name(op_code),
+            name: name_arr,
+            node: node_id,
+            member: member_arr,
+            kernel: kernel_arr,
+            text: text_arr,
+            raw: raw_arr,
+            value_kind: v_kind,
+            value: if valid_cmd && (ck == 1 || ck == 2) { u.cmd_value } else { 0.0 },
+            vec: if valid_cmd && ck == 19 { u.cmd_rgba } else { vec4(0.0, 0.0, 0.0, 1.0) },
+            enabled: valid_cmd && (ck == 3 || ck == 16) && u.cmd_value > 0.5,
+            clear: valid_cmd && (ck == 7 || ck == 9),
+            list: valid_cmd && ck == 20 && u.cmd_param == 3
+        };
     }
 }

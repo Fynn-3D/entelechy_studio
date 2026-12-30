@@ -86,7 +86,6 @@ fn emit_proto_slot(
     cards: Rows<UiCard>,
     widgets: Rows<UiWidget>,
     proto_log: Rows<ProtoLogRow>,
-    proto_tx: Rows<Int>,
     reply: Rows<Int>,
     u: UiState,
     th: ThemePalette,
@@ -364,8 +363,6 @@ fn emit_proto_slot(
     let tx_r = proto_tx_rect(area, s);
     let rx_r = proto_rx_rect(area, s);
     let use_row = (pinned || live_ext) && active_idx >= 0;
-    let tx_n = min(size(proto_tx), 640);
-    let has_tx = tx_n > 0 && at(proto_tx, 0) != 0;
 
     if slot == 140 {
         let ocol = if use_row { ep_origin_col(at(proto_log, active_idx).origin, th) } else { th.accent };
@@ -377,11 +374,8 @@ fn emit_proto_slot(
     }
     if slot == 142 {
         let inner = Rect { lo: vec2(tx_r.lo.x + 7.0 * k, tx_r.lo.y + 14.5 * k), hi: vec2(tx_r.hi.x - 7.0 * k, tx_r.hi.y - 3.0 * k) };
-        if use_row || (!has_tx && has_top) {
+        if use_row || has_top {
             return st_text_log_row(inner, ui_r2v(inner), if use_row { active_idx } else { 0 }, 0, 0.0, 9.0 * k, 11.4 * k, th.ink, th.dim, th.accent, th.accent2);
-        }
-        if has_tx {
-            return st_text_stream(inner, ui_r2v(inner), 1, tx_n, 0.0, 9.0 * k, 11.4 * k, th.ink, th.dim, th.accent, th.accent2);
         }
         return up_text_packed(inner.lo, 9.0 * k, 2, ivec4(up_pack4(45, 45, 0, 0), 0, 0, 0), ivec4(0, 0, 0, 0), ui_r2v(inner), th.dim);
     }

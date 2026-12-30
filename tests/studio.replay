@@ -174,7 +174,9 @@ frame 0.784
 expect ui_state.result[0].add_menu_open = false
 expect ui_state.result[0].cmd_kind = 11
 expect ui_state.result[0].cmd_param = 3
-expect cmd.result[0] = 123
+expect cmd.result[0].id > 0
+expect cmd.result[0].op.0 = 99
+expect cmd.result[0].text.0 = 110
 pointer 600 542 up
 frame 0.800
 
@@ -204,13 +206,15 @@ frame 0.908
 pointer 1199 486 down
 frame 0.912
 expect ui_state.result[0].cmd_kind = 6
-expect cmd.result[0] = 123
+expect cmd.result[0].op.0 = 114
+expect cmd.result[0].node.0 = 108
 pointer 1199 486 up
 frame 0.928
 pointer 1218 486 down
 frame 0.944
 expect ui_state.result[0].cmd_kind = 10
-expect cmd.result[0] = 123
+expect cmd.result[0].op.0 = 112
+expect cmd.result[0].node.0 = 108
 pointer 1218 486 up
 frame 0.960
 # `sun_color` (single node color) auto-opens HSV Color Wheel: drag Hue Ring (1040, 655) -> drag S/V Square (1010, 644) -> toggle Sliders mode (1247, 586) -> back to Wheel -> collapse header (900, 586)!
@@ -219,7 +223,8 @@ frame 0.976
 expect ui_state.result[0].cmd_kind = 15
 expect ui_state.result[0].drag_mode = 9
 expect ui_state.result[0].drag_chan = 0
-expect cmd.result[0] = 123
+expect cmd.result[0].op.0 = 99
+expect cmd.result[0].member.0 = 115
 pointer 999 614 down
 frame 0.984
 expect ui_state.result[0].cmd_kind = 15
@@ -251,32 +256,35 @@ frame 1.028
 pointer 900 624 down
 frame 1.032
 expect ui_state.result[0].cmd_kind = 14
-expect cmd.result[0] = 123
+expect cmd.result[0].op.0 = 99
+expect cmd.result[0].member.0 = 114
 pointer 900 624 up
 frame 1.040
 pointer 1260 658 down
 frame 1.056
 expect ui_state.result[0].cmd_kind = 9
-expect cmd.result[0] = 123
+expect cmd.result[0].op.0 = 99
+expect cmd.result[0].clear = true
 pointer 1260 658 up
 frame 1.072
 pointer 1237 486 down
 frame 1.088
 expect ui_state.result[0].cmd_kind = 7
-expect cmd.result[0] = 123
+expect cmd.result[0].op.0 = 99
+expect cmd.result[0].clear = true
 pointer 1237 486 up
 frame 1.104
 key 17 down
 key 90 down
 frame 1.120
 expect ui_state.result[0].cmd_kind = 12
-expect cmd.result[0] = 123
+expect cmd.result[0].op.0 = 117
 key 90 up
 frame 1.136
 key 89 down
 frame 1.152
 expect ui_state.result[0].cmd_kind = 13
-expect cmd.result[0] = 123
+expect cmd.result[0].op.0 = 114
 key 89 up
 key 17 up
 frame 1.168
@@ -312,7 +320,8 @@ frame 1.280
 pointer 572 593 up
 frame 1.296
 expect ui_state.result[0].cmd_kind = 8
-expect cmd.result[0] = 123
+expect cmd.result[0].op.0 = 99
+expect cmd.result[0].clear = false
 
 # Toggle OVER -> DOCK viewport split (1095, 431) -> whole-pixel 418.0
 pointer 1095 431 down
@@ -329,7 +338,8 @@ frame 1.344
 expect ui_state.result[0].thumbs_enabled = true
 expect ui_state.result[0].cmd_kind = 16
 expect ui_state.result[0].cmd_value = 1.0
-expect cmd.result[0] = 123
+expect cmd.result[0].op.0 = 116
+expect cmd.result[0].enabled = true
 pointer 521 455 up
 frame 1.360
 key 84 down
@@ -429,7 +439,8 @@ expect ui_state.result[0].drag_mode = 13
 expect ui_state.result[0].drag_chan = 0
 expect ui_state.result[0].cmd_kind = 19
 expect ui_state.result[0].cmd_param = 4
-expect cmd.result[0] = 123
+expect cmd.result[0].op.0 = 112
+expect cmd.result[0].value_kind = 5
 pointer 999 588 up
 frame 1.739
 pointer 920 689 down
@@ -464,7 +475,8 @@ frame 1.808
 pointer 290 660 up
 frame 1.824
 expect ui_state.result[0].cmd_kind = 9
-expect cmd.result[0] = 123
+expect cmd.result[0].op.0 = 99
+expect cmd.result[0].clear = true
 key 17 up
 frame 1.840
 
@@ -473,7 +485,7 @@ key 17 down
 key 83 down
 frame 1.856
 expect ui_state.result[0].cmd_kind = 17
-expect cmd.result[0] = 123
+expect cmd.result[0].op.0 = 115
 key 83 up
 key 17 up
 frame 1.872
@@ -521,7 +533,8 @@ pointer 693 598 down
 frame 2.208
 expect ui_state.result[0].selected_node = 3
 expect ui_state.result[0].cmd_kind = 10
-expect cmd.result[0] = 123
+expect cmd.result[0].op.0 = 112
+expect cmd.result[0].node.0 = 108
 pointer 693 598 up
 frame 2.224
 pointer 120 598 down
@@ -549,7 +562,7 @@ pointer 780 506 down
 frame 2.336
 expect ui_state.result[0].cmd_kind = 20
 expect ui_state.result[0].cmd_param = 0
-expect cmd.result[0] = 123
+expect cmd.result[0].op.0 = 115
 pointer 780 506 up
 frame 2.352
 
@@ -558,7 +571,8 @@ frame 2.368
 expect ui_state.result[0].cmd_kind = 20
 expect ui_state.result[0].cmd_param = 5
 expect ui_state.result[0].cmd_aux = 3
-expect cmd.result[0] = 123
+expect cmd.result[0].op.0 = 112
+expect cmd.result[0].kernel.0 = 114
 pointer 920 525 up
 frame 2.384
 
@@ -578,7 +592,7 @@ expect ui_state.result[0].proto_len = 7
 key 13 down
 frame 2.480
 expect ui_state.result[0].cmd_kind = 21
-expect cmd.result[0] = 123
+expect cmd.result[0].raw.0 = 99
 key 13 up
 frame 2.496
 pointer 1263 546 down

@@ -23,7 +23,6 @@ kernel studio.emit_pane_b@1 {
     input timings: Rows<TimingRow>;
     input ports: Rows<PortRow>;
     input proto_log: Rows<ProtoLogRow>;
-    input proto_tx: Rows<Int>;
     input reply: Rows<Int>;
     input widgets: Rows<UiWidget>;
     input cards: Rows<UiCard>;
@@ -48,7 +47,7 @@ kernel studio.emit_pane_b@1 {
         // ---------------- Tab 2: `PROTO` Live Creation Protocol Console
         if u.pane_b_tab == 2 {
             let breath = 0.5 + 0.5 * sin(time() * 2.0);
-            return emit_proto_slot(slot, cards, widgets, proto_log, proto_tx, reply, u, th, content, area, s, breath);
+            return emit_proto_slot(slot, cards, widgets, proto_log, reply, u, th, content, area, s, breath);
         }
 
         // ---------------- Shared `slot == 191` Scrollbar for `PARAMS` (`42`) & `INSPECT` (`43`)
