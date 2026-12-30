@@ -1,60 +1,136 @@
-# Self-Hosted Entelechy Studio & 10,000+ Node GPU Live Node Editor
+# Entelechy Studio (`entelechy_studio`)
 
-A pure `.ent` / `.esn` minimalist Studio Shell & 10,000+ Node GPU Live Node Editor for Entelechy — zero Rust UI code, zero custom language syntax, running natively on GPU via standard Host IO devices (`stage`, `protocol`), `font`, `scatter`, and zero-JSON native Typed-Field projections (`FieldData` / `Image`) over `__world__/*` contracts.
+**Self-hosted visual Studio & 10,000+ Node GPU Live Node Editor** built purely in **[Entelechy](https://github.com/Fynn-3D/entelechy)** — typed `.ent` Kernels, declarative `.esn` graphs, and reusable data-driven UI-ECS primitives from [`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg), with **zero Rust UI code** and **zero custom language syntax**.
 
-## Highlights
+> **Host is the world. Kernel is the law. Graph is the structure. AI is the creator.**
 
-- **Data-Driven GPU/JIT UI-ECS Foundation ([`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg), `kernels/ui_ecs.ent`, `kernels/ui_cards_ecs.ent`, `kernels/layout.ent`)**:
-  - Core UI-ECS primitives come from the official [`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg) package (`UiWidget` Z-ordered chrome table, `UiCard` sliding-window card/list table, declarative `UiDockSpec -> UiWorkspace` 4-edge dock + adaptive split solver, unified V/H scrollbar drag solvers, and theme-agnostic SDF chrome primitives).
-  - Studio packs both `Rows<UiWidget>` and `Rows<UiCard>` into `domain = 64` (exploiting Pane A / Pane B tab mutual exclusivity) so all 5 UI-ECS control nodes (`ui_cards_pre`, `ui_widgets_pre`, `ui_state`, `ui_cards`, `ui_widgets`) stay 100% JIT-resident with zero mid-frame GPU synchronization stalls.
-  - Pure-`.ent` graph enrichment (`kernels/graph_meta.ent`) derives auto-groups and 7-category output data-type badges from the Host dumb bridge's raw IR facts (`RawNodeRow`), while `kernels/color_wheel.ent` provides a collapsible GPU HSV Color Wheel + RGBA checkerboard alpha bar + live-gradient sliders.
-- **Zero-JSON Unified Typed-Field `W → S` Data Plane + Toggleable Live Node Thumbnails**:
-  - When mounted over a live target world, `ShellBridge` packs live world metadata (`status`, `params`, `nodes`, `edges`, `timings`, `ports`, `kernels`, `node_params`, `swatches`) directly into native `FieldData` `u32` words matching each Shell input's compiled `TableElement` schema by column name (`Session::feed_input_field`) — zero JSON serialization, zero text re-parsing, and zero disk IO during live frames, while keeping standalone mock `.json` fixtures working identically for offline `check`/`replay`.
-  - **Optional Live Node Thumbnail Previews (`🖼` toolbar icon or hotkey `T`)**: OFF by default (`0.00 ms` steady-state overhead, zero GPU readback). Toggling ON activates `{"op":"thumbs","enabled":true}` so `ShellBridge` samples up to 32 live `Image`-output nodes into a compact `512×192` (`8×4` tiles of `64×48`) native `Image` atlas (`Session::feed_input_image`, zero PNG encoding). Close-up Image capsules smoothly expand with aspect-preserving live thumbnails (`neb_node_half_for`), and `INSPECT` reveals a dedicated live 4:3 preview viewport above node-local parameters.
-- **10,000+ Node / 16,000+ Edge GPU Architecture (`kernels/nebula_layout.ent`, `kernels/nebula_raster.ent`, `kernels/nebula_view.ent`, `kernels/galaxy.ent`)**:
-  - **O(N + E) GPU Spatial-Hash Physics & Layout**: Scales seamlessly up to `16,384` nodes (`domain = count(nodes)`). Uses exact pairwise solvers for small graphs (`<= 64` nodes) and switches automatically to a 64×64 center-of-mass Barnes-Hut spatial-hash `scatter` (`sgrid_splat`) + parallel Hooke spring `scatter` (`edge_force`) + GPU topological depth relaxation (`topo_step` + `layer_counts`) with simulated annealing cooling & exact velocity sleep (`0.037 ms` per physics step on GPU!).
-  - **O(N + E) GPU Scatter-Rasterizer & 32-Bit Native Atomic Pick Buffer**:
-    - `studio.edge_splat@1`: Parallel GPU cubic Bezier rasterizer (`Grid<IVec4>`) producing luminous bundled cosmic filaments in Galaxy LOD (`cam_zoom < 0.34`) and viewport-clipped 2-tap perpendicular anti-aliased Bezier wires in Close-Up LOD.
-    - `studio.star_splat@1`: Parallel 3×3 starlight bloom splat in Galaxy LOD.
-    - `studio.node_splat@1` + `studio.pick_probe@1`: Half-resolution 32-bit `Grid<Int>` Z-buffer (`prio * 65536 + idx`, native hardware `atomicMax`) plus a 4-byte GPU pick probe enabling **O(1) per-pixel compositing** and **O(1) mouse picking** across 10,000+ nodes.
-  - **Continuous Semantic LOD**: Smooth scroll-wheel zoom (`0.03x .. 2.4x`) transitions seamlessly from a glowing 10,000-star cosmic constellation (`0.455 ms` GPU device time / `1.08 ms` wall-clock at 1280×720) straight into full-resolution Obsidian TrueType node capsules with live node dragging & magnetic snap guides.
-- **Full Live Node Editor & Workbench over Creation Protocol (`kernels/state.ent`, `kernels/workbench.ent`, `kernels/command.ent`)**:
-  - **5 Animated Layouts**: **`DAG`** (Left→Right; 5-stage silicon microchip columns at mega-scale), **`UPFLOW`** (Bottom→Top vertical flow `↑`), **`NEBULA`** (live physics galaxy), **`RADIAL`** (8-arm galactic spiral / elliptical constellation), **`GRID`** (aligned architectural matrix, 100×100 for 10K nodes), plus strided O(1) **`FIT`** (`F`), 16px magnetic **`SNAP`**, and middle/right/`Space+Left` canvas panning anywhere over nodes.
-  - **Real Typed Port Sockets & Live Drag Wiring**: Drag between compatible ports with a glowing rubber-band cubic Bezier wire to emit atomic Creation Protocol `compose` edits (`member <- src.out;`).
-  - **Searchable `+ Add Node` Kernel Picker, Atomic Undo/Redo & Semantic Widgets**: Live `typed()` search + dynamic category chips across 150+ kernels with 6-input auto-wiring & `@domain` emission; live `@palette` swatches, `@toolbox` SDF icons, and `Enum` pills in `PARAMS`; live RGB `@color` 3-channel picker, node-local params, non-destructive `preview` (`👁`), Reset (`↺`), Delete (`×` / `Delete`), Unwire (`×`), and 32-step atomic `Undo`/`Redo` (`Ctrl+Z` / `Ctrl+Y`).
-- **4 Curated Themes + Minimalist Zero-Radius Gradient Nodes + Radial Pie Menu (`kernels/theme.ent`, `kernels/glass.ent`, `kernels/icons.ent`, `kernels/pie_menu.ent`)**:
-  - **Minimalist Sharp Gradient-Edge Nodes**: Architectural zero-radius (`0px`) obsidian node cards with sweeping 3-stop chromatic edge gradients (`accent -> specular -> accent2` on selection/preview, role-colored energy rails, sharp square port pins & zero-radius thumbnail insets).
-  - **AAA 8-Wedge Radial Pie Menu (`Right-Click tap` or `Tab` flick)**: Context-aware radial wheel with sweeping gradient rim, active-sector targeting ray, and instant 1-flick access to `ADD`, `PREVIEW`, `THUMBS`, `PROBE`, `DELETE`, `RESET`, `FIT`, and `LAYOUT` (auto-selecting any right-clicked node).
-  - **Complete Interaction Closure**: GPU multi-node selection (`Left-Drag` sharp gradient marquee box-select, `Shift+Click` toggle, `Ctrl+A` select all, batch drag together), direct on-canvas unwiring (pull any wired input port off into empty space, `Alt+Click` / `Right-Click` on a wired input port, or **`Ctrl+Left-Drag` crimson laser wire-cutter**), live `11×11` pixel-exact `PROBE` magnifier loupe (`P` hotkey or Pie Menu SE), double-click inline numeric entry on scalar sliders (`Enter` to commit, `Shift+Drag` micro-precision), keyboard capture arbitration, and native OS cursor routing (`to stage` slot 6).
-  - **`SOUL`**, **`NOIR`**, **`BLENDER`**, and **`MONO`** themes + `22%..96%` glass opacity presets & scrubber; 4-edge docking; primary/secondary feathered breathing sashes with bidirectional collapse; frame-0 16× supersampled TrueType font atlas (`CascadiaMono.ttf`, `0.00 ms` steady-state).
+---
 
-## Requirements
+## At a Glance
 
-Make sure `ENTELECHY_PACKAGES` includes both Entelechy's built-in atom packages (`text.entpkg`, `ui.entpkg`) and the `entpkg` package shelf containing [`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg).
+| Dimension | Capability |
+| --- | --- |
+| **Pure Self-Hosted Architecture** | 100% `.ent` / `.esn` Shell mounted via `--shell` over any live world or `.entc` capsule (`F12` toggle); Host acts strictly as a policy-free Typed-Field / Raw-RGBA bridge |
+| **Data-Driven GPU/JIT UI-ECS** | Powered by [`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg) (`Rows<UiWidget>` + `Rows<UiCard>` packed into `domain = 64` + declarative `UiDockSpec -> UiWorkspace`); all 5 UI-ECS control nodes stay 100% JIT-resident (`0.104 ms` combined, zero mid-frame GPU sync) |
+| **10,000+ Node GPU Scale** | O(N + E) GPU spatial-hash physics, parallel Bezier scatter-rasterizer, 32-bit atomic Z-buffer picking, and continuous Galaxy Starfield LOD — **`0.83 ms` (`1,205 FPS`, `0.99 ms` median)** at `1280×720` GPU on 10,000 nodes / 16,000 edges |
+| **Live Graph Workbench** | Real typed port wiring, on-canvas unwiring + crimson laser wire-cutter, searchable `+ Add Node` kernel picker, non-destructive live preview (`👁`), node-local editing, 32-step atomic Undo/Redo, explicit Save/Revert |
+| **Visual Craft** | 4 curated frosted-glass themes (`SOUL`, `NOIR`, `BLENDER`, `MONO`), live opacity scrubber, 4-edge docking, feathered breathing sashes, collapsible horizontal-scroll icon racks, GPU HSV/RGBA Color Wheel, 8-wedge Radial Pie Menu, universal 7-type node previews |
 
-## Usage
+---
 
-Mount over any live Entelechy scene or `.entc` capsule (toggle anytime with `F12`):
+## Architecture
 
-```sh
-entelechy-player <world.esn|world.entc> --shell ./entelechy_studio
+```text
+Target World (live .esn / .entc)
+  │  zero-JSON native Typed-Field projection (__world__/*) + optional raw RGBA thumbs
+  ▼
+Pure .ent Graph Enrichment (kernels/graph_meta.ent)
+  │  auto-groups + 7-category output data-type classification (0.00 ms cached)
+  ▼
+64-Slot JIT-Resident UI-ECS (ui_ecs.entpkg + kernels/ui_cards_ecs.ent + kernels/ui_ecs.ent)
+  │  UiDockSpec -> UiWorkspace  ·  Rows<UiCard>[64]  ·  Rows<UiWidget>[64]
+  ▼
+O(1) Picking & State Machine (kernels/state_pick.ent + kernels/state_helpers.ent + kernels/state.ent)
+  │  emits Stage viewport/input/cursor route (`to stage`) & Creation Protocol commands (`to protocol`)
+  ▼
+O(N+E) GPU Physics & Scatter-Raster (kernels/nebula_layout.ent + kernels/nebula_raster.ent)
+  │  64x64 Barnes-Hut spatial hash  ·  parallel Bezier edges  ·  half-res 32-bit atomic pick buffer
+  ▼
+O(1)-Per-Pixel GPU Master Compositor (kernels/view.ent + kernels/cards_view.ent + kernels/nebula_view.ent)
 ```
 
-Launch the interactive 10,000-node / 16,000-edge GPU Galaxy showcase (`stress_10k.esn`):
+### Module Map
+
+| Layer | Files | Responsibility |
+| --- | --- | --- |
+| **Reusable UI-ECS Package** | [`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg) | `UiWidget`, `UiCard`, `UiDockSpec -> UiWorkspace`, unified V/H scrollbar solvers, sharp box / feathered sash / chevron / gradient scrollbar SDFs |
+| **Data & Workspace** | `kernels/types.ent`, `kernels/layout.ent`, `kernels/graph_meta.ent` | Pure Host ABI schemas, `UiState`, Studio workspace adapter, pure-`.ent` auto-grouping & 7-type classification |
+| **UI-ECS Emitters** | `kernels/ui_ecs.ent`, `kernels/ui_cards_ecs.ent` | 48 Chrome entities (`Rows<UiWidget>`) & 64 tab-multiplexed dynamic card/row/port/chip entities (`Rows<UiCard>`) |
+| **Interaction & Protocol** | `kernels/state.ent`, `kernels/state_pick.ent`, `kernels/state_helpers.ent`, `kernels/command.ent` | O(1) GPU Z-buffer picking, laser wire-cutter, scroll/search/numeric sub-solvers, stage routing, Creation Protocol command emission |
+| **10K+ Node Nebula** | `kernels/nebula_layout.ent`, `kernels/nebula_raster.ent`, `kernels/nebula_view.ent`, `kernels/nebula_overlays.ent`, `kernels/galaxy.ent` | 5 layouts (`DAG`, `UPFLOW`, `NEBULA`, `RADIAL`, `GRID`), spatial-hash physics, scatter-rasterizer, Galaxy LOD, `+ Add Node` picker, Group Focus Spotlight |
+| **Compositor & Widgets** | `kernels/view.ent`, `kernels/cards_view.ent`, `kernels/color_wheel.ent`, `kernels/workbench.ent`, `kernels/type_preview.ent`, `kernels/pie_menu.ent`, `kernels/glass.ent`, `kernels/icons.ent`, `kernels/theme.ent`, `kernels/font.ent` | Master GPU compositor, frosted backdrop blur, HSV/RGBA Color Wheel & live-gradient sliders, `@palette`/`@toolbox`/`Enum` decks, universal data-type previews, radial Pie Menu, 16× supersampled TrueType atlas |
+
+---
+
+## Core Capabilities
+
+- **4-Edge Docked Frosted Glass & Adaptive Split**: Dock to Right, Left, Bottom, or Top (via header icons or drag-to-dock title bar); switch seamlessly between atmospheric feathered `OVER` overlay and whole-pixel `DOCK` viewport carving; drag the primary or inner breathing sash with bidirectional collapse.
+- **5 Animated Layouts + Hierarchical Group Focus Spotlight**: Switch live between `DAG` (L→R), `UPFLOW` (B→T), `NEBULA` (physics), `RADIAL`, and `GRID`. Dense graphs auto-collapse into stacked group cards; expanding a group smoothly spotlights its members while dissolving unrelated nodes away (`◉ <group> ×` to return).
+- **Live Creation Protocol Node Editor**: Drag between compatible typed port sockets with a glowing cubic Bezier wire (`compose`), detach wired inputs by pulling them into empty space, `Alt+Click` / `Right-Click` on a wired port, or slice wires with **`Ctrl+Left-Drag`** crimson laser cutter. Search 150+ kernels with live keyboard filtering and dynamic category chips, inspect/preview (`👁`) any node non-destructively, edit node-local parameters, and `Undo`/`Redo` (`Ctrl+Z` / `Ctrl+Y`) across 32 atomic steps before explicit `Ctrl+S` Save or Revert.
+- **GPU HSV/RGBA Color Wheel & Rich Parameter Widgets**: Collapsible pure-`.ent` analytic HSV Hue Ring + S/V Square + checkerboard Alpha bar + live-gradient `R/G/B/A` Sliders mode (with Hue/Sat lock across pure black/white), alongside live `@palette` swatch decks, `@toolbox` SDF strips, `Enum` segmented pills, `Shift+Drag` 8× micro-precision, and double-click inline numeric entry.
+- **Universal Zero-Flicker Node Previews**: Toggle live node thumbnails (`T` or `🖼`); `Image` nodes render crisp area-magnified live thumbnails with `.ent`-owned alpha checkerboard, while non-image nodes display instant `0.00 ms` semantic SDF previews (`IMG`, `VAL`, `COL`, `FLD`, `AUD`, `GEO`, `DAT`) across `NEBULA`, `NODES` Outliner, and `INSPECT`.
+
+---
+
+## Controls & Shortcuts
+
+| Action | Input |
+| --- | --- |
+| Toggle Studio overlay | `F12` |
+| Radial Pie Menu (`ADD`, `PREVIEW`, `THUMBS`, `PROBE`, `DELETE`, `RESET`, `FIT`, `LAYOUT`) | `Right-Click` tap or hold/flick `Tab` |
+| Pan / Zoom Nebula canvas | `Middle-Drag`, `Right-Drag`, or `Space + Left-Drag` / `Scroll Wheel` |
+| Marquee Multi-Select / Toggle / Select All | `Left-Drag` empty canvas / `Shift + Click` / `Ctrl + A` |
+| Wire / Unwire ports | Drag between sockets / Pull wired input off / `Alt + Click` port / `Ctrl + Left-Drag` laser wire-cutter |
+| Frame graph / Fold groups / Live thumbnails / Pixel Probe | `F` / `G` (`Shift + G` all) / `T` / `P` |
+| Exact numeric edit / Micro-precision drag | `Double-Click` scalar slider (`Enter` commits) / `Shift + Drag` |
+| Jump from `NODES` outliner to `NEBULA` | `Double-Click` any outliner row |
+| Save / Undo / Redo / Delete selected | `Ctrl + S` / `Ctrl + Z` / `Ctrl + Y` (`Ctrl + Shift + Z`) / `Delete` |
+
+---
+
+## Quick Start
+
+### 1. Prerequisites
+
+Build `entelechy` and `entelechy-player` from [`Fynn-3D/entelechy`](https://github.com/Fynn-3D/entelechy), and clone [`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg) into your local `entpkg` shelf:
+
+```sh
+git clone https://github.com/entpkg/ui_ecs.entpkg
+```
+
+Point `ENTELECHY_PACKAGES` at both Entelechy's built-in atom packages and your `entpkg` shelf:
+
+**PowerShell (Windows):**
+```powershell
+$env:ENTELECHY_PACKAGES = "<path-to-entelechy>/packages;<path-to-entpkg-shelf>"
+```
+
+**Bash / Zsh (macOS / Linux):**
+```sh
+export ENTELECHY_PACKAGES="<path-to-entelechy>/packages:<path-to-entpkg-shelf>"
+```
+
+### 2. Mount Over Any Live World
+
+```sh
+entelechy-player <world.esn|world.entc> --shell ./entelechy_studio --window 1280x720
+```
+
+### 3. Run the 10,000-Node / 16,000-Edge GPU Galaxy Showcase
 
 ```sh
 entelechy-player ./stress_10k.esn --window 1280x720
 ```
 
-Run checks, replays (JIT + GPU), and GPU per-node benchmarks:
+### 4. Verify & Benchmark
 
 ```sh
-entelechy check ./scene.esn
-entelechy check ./stress_10k.esn
-entelechy replay ./tests/studio.replay --backend jit
-entelechy replay ./tests/stress_10k.replay --backend gpu
+entelechy check ./scene.esn ./stress_10k.esn
+entelechy replay --backend jit ./tests/studio.replay ./tests/stress_10k.replay
+entelechy replay --backend gpu ./tests/stress_10k.replay
+entelechy bench ./scene.esn --window 1280x720 --backend gpu --frames 30 --repeat 2 --nodes
 entelechy bench ./stress_10k.esn --window 1280x720 --backend gpu --frames 30 --repeat 2 --nodes
 ```
+
+---
+
+## Links
+
+- **Entelechy Engine**: https://github.com/Fynn-3D/entelechy
+- **UI-ECS Foundation Package**: https://github.com/entpkg/ui_ecs.entpkg
+- **Official Capability Package Shelf (`.entpkg`)**: https://github.com/entpkg
+- **Interactive Demos**: https://github.com/Fynn-3D/entelechy_demo
+- **Website & Docs**: https://entelechy.run · https://docs.entelechy.run
 
 ## License
 
