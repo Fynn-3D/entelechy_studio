@@ -361,6 +361,18 @@ kernel studio.ui_emit@1 {
                 hint_slot: -1, hint_len: 0, val0: u.proto_scroll, val1: max_s, val2: rx_vh
             };
         }
+        // 50: `PROTO` live event timeline vertical gradient scrollbar (aux = 7)
+        if id == 50 {
+            let log_r = proto_log_rect(pb_area, s);
+            let log_vh = max(16.0 * k, rect_size(log_r).y);
+            let max_s = if pb_vis && u.pane_b_tab == 2 { max(0.0, at(cards, 11).total_h - log_vh) } else { 0.0 };
+            return UiWidget {
+                valid: true, visible: pb_vis && u.pane_b_tab == 2 && max_s > 1.0, enabled: true, active: false,
+                rect: ui_r2v(proto_log_scrollbar_rect(pb_area, s)), clip: pb4,
+                z: 62, region: 5, kind: 7, glyph: 0, action: 60, aux: 7, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: u.proto_log_scroll, val1: max_s, val2: log_vh
+            };
+        }
 
         return ui_empty_widget();
     }

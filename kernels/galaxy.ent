@@ -33,6 +33,7 @@ kernel studio.galaxy_status@1 {
             kernel_count: 0,
             node_param_count: 0,
             swatch_count: 0,
+            proto_log_count: 0,
             world_w: 1280,
             world_h: 720,
             scene: scene_name,

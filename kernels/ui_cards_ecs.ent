@@ -1,6 +1,6 @@
 // Studio Dynamic Card & List Layout Emitter (`domain = 64` -> 100% JIT-resident, 0.00 ms GPU wait!).
 // Built on `ui_ecs.entpkg` (`UiCard`, `UiWorkspace`, `uc_*`) using Pane A / Pane B tab mutual exclusivity:
-//   Pane B (`0..31`): `PARAMS` (0..31) OR `INSPECT` params (0..19) + ports (20..31) OR `PROTO` chips (0..7) + console (8..10)
+//   Pane B (`0..31`): `PARAMS` (0..31) OR `INSPECT` params (0..19) + ports (20..31) OR `PROTO` chips/console/filters/timeline (0..30)
 //   Pane A (`32..63`): `NODES` outliner (32..63) OR `+ Add Node` chips (32..37) + kernel rows (38..63)
 use "ui.entpkg";
 use "ui_ecs.entpkg";
@@ -58,6 +58,14 @@ fn uc_distinct_cat_kernel_idx(kernels: Rows<KernelRow>, k_count: Int, target_slo
     return match target_slot { 1 => found.x, 2 => found.y, 3 => found.z, 4 => found.w, _ => s4 };
 }
 
+fn proto_row_matches(r: ProtoLogRow, filt: Int) -> Bool {
+    if !r.valid { return false; }
+    if filt == 1 { return r.origin == 1; }
+    if filt == 2 { return r.origin == 0; }
+    if filt == 3 { return r.origin == 2; }
+    return true;
+}
+
 /// Parallel ECS Card & List Layout Emitter (`domain = 64`, JIT-resident, 0.00 ms GPU sync).
 kernel studio.ui_cards_emit@1 {
     requires { field.read; field.write; input.read; }
@@ -69,6 +77,7 @@ kernel studio.ui_cards_emit@1 {
     input kernels: Rows<KernelRow>;
     input nparams: Rows<NodeParamRow>;
     input reply: Rows<Int>;
+    input proto_log: Rows<ProtoLogRow>;
     output result: Rows<UiCard>;
     compute {
         let id = element();
@@ -154,16 +163,22 @@ kernel studio.ui_cards_emit@1 {
                 };
             }
 
-            // `PROTO` tab (`pane_b_tab == 2`): 8 quick-op chips (0..7) + console input (8) + SEND (9) + CLR (10)
+            // `PROTO` tab (`pane_b_tab == 2`):
+            //   0..7   = 8 quick-op chips (slot 0 `total_h = rx_tot_h`)
+            //   8..10  = console input (8), SEND (9), CLR (10)
+            //   11..14 = 4 source filter pills ALL/AI/UI/FS (slot 11 `total_h = log_tot_h`, `aux_idx = match_cnt`)
+            //   15..30 = 16 visible sliding-window timeline rows (`action = 68`)
             if u.pane_b_tab == 2 {
                 let rx_r = proto_rx_rect(pb_area, s);
-                let ch_rx = 9.8 * k;
-                let line_h = 13.0 * k;
+                let ch_rx = 9.4 * k;
+                let line_h = 12.6 * k;
                 let cols = max(12, int(floor(max(1.0, rect_size(rx_r).x - 16.0 * k) / ttf_advance(ch_rx))));
                 let raw_n = size(reply);
                 let rep_n = if raw_n > 0 && at(reply, raw_n - 1) == 0 { raw_n - 1 } else { raw_n };
-                let lines = max(1, (max(1, rep_n) + cols - 1) / cols);
-                let rx_tot_h = float(lines) * line_h + 10.0 * k;
+                let top_ext = size(proto_log) > 0 && at(proto_log, 0).valid && (at(proto_log, 0).origin != 0 || rep_n == 0);
+                let disp_n = if u.proto_sel_seq > 0 || top_ext { 96 } else { max(1, rep_n) };
+                let rx_tot_h = float(max(1, (disp_n + cols - 1) / cols)) * line_h + 10.0 * k;
+
                 if id < 8 {
                     let cr = proto_chip_rect(pb_area, s, id);
                     return UiCard {
@@ -195,6 +210,55 @@ kernel studio.ui_cards_emit@1 {
                         rect: uc_r2v(proto_clear_btn_rect(pb_area, s)), aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(pb_area),
                         pane: 8, action: 66, aux_action: 0,
                         target_idx: 0, aux_idx: rep_n, flags: 0, total_h: rx_tot_h
+                    };
+                }
+
+                let log_lim = min(size(proto_log), 32);
+                let match_cnt = if log_lim > 0 {
+                    loop log_lim with cnt = 0 {
+                        if proto_row_matches(at(proto_log, index()), u.proto_filter) { cnt + 1 } else { cnt }
+                    }
+                } else { 0 };
+                let log_r = proto_log_rect(pb_area, s);
+                let pitch = proto_log_row_pitch(s);
+                let log_tot_h = float(match_cnt) * pitch + 6.0 * k;
+
+                if id >= 11 && id <= 14 {
+                    let fi = id - 11;
+                    return UiCard {
+                        valid: true, visible: true,
+                        rect: uc_r2v(proto_filter_rect(pb_area, s, fi)), aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(pb_area),
+                        pane: 9, action: 67, aux_action: 0,
+                        target_idx: fi, aux_idx: match_cnt, flags: if u.proto_filter == fi { 1 } else { 0 }, total_h: log_tot_h
+                    };
+                }
+                if id >= 15 && id <= 30 && match_cnt > 0 {
+                    let slot = id - 15;
+                    let scr = clamp(u.proto_log_scroll, 0.0, max(0.0, log_tot_h - rect_size(log_r).y));
+                    let first_row = max(0, int(floor(scr / max(1.0, pitch))));
+                    let want = first_row + slot;
+                    if want >= match_cnt { return uc_empty_card(); }
+                    let found = loop log_lim with acc = ivec2(0, -1) {
+                        if acc.y >= 0 {
+                            acc
+                        } else {
+                            let li = index();
+                            if proto_row_matches(at(proto_log, li), u.proto_filter) {
+                                if acc.x == want { ivec2(acc.x + 1, li) } else { ivec2(acc.x + 1, -1) }
+                            } else { acc }
+                        }
+                    };
+                    if found.y < 0 { return uc_empty_card(); }
+                    let r_row = at(proto_log, found.y);
+                    let rr = proto_log_row_rect(log_r, s, want, scr);
+                    let on_scr = rr.hi.y >= log_r.lo.y && rr.lo.y <= log_r.hi.y;
+                    return UiCard {
+                        valid: true, visible: on_scr,
+                        rect: uc_r2v(rr), aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(log_r),
+                        pane: 10, action: 68, aux_action: 0,
+                        target_idx: found.y, aux_idx: r_row.seq,
+                        flags: if u.proto_sel_seq > 0 && u.proto_sel_seq == r_row.seq { 1 } else { 0 },
+                        total_h: log_tot_h
                     };
                 }
                 return uc_empty_card();

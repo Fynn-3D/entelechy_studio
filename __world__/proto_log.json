@@ -1,0 +1,38 @@
+[
+  {
+    "index": 0,
+    "valid": true,
+    "seq": 3,
+    "origin": 1,
+    "ok": true,
+    "ms": 0.42,
+    "op": "compose",
+    "channel": "websocket 1",
+    "req": "{\"id\":3,\"op\":\"compose\",\"edits\":[{\"node\":\"lighting\"}]}",
+    "rep": "{\"id\":3,\"ok\":true,\"result\":{\"revision\":4}}"
+  },
+  {
+    "index": 1,
+    "valid": true,
+    "seq": 2,
+    "origin": 2,
+    "ok": true,
+    "ms": 0.0,
+    "op": "publish",
+    "channel": "disk",
+    "req": "lighting.ent -> demo.light@1",
+    "rep": "{\"ok\":true,\"kernel\":\"demo.light@1\",\"gen\":2}"
+  },
+  {
+    "index": 2,
+    "valid": true,
+    "seq": 1,
+    "origin": 0,
+    "ok": true,
+    "ms": 0.18,
+    "op": "status",
+    "channel": "shell",
+    "req": "{\"id\":1,\"op\":\"status\"}",
+    "rep": "{\"id\":1,\"ok\":true,\"result\":{\"loaded\":true}}"
+  }
+]

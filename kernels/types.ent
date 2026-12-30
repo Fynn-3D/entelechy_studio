@@ -31,6 +31,7 @@ struct StatusRow {
     kernel_count: Int;
     node_param_count: Int;
     swatch_count: Int;
+    proto_log_count: Int;
     world_w: Int;
     world_h: Int;
     scene: [Int; 24];
@@ -178,6 +179,21 @@ struct SwatchRow {
     icon: Int;
 }
 
+/// Projected live Creation Protocol & file hot-reload event row from `__world__/proto_log.json`.
+/// `origin`: 0 = UI (Shell), 1 = AI (external Agent / MCP / `--serve`), 2 = FS (disk hot-reload).
+struct ProtoLogRow {
+    index: Int;
+    valid: Bool;
+    seq: Int;
+    origin: Int;
+    ok: Bool;
+    ms: Float;
+    op: [Int; 16];
+    channel: [Int; 16];
+    req: [Int; 96];
+    rep: [Int; 96];
+}
+
 /// Persistent Node Nebula pose, multi-selection & physics state per node slot (0..16,384).
 struct NodePose {
     pos: Vec2;
@@ -219,6 +235,9 @@ struct UiState {
     pane_b_scroll: Float;
     inspect_scroll: Float;
     proto_scroll: Float;
+    proto_log_scroll: Float;
+    proto_filter: Int;        // 0 = ALL, 1 = AI, 2 = UI, 3 = FS
+    proto_sel_seq: Int;       // 0 = LIVE latest, >0 = pinned event seq
     proto_focus: Bool;
     proto_buf: [Int; 64];
     proto_len: Int;

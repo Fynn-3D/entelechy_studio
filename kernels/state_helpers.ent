@@ -255,7 +255,7 @@ fn step_proto_input(
     return ProtoInputStep { focus: next_focus, buf: b3, len: l3, fire: fire };
 }
 
-// ---------------------------------------------------------------- Unified 7-scrollbar solver (`ui_ecs.entpkg`)
+// ---------------------------------------------------------------- Unified 8-scrollbar solver (`ui_ecs.entpkg`)
 
 struct ScrollStep {
     hdr_hs: Float;
@@ -265,6 +265,7 @@ struct ScrollStep {
     pb_s: Float;
     insp_s: Float;
     proto_s: Float;
+    proto_log_s: Float;
     start_val: Float;
 }
 
@@ -284,6 +285,7 @@ fn step_studio_scrolls(
     sb_slot: Int,
     open_toggled: Bool,
     filter_changed: Bool,
+    proto_filter_changed: Bool,
     next_selected: Int,
     hdr_max_hs: Float,
     neb_max_hs: Float,
@@ -292,13 +294,15 @@ fn step_studio_scrolls(
     pb_max_s: Float,
     insp_max_s: Float,
     proto_max_s: Float,
+    proto_log_max_s: Float,
     over_hdr_strip: Bool,
     over_neb_strip: Bool,
     over_add_menu: Bool,
     over_pa_list: Bool,
     over_pb_list: Bool,
     over_inspect: Bool,
-    over_proto: Bool
+    over_proto_rx: Bool,
+    over_proto_log: Bool
 ) -> ScrollStep {
     let k = ui_scale(s);
     let h_wheel = if abs(wx) > 0.001 { wx } else { wy };
@@ -327,6 +331,10 @@ fn step_studio_scrolls(
     let d_pr = if sb_active && sb_slot == 6 {
         ui_scrollbar_drag_v(proto_rx_scrollbar_rect(ws.pane_b_area, s), prev_u.proto_scroll, prev_u.drag_value, prev_u.drag_anchor.y, proto_max_s, rx_vh, s, sb_start, q)
     } else { prev_u.proto_scroll };
+    let log_vh = max(16.0 * k, rect_size(proto_log_rect(ws.pane_b_area, s)).y);
+    let d_pl = if sb_active && sb_slot == 7 {
+        ui_scrollbar_drag_v(proto_log_scrollbar_rect(ws.pane_b_area, s), prev_u.proto_log_scroll, prev_u.drag_value, prev_u.drag_anchor.y, proto_log_max_s, log_vh, s, sb_start, q)
+    } else { prev_u.proto_log_scroll };
 
     let next_hdr = if !prev_u.hdr_icons_open || hdr_max_hs <= 1.0 { 0.0 }
         else if sb_active && sb_slot == 4 { d_hdr }
@@ -354,13 +362,17 @@ fn step_studio_scrolls(
         else { clamp(prev_u.inspect_scroll, 0.0, insp_max_s) };
     let next_pr = if clicked && (hk == 50 || hk == 51 || hk == 62) { 0.0 }
         else if sb_active && sb_slot == 6 { d_pr }
-        else if over_proto { clamp(prev_u.proto_scroll - wy * 28.0 * k, 0.0, proto_max_s) }
+        else if over_proto_rx { clamp(prev_u.proto_scroll - wy * 28.0 * k, 0.0, proto_max_s) }
         else { clamp(prev_u.proto_scroll, 0.0, proto_max_s) };
+    let next_pl = if proto_filter_changed || (clicked && (hk == 50 || hk == 51 || hk == 62)) { 0.0 }
+        else if sb_active && sb_slot == 7 { d_pl }
+        else if over_proto_log { clamp(prev_u.proto_log_scroll - wy * 26.0 * k, 0.0, proto_log_max_s) }
+        else { clamp(prev_u.proto_log_scroll, 0.0, proto_log_max_s) };
     let start_val = if sb_start {
-        match hi { 0 => d_pa, 1 => d_pb, 2 => d_in, 3 => d_add, 4 => d_hdr, 5 => d_neb, _ => d_pr }
+        match hi { 0 => d_pa, 1 => d_pb, 2 => d_in, 3 => d_add, 4 => d_hdr, 5 => d_neb, 6 => d_pr, _ => d_pl }
     } else { prev_u.drag_value };
 
-    return ScrollStep { hdr_hs: next_hdr, neb_hs: next_neb, add_s: next_add, pa_s: next_pa, pb_s: next_pb, insp_s: next_in, proto_s: next_pr, start_val: start_val };
+    return ScrollStep { hdr_hs: next_hdr, neb_hs: next_neb, add_s: next_add, pa_s: next_pa, pb_s: next_pb, insp_s: next_in, proto_s: next_pr, proto_log_s: next_pl, start_val: start_val };
 }
 
 /// Resolves the live system cursor ID (`0..7`) from ECS widget hints, active drags & hover state.
@@ -385,7 +397,7 @@ fn resolve_studio_cursor(
     let is_ns = (next_drag_mode == 2 && !is_side_dock(next_dock_edge)) || (next_drag_mode == 3 && !ws.split_horiz) || hw_cursor == 5;
     let is_clickable = next_pie_open || hw_cursor == 1
         || hk == 40 || hk == 45 || hk == 47 || hk == 48 || hk == 52 || hk == 56 || hk == 58 || hk == 59
-        || hk == 63 || hk == 65 || hk == 66;
+        || hk == 63 || hk == 65 || hk == 66 || hk == 67 || hk == 68;
     let drag_wheel_cross = (next_drag_mode == 13 || (next_drag_mode == 9 && np_is_rgb)) && (next_drag_chan == 0 || next_drag_chan == 1);
     return if next_drag_mode == 6 || next_drag_mode == 7 || next_drag_mode == 4 || next_drag_mode == 12 {
         3

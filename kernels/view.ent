@@ -278,6 +278,7 @@ fn draw_pane_b(
     ports: Rows<PortRow>,
     nparams: Rows<NodeParamRow>,
     swatches: Rows<SwatchRow>,
+    proto_log: Rows<ProtoLogRow>,
     proto_tx: Rows<Int>,
     reply: Rows<Int>,
     u: UiState,
@@ -339,13 +340,16 @@ fn draw_pane_b(
         } else { clear() };
         over(insp_px, sb_px)
     } else {
+        let w_pls = at(widgets, 50);
+        let vis_pl = w_pls.visible && (contains(pb_content, ptr) || (u.drag_mode == 12 && u.drag_index == 7));
+        let sb_pl = draw_gradient_scrollbar(ui_v2r(w_pls.rect), w_pls.val0, w_pls.val1, w_pls.val2, vis_pl, u.hover_wid == 50, u.drag_mode == 12 && u.drag_index == 7, th, s, q);
         let w_prs = at(widgets, 49);
         let vis_pr = w_prs.visible && (contains(pb_content, ptr) || (u.drag_mode == 12 && u.drag_index == 6));
-        let sb_px = draw_gradient_scrollbar(ui_v2r(w_prs.rect), w_prs.val0, w_prs.val1, w_prs.val2, vis_pr, u.hover_wid == 49, u.drag_mode == 12 && u.drag_index == 6, th, s, q);
+        let sb_pr = draw_gradient_scrollbar(ui_v2r(w_prs.rect), w_prs.val0, w_prs.val1, w_prs.val2, vis_pr, u.hover_wid == 49, u.drag_mode == 12 && u.drag_index == 6, th, s, q);
         let proto_px = if contains(area, q) {
-            draw_proto_panel(atlas, cards, proto_tx, reply, st, u, th, area, s, breath, q)
+            draw_proto_panel(atlas, cards, proto_log, proto_tx, reply, st, u, th, area, s, breath, q)
         } else { clear() };
-        over(proto_px, sb_px)
+        over(proto_px, over(sb_pl, sb_pr))
     };
     return over(body, tabbar);
 }
@@ -451,6 +455,7 @@ kernel studio.view@1 {
     input node_pick: Grid<Int>;
     input widgets: Rows<UiWidget>;
     input cards: Rows<UiCard>;
+    input proto_log: Rows<ProtoLogRow>;
     input proto_tx: Rows<Int>;
     input reply: Rows<Int>;
     input ui: Rows<UiState>;
@@ -481,7 +486,7 @@ kernel studio.view@1 {
             let shell = draw_glass_drawer(glass_bg, win, ws.drawer, u.dock_edge, u.split_viewport, th, u.glass_opacity, k, q);
             let hdr = draw_drawer_header(atlas, labels, widgets, st, u, th, ws, s, q);
             let pa = draw_pane_a(atlas, thumbs, labels, widgets, cards, st, nodes, ports, kernels, poses, edge_acc, node_pick, u, th, ws, s, now, breath, q);
-            let pb = draw_pane_b(atlas, thumbs, labels, widgets, cards, st, params, nodes, ports, nparams, swatches, proto_tx, reply, u, th, ws, s, breath, q);
+            let pb = draw_pane_b(atlas, thumbs, labels, widgets, cards, st, params, nodes, ports, nparams, swatches, proto_log, proto_tx, reply, u, th, ws, s, breath, q);
             let inner_sash = draw_inner_split_chrome(ws, s, u, th, breath, q);
             let outer_sash = draw_outer_sash_chrome(ws, win, s, u, th, breath, q);
             let toast = draw_status_toast(atlas, st, ws.drawer, s, q);
