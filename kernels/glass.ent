@@ -70,7 +70,7 @@ kernel studio.blur_h@1 {
         let s = scale();
         let u = at(ui, 0);
         if u.drawer_collapsed { return vec4(0.0, 0.0, 0.0, 1.0); }
-        let dst_sz = max(vec2(64.0, 64.0), floor(win / 4.0));
+        let dst_sz = max(vec2(64.0, 64.0), floor(win / vec2(256.0, 4.0)) * vec2(64.0, 1.0));
         let uv = (coord() + 0.5) / dst_sz;
         let q = uv * win;
         let ws = at(workspace, 0);

@@ -260,11 +260,13 @@ node workspace: studio.workspace_solve@1 {
 }
 
 // Real-time 2-pass 1/4-res GPU Frosted Glass backdrop blur with drawer-scissor early-out (`unorm8`).
+// Width is rounded to a multiple of 64 px (256 B/row) to satisfy WebGPU `copy_buffer_to_texture`
+// alignment natively with zero `RowPad` staging pass or extra buffer.
 node blur_h: studio.blur_h@1 {
     world <- world;
     workspace <- workspace.result;
     ui <- ui_state.result;
-    domain = max(vec2(64, 64), floor(window() / 4));
+    domain = max(vec2(64, 64), floor(window() / vec2(256, 4)) * vec2(64, 1));
 }
 
 node blur_v: studio.blur_v@1 {

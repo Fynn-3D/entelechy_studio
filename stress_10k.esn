@@ -212,7 +212,7 @@ node blur_h: studio.blur_h@1 {
     world <- world_bg.result;
     workspace <- workspace.result;
     ui <- ui_state.result;
-    domain = max(vec2(64, 64), floor(window() / 4));
+    domain = max(vec2(64, 64), floor(window() / vec2(256, 4)) * vec2(64, 1));
 }
 node blur_v: studio.blur_v@1 {
     blur_h <- blur_h.result;
