@@ -1,6 +1,8 @@
 // O(N + E) GPU Scatter-Rasterizer for 10,000+ Nodes and 16,000+ Edges:
-//   - `studio.edge_splat@1`: parallel GPU cubic Bezier rasterizer into `Grid<IVec4>`
-//     (viewport-clipped 2-tap perpendicular AA close-up; luminous bundled cosmic filaments at Galaxy LOD!)
+//   - `studio.neb_raster_key@1`: 1-element JIT projection isolating Nebula-visible state so
+//     `PARAMS` drags, `PROTO` console edits, header hovers & 250ms FPS ticks NEVER invalidate GPU scatter!
+//   - `studio.edge_splat@1`: time-independent parallel GPU cubic Bezier rasterizer into `Grid<IVec4>`
+//     (analytical cubic derivative, 2-tap perpendicular AA close-up, cosmic filaments at Galaxy LOD!)
 //   - `studio.star_splat@1`: parallel GPU starlight bloom into `edge_acc.w` at Galaxy LOD
 //   - `studio.node_splat@1`: half-resolution GPU 32-bit `Grid<Int>` Z-buffer (`prio * 65536 + idx`)
 //     using native 32-bit hardware `atomicMax` for O(1) pixel rendering & O(1) mouse picking!
@@ -9,13 +11,96 @@ use "ui_ecs.entpkg";
 use "types.ent";
 use "layout.ent";
 
+/// 1-element JIT projection isolating Nebula camera/visibility/counts from unrelated Studio UI state.
+kernel studio.neb_raster_key@1 {
+    requires { field.read; field.write; }
+    input ui: Rows<UiState>;
+    input status: Rows<StatusRow>;
+    output result: Rows<NebRasterKey>;
+    compute {
+        let u = at(ui, 0);
+        let st = at(status, 0);
+        return NebRasterKey {
+            drawer_collapsed: u.drawer_collapsed,
+            split_collapsed: u.split_collapsed,
+            pane_a_tab: u.pane_a_tab,
+            dock_edge: u.dock_edge,
+            drawer_extent: u.drawer_extent,
+            split_ratio: u.split_ratio,
+            cam_pos: u.cam_pos,
+            cam_zoom: u.cam_zoom,
+            layout_mode: u.layout_mode,
+            thumbs_enabled: u.thumbs_enabled,
+            group_folded: u.group_folded,
+            focus_group: u.focus_group,
+            focus_last_group: u.focus_last_group,
+            focus_fade: u.focus_fade,
+            selected_node: u.selected_node,
+            neb_hover_node: if u.hover_kind == 43 { u.hover_index } else { -1 },
+            neb_drag_node: if u.drag_mode == 7 { u.drag_index } else { -1 },
+            node_count: st.node_count,
+            edge_count: st.edge_count,
+            port_count: st.port_count
+        };
+    }
+}
+
+fn rk_canvas(win: Vec2, s: Float, rk: NebRasterKey) -> Rect {
+    let spec = UiDockSpec {
+        dock_edge: rk.dock_edge,
+        drawer_extent: rk.drawer_extent,
+        drawer_collapsed: rk.drawer_collapsed,
+        split_viewport: false,
+        split_ratio: rk.split_ratio,
+        split_collapsed: rk.split_collapsed,
+        header_h: 30.0,
+        tabbar_h: 28.0,
+        pad_x: 10.0,
+        pad_y: 6.0
+    };
+    return ui_solve_workspace(win, s, spec).pane_a_content;
+}
+
+fn rk_to_screen(canvas: Rect, rk: NebRasterKey, gp: Vec2) -> Vec2 {
+    return rect_middle(canvas) + (gp - rk.cam_pos) * rk.cam_zoom;
+}
+
+fn rk_group_folded(rk: NebRasterKey, g: Int) -> Bool {
+    if g < 0 || g >= 32 { return false; }
+    return rk.group_folded[clamp(g, 0, 31)] != 0;
+}
+
+fn rk_collapsed_member(n: NodeRow, idx: Int, rk: NebRasterKey) -> Bool {
+    return n.group >= 0 && n.group < 32 && rk_group_folded(rk, n.group) && n.group_lead != idx;
+}
+
+fn rk_collapsed_lead(n: NodeRow, idx: Int, rk: NebRasterKey) -> Bool {
+    return n.group >= 0 && n.group < 32 && rk_group_folded(rk, n.group) && n.group_lead == idx;
+}
+
+fn rk_active_spotlight(rk: NebRasterKey) -> Int {
+    return if rk.focus_group >= 0 { rk.focus_group } else if rk.focus_fade > 0.001 { rk.focus_last_group } else { -1 };
+}
+
+fn rk_focus_alpha(n: NodeRow, rk: NebRasterKey) -> Float {
+    let fg = rk_active_spotlight(rk);
+    if fg < 0 || rk.focus_fade <= 0.001 { return 1.0; }
+    if n.group == fg { return 1.0; }
+    return saturate(1.0 - rk.focus_fade);
+}
+
+fn rk_node_half(n: NodeRow, rk: NebRasterKey) -> Vec2 {
+    return if n.valid && rk.thumbs_enabled && !is_galaxy_lod(rk.cam_zoom) { vec2(55.0, 48.0) } else { neb_node_half() };
+}
+
 fn eval_cubic_r(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: Float) -> Vec2 {
     let it = 1.0 - t;
-    let b0 = it * it * it;
-    let b1 = 3.0 * it * it * t;
-    let b2 = 3.0 * it * t * t;
-    let b3 = t * t * t;
-    return p0 * b0 + p1 * b1 + p2 * b2 + p3 * b3;
+    return p0 * (it * it * it) + p1 * (3.0 * it * it * t) + p2 * (3.0 * it * t * t) + p3 * (t * t * t);
+}
+
+fn eval_cubic_deriv_r(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: Float) -> Vec2 {
+    let it = 1.0 - t;
+    return (p1 - p0) * (3.0 * it * it) + (p2 - p1) * (6.0 * it * t) + (p3 - p2) * (3.0 * t * t);
 }
 
 /// Conservative 1D slab clip of segment `p0 -> p3` against `[lo, hi]` to keep long
@@ -36,9 +121,7 @@ fn clip_segment_t(p0: Vec2, p3: Vec2, lo: Vec2, hi: Vec2) -> Vec2 {
         let b = (hi.y - p0.y) / d.y;
         vec2(min(a, b), max(a, b))
     };
-    let t0 = clamp(max(tx.x, ty.x), 0.0, 1.0);
-    let t1 = clamp(min(tx.y, ty.y), 0.0, 1.0);
-    return vec2(t0, t1);
+    return vec2(clamp(max(tx.x, ty.x), 0.0, 1.0), clamp(min(tx.y, ty.y), 0.0, 1.0));
 }
 
 fn same_name16_r(a: [Int; 16], b: [Int; 16]) -> Bool {
@@ -77,78 +160,65 @@ kernel studio.zero_edge_acc@1 {
     compute { return ivec4(0, 0, 0, 0); }
 }
 
-/// O(E) parallel GPU cubic Bezier edge rasterizer into `Grid<IVec4>`:
+/// O(E) time-independent parallel GPU cubic Bezier edge rasterizer into `Grid<IVec4>`
+/// (100% cached at `0.00 ms` whenever Nebula camera, poses, and selection stay still!):
 ///   x = normal translucent wire energy, y = focused/connected energy,
-///   z = `<~` stateful feedback pulse energy, w = reserved for starlight bloom.
+///   z = `<~` stateful feedback energy (animated in `view`), w = reserved for starlight bloom.
 kernel studio.edge_splat@1 {
-    requires { field.read; field.write; input.read; time.read; }
+    requires { field.read; field.write; input.read; }
     input edges: Rows<EdgeRow>;
     input nodes: Rows<NodeRow>;
     input poses: Rows<NodePose>;
     input ports: Rows<PortRow>;
-    input status: Rows<StatusRow>;
-    input ui: Rows<UiState>;
+    input rk: Rows<NebRasterKey>;
     input empty: Grid<IVec4>;
     output result: Grid<IVec4>;
     struct EdgeDrop { pixel: Vec2; sums: IVec4; }
     scatter over edges into empty with sum {
         let none = EdgeDrop { pixel: vec2(-1.0, -1.0), sums: ivec4(0, 0, 0, 0) };
-        let u = at(ui, 0);
-        if u.drawer_collapsed || u.split_collapsed == 1 || u.pane_a_tab != 0 { return none; }
+        let k = at(rk, 0);
+        if k.drawer_collapsed || k.split_collapsed == 1 || k.pane_a_tab != 0 { return none; }
 
-        let st = at(status, 0);
-        let n_count = max(0, min(min(st.node_count, size(nodes)), max_nebula_nodes()));
+        let n_count = max(0, min(min(k.node_count, size(nodes)), max_nebula_nodes()));
         let e_idx = element();
-        if e_idx >= st.edge_count { return none; }
+        if e_idx >= k.edge_count { return none; }
         let e = at(edges, e_idx);
         if !e.valid || e.from < 0 || e.to < 0 || e.from >= n_count || e.to >= n_count { return none; }
 
         let win = max(window(), vec2(320.0, 180.0));
-        let s = scale();
-        let dr = drawer_rect(win, s, u);
-        let body = drawer_body_rect(dr, s);
-        let canvas = pane_content_rect(pane_a_rect(body, s, u), s);
-        let z = u.cam_zoom;
+        let canvas = rk_canvas(win, scale(), k);
+        let z = k.cam_zoom;
         let galaxy = is_galaxy_lod(z);
-        let vflow = u.layout_mode == 4;
-        let half = neb_node_half() * z;
+        let vflow = k.layout_mode == 4;
 
         let raw_n_from = at(nodes, e.from);
         let raw_n_to = at(nodes, e.to);
-        let from_remapped = node_is_collapsed_member(raw_n_from, e.from, u);
-        let to_remapped = node_is_collapsed_member(raw_n_to, e.to, u);
+        let from_remapped = rk_collapsed_member(raw_n_from, e.from, k);
+        let to_remapped = rk_collapsed_member(raw_n_to, e.to, k);
         let vis_from = if from_remapped { clamp(raw_n_from.group_lead, 0, n_count - 1) } else { e.from };
         let vis_to = if to_remapped { clamp(raw_n_to.group_lead, 0, n_count - 1) } else { e.to };
-        // Hide internal intra-group wires when the group is collapsed; external wires route to group lead!
         if e.from != e.to && vis_from == vis_to { return none; }
 
-        // Group Focus Spotlight: unrelated wires fade smoothly to 0.0; group boundary wires whisper softly!
-        let fg = active_spotlight_group(u);
-        let edge_vis = if fg >= 0 && u.focus_fade > 0.001 {
+        let fg = rk_active_spotlight(k);
+        let edge_vis = if fg >= 0 && k.focus_fade > 0.001 {
             let in_f = raw_n_from.group == fg;
             let in_t = raw_n_to.group == fg;
-            if in_f && in_t {
-                1.0
-            } else if in_f || in_t {
-                mix(1.0, 0.24, u.focus_fade)
-            } else {
-                saturate(1.0 - u.focus_fade)
-            }
+            if in_f && in_t { 1.0 } else if in_f || in_t { mix(1.0, 0.24, k.focus_fade) } else { saturate(1.0 - k.focus_fade) }
         } else {
             1.0
         };
         if edge_vis <= 0.04 { return none; }
 
-        let p_from_c = neb_to_screen(canvas, u, at(poses, vis_from).pos);
-        let p_to_c = neb_to_screen(canvas, u, at(poses, vis_to).pos);
+        let p_from_c = rk_to_screen(canvas, k, at(poses, vis_from).pos);
+        let p_to_c = rk_to_screen(canvas, k, at(poses, vis_to).pos);
         let is_self = vis_from == vis_to;
         if galaxy && is_self { return none; }
 
-        let port_count = if galaxy { 0 } else { max(0, min(min(st.port_count, size(ports)), max_nebula_ports())) };
+        let port_count = if galaxy { 0 } else { max(0, min(min(k.port_count, size(ports)), max_nebula_ports())) };
         let n_from = at(nodes, vis_from);
         let n_to = at(nodes, vis_to);
-        let half_from = neb_node_half_for(n_from, u) * z;
-        let half_to = neb_node_half_for(n_to, u) * z;
+        let half_from = rk_node_half(n_from, k) * z;
+        let half_to = rk_node_half(n_to, k) * z;
         let nr_from = Rect { lo: p_from_c - half_from, hi: p_from_c + half_from };
         let nr_to = Rect { lo: p_to_c - half_to, hi: p_to_c + half_to };
 
@@ -173,7 +243,6 @@ kernel studio.edge_splat@1 {
             port_socket_screen_pos(nr_to, vflow, false, si, max(1, n_to.inputs), z)
         };
 
-        // Fast frustum reject against Pane A canvas.
         let pad = if galaxy { 18.0 } else { 52.0 * z };
         let lo = min(p0, p3) - pad;
         let hi = max(p0, p3) + pad;
@@ -203,7 +272,7 @@ kernel studio.edge_splat@1 {
             vec2(p3.x - span, p3.y)
         };
 
-        let focus_node = if u.hover_kind == 43 { u.hover_index } else { u.selected_node };
+        let focus_node = if k.neb_hover_node >= 0 { k.neb_hover_node } else { k.selected_node };
         let connected = focus_node >= 0 && (vis_from == focus_node || vis_to == focus_node);
         let approx_len = length(delta) + (if is_self { 64.0 * z } else { 0.0 });
         let curve_len = if galaxy {
@@ -215,10 +284,8 @@ kernel studio.edge_splat@1 {
         let cy0 = int(floor(canvas.lo.y));
         let cx1 = int(ceil(canvas.hi.x));
         let cy1 = int(ceil(canvas.hi.y));
-        let now = time();
 
         if galaxy {
-            // Luminous unbroken cosmic edge-bundling filaments across 16,000+ edges!
             let g_steps = clamp(int(approx_len * 0.78), 8, 96);
             let long_dim = approx_len > 280.0;
             let raw_e = if connected {
@@ -249,8 +316,6 @@ kernel studio.edge_splat@1 {
             return none;
         }
 
-        // Close-up: clip long cross-graph wires to the visible viewport slab, then splat
-        // razor-sharp 2-tap perpendicular anti-aliased Bezier curves (zero stippling!).
         let clip_t = if !is_self && approx_len > 260.0 {
             let m = vec2(max(120.0, span * 0.65), max(120.0, span * 0.65));
             clip_segment_t(p0, p3, canvas.lo - m, canvas.hi + m)
@@ -259,20 +324,15 @@ kernel studio.edge_splat@1 {
         };
         if clip_t.y <= clip_t.x + 0.0001 { return none; }
         let vis_len = curve_len * (clip_t.y - clip_t.x);
-        let steps = clamp(int(vis_len * 1.45), 18, 260);
-        let dt_eps = (clip_t.y - clip_t.x) / float(steps);
+        let steps = clamp(int(vis_len * 1.15), 14, 180);
+        let gain = (if connected { 215.0 } else if focus_node >= 0 { 52.0 } else { 145.0 }) * edge_vis;
 
         loop steps with j = 0 {
             let t = mix(clip_t.x, clip_t.y, (float(j) + 0.5) / float(steps));
             let pt = eval_cubic_r(p0, p1, p2, p3, t);
             if pt.x >= canvas.lo.x - 1.0 && pt.x <= canvas.hi.x + 1.0 && pt.y >= canvas.lo.y - 1.0 && pt.y <= canvas.hi.y + 1.0 {
-                let pt2 = eval_cubic_r(p0, p1, p2, p3, min(1.0, t + dt_eps));
-                let tang = pt2 - pt;
-                let horiz = abs(tang.x) >= abs(tang.y);
-                let pulse = 0.74 + 0.26 * sin(t * 18.0 - now * 3.4);
-                let gain = (if connected { 215.0 * pulse } else if focus_node >= 0 { 52.0 } else { 145.0 * (if e.previous { pulse } else { 1.0 }) }) * edge_vis;
-
-                if horiz {
+                let tang = eval_cubic_deriv_r(p0, p1, p2, p3, t);
+                if abs(tang.x) >= abs(tang.y) {
                     let px = int(floor(pt.x));
                     let fy_raw = pt.y - 0.5;
                     let py = int(floor(fy_raw));
@@ -302,36 +362,33 @@ kernel studio.edge_splat@1 {
     }
 }
 
-/// O(N) parallel GPU Galaxy Starfield bloom splat (runs ONLY in Galaxy LOD `cam_zoom < 0.34`).
+/// O(N) parallel GPU Galaxy Starfield bloom splat (runs ONLY in Galaxy LOD `cam_zoom < 0.34`,
+/// 100% cached at `0.00 ms` whenever Nebula camera & poses stay still!).
 kernel studio.star_splat@1 {
     requires { field.read; field.write; input.read; }
     input poses: Rows<NodePose>;
     input nodes: Rows<NodeRow>;
-    input status: Rows<StatusRow>;
-    input ui: Rows<UiState>;
+    input rk: Rows<NebRasterKey>;
     input edge_acc: Grid<IVec4>;
     output result: Grid<IVec4>;
     struct StarDrop { pixel: Vec2; sums: IVec4; }
     scatter over poses into edge_acc with sum {
         let none = StarDrop { pixel: vec2(-1.0, -1.0), sums: ivec4(0, 0, 0, 0) };
-        let u = at(ui, 0);
-        if u.drawer_collapsed || u.split_collapsed == 1 || u.pane_a_tab != 0 || !is_galaxy_lod(u.cam_zoom) {
+        let k = at(rk, 0);
+        if k.drawer_collapsed || k.split_collapsed == 1 || k.pane_a_tab != 0 || !is_galaxy_lod(k.cam_zoom) {
             return none;
         }
-        let st = at(status, 0);
         let i = element();
-        let n_count = max(0, min(min(st.node_count, size(nodes)), max_nebula_nodes()));
+        let n_count = max(0, min(min(k.node_count, size(nodes)), max_nebula_nodes()));
         if i >= n_count { return none; }
         let n = at(nodes, i);
-        if node_is_collapsed_member(n, i, u) { return none; }
-        let vis = node_focus_alpha(n, u);
+        if rk_collapsed_member(n, i, k) { return none; }
+        let vis = rk_focus_alpha(n, k);
         if vis <= 0.04 { return none; }
 
         let win = max(window(), vec2(320.0, 180.0));
-        let s = scale();
-        let dr = drawer_rect(win, s, u);
-        let canvas = pane_content_rect(pane_a_rect(drawer_body_rect(dr, s), s, u), s);
-        let sp = neb_to_screen(canvas, u, at(poses, i).pos);
+        let canvas = rk_canvas(win, scale(), k);
+        let sp = rk_to_screen(canvas, k, at(poses, i).pos);
         if sp.x < canvas.lo.x - 4.0 || sp.x > canvas.hi.x + 4.0 || sp.y < canvas.lo.y - 4.0 || sp.y > canvas.hi.y + 4.0 {
             return none;
         }
@@ -342,12 +399,11 @@ kernel studio.star_splat@1 {
         let cy1 = int(ceil(canvas.hi.y));
         let ix = int(floor(sp.x));
         let iy = int(floor(sp.y));
-        let sel = u.selected_node == i || (u.hover_kind == 43 && u.hover_index == i);
+        let sel = k.selected_node == i || k.neb_hover_node == i;
 
-        // Compact 3x3 soft starlight kernel (9 atomic adds per visible star).
-        loop 9 with k = 0 {
-            let dx = (k % 3) - 1;
-            let dy = (k / 3) - 1;
+        loop 9 with j = 0 {
+            let dx = (j % 3) - 1;
+            let dy = (j / 3) - 1;
             let px = ix + dx;
             let py = iy + dy;
             if px >= cx0 && px < cx1 && py >= cy0 && py < cy1 {
@@ -362,50 +418,46 @@ kernel studio.star_splat@1 {
                 };
                 emit(StarDrop { pixel: vec2(float(px), float(py)), sums: drop });
             }
-            k + 1
+            j + 1
         };
         return none;
     }
 }
 
 /// O(N) parallel GPU half-resolution 32-bit Node Z-Buffer (`Grid<Int>`, key = prio * 65536 + idx).
-/// Uses native hardware 32-bit `atomicMax` (2x lower VRAM & zero 64-bit CAS stalls!).
+/// 100% cached at `0.00 ms` whenever Nebula camera, poses, and selection stay still!
 kernel studio.node_splat@1 {
     requires { field.read; field.write; input.read; }
     input poses: Rows<NodePose>;
     input nodes: Rows<NodeRow>;
-    input status: Rows<StatusRow>;
-    input ui: Rows<UiState>;
+    input rk: Rows<NebRasterKey>;
     input empty: Grid<Int>;
     output result: Grid<Int>;
     struct PickDrop { pixel: Vec2; key: Int; }
     scatter over poses into empty with max {
         let none = PickDrop { pixel: vec2(-1.0, -1.0), key: -1 };
-        let u = at(ui, 0);
-        if u.drawer_collapsed || u.split_collapsed == 1 || u.pane_a_tab != 0 { return none; }
+        let k = at(rk, 0);
+        if k.drawer_collapsed || k.split_collapsed == 1 || k.pane_a_tab != 0 { return none; }
 
-        let st = at(status, 0);
         let i = element();
-        let n_count = max(0, min(min(st.node_count, size(nodes)), max_nebula_nodes()));
+        let n_count = max(0, min(min(k.node_count, size(nodes)), max_nebula_nodes()));
         if i >= n_count { return none; }
         let n = at(nodes, i);
-        if node_is_collapsed_member(n, i, u) { return none; }
-        let vis = node_focus_alpha(n, u);
+        if rk_collapsed_member(n, i, k) { return none; }
+        let vis = rk_focus_alpha(n, k);
         if vis <= 0.04 { return none; }
 
         let win = max(window(), vec2(320.0, 180.0));
-        let s = scale();
-        let dr = drawer_rect(win, s, u);
-        let canvas = pane_content_rect(pane_a_rect(drawer_body_rect(dr, s), s, u), s);
-        let z = u.cam_zoom;
-        let sp = neb_to_screen(canvas, u, at(poses, i).pos);
+        let canvas = rk_canvas(win, scale(), k);
+        let z = k.cam_zoom;
+        let sp = rk_to_screen(canvas, k, at(poses, i).pos);
         let galaxy = is_galaxy_lod(z);
 
-        let base_prio = if u.drag_mode == 7 && u.drag_index == i {
+        let base_prio = if k.neb_drag_node == i {
             5
-        } else if u.selected_node == i {
+        } else if k.selected_node == i {
             4
-        } else if u.hover_kind == 43 && u.hover_index == i {
+        } else if k.neb_hover_node == i {
             3
         } else if n.is_output {
             2
@@ -414,7 +466,7 @@ kernel studio.node_splat@1 {
         } else {
             0
         };
-        let fg = active_spotlight_group(u);
+        let fg = rk_active_spotlight(k);
         let prio = base_prio + (if fg >= 0 && n.group == fg { 6 } else { 0 });
         let key = prio * 65536 + i;
         let gsz = size(empty);
@@ -425,26 +477,23 @@ kernel studio.node_splat@1 {
             }
             let hx = int(floor(sp.x * 0.5));
             let hy = int(floor(sp.y * 0.5));
-            // 3x3 half-res star footprint (= 6x6 screen px) for instant O(1) star picking!
-            loop 9 with k = 0 {
-                let px = hx + (k % 3) - 1;
-                let py = hy + (k / 3) - 1;
+            loop 9 with j = 0 {
+                let px = hx + (j % 3) - 1;
+                let py = hy + (j / 3) - 1;
                 if px >= 0 && px < int(gsz.x) && py >= 0 && py < int(gsz.y) {
                     emit(PickDrop { pixel: vec2(float(px), float(py)), key: key });
                 }
-                k + 1
+                j + 1
             };
             return none;
         }
 
-        // Close-up capsule bounding box (padded to cover protruding square port sockets, hover halos,
-        // and subtle stacked-card back plate on collapsed group leads).
-        let vflow = u.layout_mode == 4;
-        let is_stack = node_is_collapsed_lead(n, i, u);
+        let vflow = k.layout_mode == 4;
+        let is_stack = rk_collapsed_lead(n, i, k);
         let pad_x = if vflow { max(4.5, 5.5 * z) } else { max(6.5, 7.5 * z) };
         let pad_y = if vflow { max(6.5, 7.5 * z) } else { max(4.5, 5.5 * z) };
         let stack_pad = if is_stack { 5.0 * z } else { 0.0 };
-        let half = neb_node_half_for(n, u) * z + vec2(pad_x + stack_pad, pad_y + stack_pad);
+        let half = rk_node_half(n, k) * z + vec2(pad_x + stack_pad, pad_y + stack_pad);
         let lo = max(sp - half, canvas.lo);
         let hi = min(sp + half, canvas.hi);
         if hi.x <= lo.x || hi.y <= lo.y { return none; }
@@ -464,6 +513,24 @@ kernel studio.node_splat@1 {
             dy + 1
         };
         return none;
+    }
+}
+
+/// 1-element JIT gate waking `pick_probe` ONLY when the scene exceeds 256 nodes AND the
+/// pointer is hovering the live Nebula canvas (eliminates GPU->CPU pick readback sync on
+/// <= 256-node worlds and whenever hovering/dragging `PARAMS`, `INSPECT`, `PROTO`, or headers!).
+kernel studio.need_gpu_pick@1 {
+    requires { field.read; field.write; input.read; }
+    input rk: Rows<NebRasterKey>;
+    output result: Rows<Int>;
+    compute {
+        let k = at(rk, 0);
+        if k.drawer_collapsed || k.split_collapsed == 1 || k.pane_a_tab != 0 || k.node_count <= 256 {
+            return 0;
+        }
+        let win = max(window(), vec2(320.0, 180.0));
+        let canvas = rk_canvas(win, scale(), k);
+        return if contains(canvas, pointer()) { 1 } else { 0 };
     }
 }
 

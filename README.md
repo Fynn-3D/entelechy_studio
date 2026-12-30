@@ -11,8 +11,8 @@
 | Dimension | Capability |
 | --- | --- |
 | **Pure Self-Hosted Architecture** | 100% `.ent` / `.esn` Shell mounted via `--shell` over any live world or `.entc` capsule (`F12` toggle); Host acts strictly as a policy-free Typed-Field / Raw-RGBA bridge |
-| **Data-Driven GPU/JIT UI-ECS** | Powered by [`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg) (`Rows<UiWidget>` + `Rows<UiCard>` packed into `domain = 64` + declarative `UiDockSpec -> UiWorkspace`); all 5 UI-ECS control nodes stay 100% JIT-resident (`0.104 ms` combined, zero mid-frame GPU sync) |
-| **10,000+ Node GPU Scale** | O(N + E) GPU spatial-hash physics, parallel Bezier scatter-rasterizer, 32-bit atomic Z-buffer picking, and continuous Galaxy Starfield LOD — **`0.83 ms` (`1,205 FPS`, `0.99 ms` median)** at `1280×720` GPU on 10,000 nodes / 16,000 edges |
+| **Data-Driven GPU/JIT UI-ECS** | Powered by [`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg) (`Rows<UiWidget>` + `Rows<UiCard>` packed into `domain = 64` + declarative `UiDockSpec -> UiWorkspace`); all UI-ECS, command, and routing nodes stay 100% JIT-resident with **zero GPU sync stalls** — **`0.31 ms` steady-state** (`0.20 ms` GPU) at `1280×720` |
+| **10,000+ Node GPU Scale** | O(N + E) GPU spatial-hash physics, isolated `NebRasterKey` scatter caching, parallel Bezier scatter-rasterizer, `awake`-gated 32-bit atomic Z-buffer picking, and continuous Galaxy Starfield LOD — **`0.78 ms` (`1,282 FPS`, `0.95 ms` median)** at `1280×720` GPU on 10,000 nodes / 16,000 edges |
 | **Live Graph Workbench** | Real typed port wiring, on-canvas unwiring + crimson laser wire-cutter, searchable `+ Add Node` kernel picker, non-destructive live preview (`👁`), node-local editing, 32-step atomic Undo/Redo, explicit Save/Revert |
 | **Visual Craft** | 4 curated frosted-glass themes (`SOUL`, `NOIR`, `BLENDER`, `MONO`), live opacity scrubber, 4-edge docking, feathered breathing sashes, collapsible horizontal-scroll icon racks, GPU HSV/RGBA Color Wheel, 8-wedge Radial Pie Menu, universal 7-type node previews |
 

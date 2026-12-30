@@ -179,6 +179,42 @@ struct SwatchRow {
     icon: Int;
 }
 
+/// Projected live per-node timing row (`__world__/timings.json`, 1:1 aligned with `node_index`).
+struct TimingRow {
+    index: Int;
+    valid: Bool;
+    node_index: Int;
+    id: [Int; 20];
+    ms: Float;
+    pct: Float;
+}
+
+/// Minimal Nebula-only rasterization key projected from `UiState` + `StatusRow` (`domain = 1` JIT).
+/// Keeps GPU `edge_splat` / `star_splat` / `node_splat` 100% cached (`0.00 ms`) while dragging
+/// `PARAMS` sliders, typing in `PROTO`, hovering header controls, or receiving 250ms FPS ticks!
+struct NebRasterKey {
+    drawer_collapsed: Bool;
+    split_collapsed: Int;
+    pane_a_tab: Int;
+    dock_edge: Int;
+    drawer_extent: Float;
+    split_ratio: Float;
+    cam_pos: Vec2;
+    cam_zoom: Float;
+    layout_mode: Int;
+    thumbs_enabled: Bool;
+    group_folded: [Int; 32];
+    focus_group: Int;
+    focus_last_group: Int;
+    focus_fade: Float;
+    selected_node: Int;
+    neb_hover_node: Int;
+    neb_drag_node: Int;
+    node_count: Int;
+    edge_count: Int;
+    port_count: Int;
+}
+
 /// Projected live Creation Protocol & file hot-reload event row from `__world__/proto_log.json`.
 /// `origin`: 0 = UI (Shell), 1 = AI (external Agent / MCP / `--serve`), 2 = FS (disk hot-reload).
 struct ProtoLogRow {
@@ -413,4 +449,13 @@ fn same_type24(a: [Int; 24], b: [Int; 24]) -> Bool {
         if a[i] != b[i] { d + 1 } else { d }
     };
     return diff == 0 && a[0] != 0;
+}
+
+/// O(1) live per-node timing lookup from `timings` (falls back to static `NodeRow.ms`).
+fn node_live_ms(timings: Rows<TimingRow>, idx: Int, fallback_ms: Float) -> Float {
+    if idx >= 0 && idx < size(timings) {
+        let tr = at(timings, idx);
+        if tr.valid && tr.node_index == idx { return tr.ms; }
+    }
+    return fallback_ms;
 }

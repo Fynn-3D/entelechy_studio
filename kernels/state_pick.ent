@@ -104,7 +104,8 @@ fn hit_nebula_node(
             }
         }
     }
-    if n_count <= 160 && !is_galaxy_lod(u.cam_zoom) {
+    if n_count <= 256 {
+        let galaxy = is_galaxy_lod(u.cam_zoom);
         return loop n_count with hit = -1 {
             let idx = n_count - 1 - index();
             if hit >= 0 {
@@ -113,6 +114,8 @@ fn hit_nebula_node(
                 let n = at(nodes, idx);
                 if node_is_collapsed_member(n, idx, u) || node_focus_alpha(n, u) <= 0.15 {
                     -1
+                } else if galaxy {
+                    if length(q - neb_to_screen(canvas, u, at(poses, idx).pos)) <= 8.0 { idx } else { -1 }
                 } else {
                     if contains(neb_node_screen_rect_for(canvas, u, at(poses, idx).pos, n), q) { idx } else { -1 }
                 }

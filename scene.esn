@@ -47,6 +47,7 @@ input reply: Rows<Int> = protocol;
 input status: Rows<StatusRow> = "__world__/status.json";
 input params: Rows<ParamRow> = "__world__/params.json";
 input raw_nodes: Rows<RawNodeRow> = "__world__/nodes.json";
+input timings: Rows<TimingRow> = "__world__/timings.json";
 input edges: Rows<EdgeRow> = "__world__/edges.json";
 input ports: Rows<PortRow> = "__world__/ports.json";
 input kernels: Rows<KernelRow> = "__world__/kernels.json";
@@ -193,32 +194,39 @@ node nebula: studio.nebula_step@1 {
     domain = count(nodes);
 }
 
-// O(N+E) GPU Scatter-Rasterizer: edges + Galaxy LOD starlight + half-res Node Z-Buffer!
+// Isolated 1-element JIT Nebula raster key + O(N+E) GPU Scatter-Rasterizer (100% cached when Nebula is still!).
+node neb_rk: studio.neb_raster_key@1 {
+    ui <- ui_state.result;
+    status <- status;
+    domain = 1;
+}
 node empty_edge_acc: studio.zero_edge_acc@1 { domain = window(); }
 node edge_splat: studio.edge_splat@1 {
     edges <- edges;
     nodes <- nodes.result;
     poses <- nebula.result;
     ports <- ports;
-    status <- status;
-    ui <- ui_state.result;
+    rk <- neb_rk.result;
     empty <- empty_edge_acc.result;
 }
 node star_splat: studio.star_splat@1 {
     poses <- nebula.result;
     nodes <- nodes.result;
-    status <- status;
-    ui <- ui_state.result;
+    rk <- neb_rk.result;
     edge_acc <- edge_splat.result;
 }
 node node_splat: studio.node_splat@1 {
     poses <- nebula.result;
     nodes <- nodes.result;
-    status <- status;
-    ui <- ui_state.result;
+    rk <- neb_rk.result;
     empty <- empty_pick.result;
 }
+node need_gpu_pick: studio.need_gpu_pick@1 {
+    rk <- neb_rk.result;
+    domain = 1;
+}
 node pick_probe: studio.pick_probe@1 {
+    awake = value(need_gpu_pick.result);
     pick <- node_splat.result;
     domain = 1;
 }
@@ -314,6 +322,7 @@ node view: studio.view@1 {
     status <- status;
     params <- params;
     nodes <- nodes.result;
+    timings <- timings;
     ports <- ports;
     kernels <- kernels;
     nparams <- nparams;

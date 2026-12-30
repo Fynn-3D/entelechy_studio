@@ -134,6 +134,7 @@ fn draw_pane_a(
     cards: Rows<UiCard>,
     st: StatusRow,
     nodes: Rows<NodeRow>,
+    timings: Rows<TimingRow>,
     ports: Rows<PortRow>,
     kernels: Rows<KernelRow>,
     poses: Rows<NodePose>,
@@ -185,7 +186,7 @@ fn draw_pane_a(
     if !contains(content, q) { return tabbar; }
     let ptr = pointer();
     let body = if u.pane_a_tab == 0 {
-        let neb_px = draw_nebula_canvas(atlas, thumbs, labels, cards, st, nodes, ports, kernels, poses, edge_acc, node_pick, u, th, ws.drawer, content, s, now, breath, q);
+        let neb_px = draw_nebula_canvas(atlas, thumbs, labels, cards, st, nodes, timings, ports, kernels, poses, edge_acc, node_pick, u, th, ws.drawer, content, s, now, breath, q);
         let w_asb = at(widgets, 44);
         let add_sb = if w_asb.visible {
             let list = ui_v2r(w_asb.clip);
@@ -209,7 +210,8 @@ fn draw_pane_a(
                 let nc = at(cards, nd_hit);
                 let idx = nc.target_idx;
                 if idx >= 0 && idx < n_count && at(nodes, idx).valid {
-                    draw_node_row_card(atlas, thumbs, labels, st, at(nodes, idx), u, th, uc_v2r(nc.rect), idx, s, q)
+                    let row_n = at(nodes, idx);
+                    draw_node_row_card(atlas, thumbs, labels, st, row_n, node_live_ms(timings, idx, row_n.ms), u, th, uc_v2r(nc.rect), idx, s, q)
                 } else { clear() }
             } else { clear() }
         };
@@ -275,6 +277,7 @@ fn draw_pane_b(
     st: StatusRow,
     params: Rows<ParamRow>,
     nodes: Rows<NodeRow>,
+    timings: Rows<TimingRow>,
     ports: Rows<PortRow>,
     nparams: Rows<NodeParamRow>,
     swatches: Rows<SwatchRow>,
@@ -336,7 +339,7 @@ fn draw_pane_b(
         let vis_in = w_ins.visible && (contains(pb_content, ptr) || (u.drag_mode == 12 && u.drag_index == 2));
         let sb_px = draw_gradient_scrollbar(ui_v2r(w_ins.rect), w_ins.val0, w_ins.val1, w_ins.val2, vis_in, u.hover_wid == 43, u.drag_mode == 12 && u.drag_index == 2, th, s, q);
         let insp_px = if contains(area, q) {
-            draw_node_inspect_panel(atlas, thumbs, labels, widgets, cards, st, nodes, ports, nparams, u, th, area, s, q)
+            draw_node_inspect_panel(atlas, thumbs, labels, widgets, cards, st, nodes, timings, ports, nparams, u, th, area, s, q)
         } else { clear() };
         over(insp_px, sb_px)
     } else {
@@ -446,6 +449,7 @@ kernel studio.view@1 {
     input status: Rows<StatusRow>;
     input params: Rows<ParamRow>;
     input nodes: Rows<NodeRow>;
+    input timings: Rows<TimingRow>;
     input ports: Rows<PortRow>;
     input kernels: Rows<KernelRow>;
     input nparams: Rows<NodeParamRow>;
@@ -485,8 +489,8 @@ kernel studio.view@1 {
         } else {
             let shell = draw_glass_drawer(glass_bg, win, ws.drawer, u.dock_edge, u.split_viewport, th, u.glass_opacity, k, q);
             let hdr = draw_drawer_header(atlas, labels, widgets, st, u, th, ws, s, q);
-            let pa = draw_pane_a(atlas, thumbs, labels, widgets, cards, st, nodes, ports, kernels, poses, edge_acc, node_pick, u, th, ws, s, now, breath, q);
-            let pb = draw_pane_b(atlas, thumbs, labels, widgets, cards, st, params, nodes, ports, nparams, swatches, proto_log, proto_tx, reply, u, th, ws, s, breath, q);
+            let pa = draw_pane_a(atlas, thumbs, labels, widgets, cards, st, nodes, timings, ports, kernels, poses, edge_acc, node_pick, u, th, ws, s, now, breath, q);
+            let pb = draw_pane_b(atlas, thumbs, labels, widgets, cards, st, params, nodes, timings, ports, nparams, swatches, proto_log, proto_tx, reply, u, th, ws, s, breath, q);
             let inner_sash = draw_inner_split_chrome(ws, s, u, th, breath, q);
             let outer_sash = draw_outer_sash_chrome(ws, win, s, u, th, breath, q);
             let toast = draw_status_toast(atlas, st, ws.drawer, s, q);

@@ -65,8 +65,9 @@ fn draw_nebula_grid(
     return base_dot;
 }
 
-/// O(1) tone-mapped readout of the GPU-scattered edge & starlight buffer `edge_acc`.
-fn draw_scattered_edges(edge_acc: Grid<IVec4>, u: UiState, th: ThemePalette, q: Vec2) -> Vec4 {
+/// O(1) tone-mapped readout of the GPU-scattered edge & starlight buffer `edge_acc`
+/// (animated `<~` feedback pulse happens here in O(1) so `edge_splat` stays 100% cached!).
+fn draw_scattered_edges(edge_acc: Grid<IVec4>, u: UiState, th: ThemePalette, now: Float, q: Vec2) -> Vec4 {
     let px = int(floor(q.x));
     let py = int(floor(q.y));
     let sz = size(edge_acc);
@@ -79,10 +80,11 @@ fn draw_scattered_edges(edge_acc: Grid<IVec4>, u: UiState, th: ThemePalette, q: 
     let e_foc = float(raw.y) / 210.0;
     let e_st = float(raw.z) / (if galaxy { 200.0 } else { 210.0 });
     let e_star = float(raw.w) / 260.0;
+    let st_pulse = if galaxy { 1.0 } else { 0.78 + 0.22 * sin((q.x + q.y) * 0.045 - now * 3.4) };
 
     let a_norm = if galaxy { (1.0 - exp(-e_norm * 0.92)) * 0.64 } else { (1.0 - exp(-e_norm * 1.05)) * 0.44 };
     let a_foc = (1.0 - exp(-e_foc * 1.20)) * 0.90;
-    let a_st = (1.0 - exp(-e_st * 1.08)) * (if galaxy { 0.76 } else { 0.80 });
+    let a_st = (1.0 - exp(-e_st * 1.08)) * (if galaxy { 0.76 } else { 0.80 * st_pulse });
     let a_star = (1.0 - exp(-e_star * 0.88)) * 0.54;
 
     let wire_tint = if galaxy { mix(th.wire_rgb, th.accent.rgb, saturate(e_norm * 0.42)) } else { th.wire_rgb };
@@ -180,6 +182,7 @@ fn draw_nebula_node_capsule(
     atlas: Grid<Float as unorm8>,
     thumbs: Image,
     n: NodeRow,
+    live_ms: Float,
     pose: NodePose,
     ports: Rows<PortRow>,
     port_count: Int,
@@ -203,7 +206,7 @@ fn draw_nebula_node_capsule(
     let is_folded_lead = node_is_collapsed_lead(n, idx, u);
     let in_spotlight = u.focus_group >= 0 && n.group == u.focus_group;
 
-    let heat = saturate(n.ms / 1.2);
+    let heat = saturate(live_ms / 1.2);
     let sh = shadow(nr, 0.0, vec2(0.0, 2.0 * z), (4.0 + heat * 5.0) * z, if dragging { 0.48 } else { 0.28 }, q);
     let stack_back = if is_folded_lead {
         let s1 = Rect { lo: nr.lo + vec2(3.5 * z, 3.5 * z), hi: nr.hi + vec2(3.5 * z, 3.5 * z) };
@@ -360,10 +363,10 @@ fn draw_nebula_node_capsule(
             over(over(over(b_bg, b_bd), chev), cnt_px)
         }
     } else { clear() };
-    let ms_txt = if !is_grouped && n.ms > 0.005 {
-        let mw = number_width(n.ms, 2);
+    let ms_txt = if !is_grouped && live_ms > 0.005 {
+        let mw = number_width(live_ms, 2);
         let mx = nr.hi.x - 6.5 * z - float(mw) * ttf_advance(ch_sub);
-        ttf_float(atlas, n.ms, 2, q, vec2(mx, nr.lo.y + 5.0 * z), ch_sub, th.accent2)
+        ttf_float(atlas, live_ms, 2, q, vec2(mx, nr.lo.y + 5.0 * z), ch_sub, th.accent2)
     } else { clear() };
 
     let card_out = over(over(over(over(over(body, div), badge_dot), thumb_px), over(over(title, sub), over(ms_txt, fold_badge))), sockets);
@@ -378,6 +381,7 @@ fn draw_nebula_canvas(
     cards: Rows<UiCard>,
     st: StatusRow,
     nodes: Rows<NodeRow>,
+    timings: Rows<TimingRow>,
     ports: Rows<PortRow>,
     kernels: Rows<KernelRow>,
     poses: Rows<NodePose>,
@@ -401,7 +405,7 @@ fn draw_nebula_canvas(
 
     let raw_grid = draw_nebula_grid(canvas, u, th, poses, n_count, q);
     let grid_layer = vec4(raw_grid.rgb, raw_grid.a * edge_m);
-    let edge_layer = draw_scattered_edges(edge_acc, u, th, q);
+    let edge_layer = draw_scattered_edges(edge_acc, u, th, now, q);
 
     let psz = size(node_pick);
     let hx = clamp(int(floor(q.x * 0.5)), 0, max(0, int(psz.x) - 1));
@@ -419,7 +423,8 @@ fn draw_nebula_canvas(
             draw_galaxy_star_orb(n, pose, u, th, sp, hit_idx, breath, q)
         } else {
             let nr = neb_node_screen_rect_for(canvas, u, pose.pos, n);
-            draw_nebula_node_capsule(atlas, thumbs, n, pose, ports, port_count, st.preview_node, u, th, nr, hit_idx, breath, q)
+            let live_ms = node_live_ms(timings, hit_idx, n.ms);
+            draw_nebula_node_capsule(atlas, thumbs, n, live_ms, pose, ports, port_count, st.preview_node, u, th, nr, hit_idx, breath, q)
         }
     } else { clear() };
 

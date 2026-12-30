@@ -169,6 +169,7 @@ fn draw_node_row_card(
     labels: Rows<Int>,
     st: StatusRow,
     n: NodeRow,
+    live_ms: Float,
     u: UiState,
     th: ThemePalette,
     card: Rect,
@@ -210,7 +211,7 @@ fn draw_node_row_card(
     let tbd = if previewed { vec4(th.accent2.rgb, 0.85) } else if selected { vec4(th.accent.rgb, 0.65) } else { vec4(th.border_rgb, 0.32) };
     let thumb_px = draw_type_preview(atlas, n, thumbs, tr, tbd, th, q);
 
-    let heat_frac = saturate(n.ms / max(0.25, st.frame_ms));
+    let heat_frac = saturate(live_ms / max(0.25, st.frame_ms));
     let heat_bar = if heat_frac > 0.01 && q.y >= card.hi.y - 2.2 * k && q.y <= card.hi.y - 0.5 * k {
         let x_lo = card.lo.x + 2.2 * k;
         let x_hi = mix(x_lo, card.hi.x - 2.0 * k, heat_frac);
@@ -234,11 +235,11 @@ fn draw_node_row_card(
     let eye_r = node_list_eye_rect(card, s);
     let eye_px = if show_eye { draw_icon_eye(eye_r, previewed, eye_hov, th, u.glass_opacity, k, q) } else { clear() };
     let right_x = if show_eye { eye_r.lo.x - 5.0 * k } else { card.hi.x - 8.0 * k };
-    let tag = if n.ms > 0.005 {
-        let mw = float(number_width(n.ms, 2)) * ttf_advance(ch2);
+    let tag = if live_ms > 0.005 {
+        let mw = float(number_width(live_ms, 2)) * ttf_advance(ch2);
         let mx = right_x - mw - 14.0 * k;
         if mx > x0 + 60.0 * k {
-            over(ttf_float(atlas, n.ms, 2, q, vec2(mx, y0 + 1.0 * k), ch2, th.accent2), ttf_slot(atlas, labels, 9, 2, q, vec2(mx + mw + 2.0 * k, y0 + 1.0 * k), ch2, th.dim))
+            over(ttf_float(atlas, live_ms, 2, q, vec2(mx, y0 + 1.0 * k), ch2, th.accent2), ttf_slot(atlas, labels, 9, 2, q, vec2(mx + mw + 2.0 * k, y0 + 1.0 * k), ch2, th.dim))
         } else { clear() }
     } else if n.group >= 0 && n.group_name[0] != 0 {
         let gx = right_x - 42.0 * k;
@@ -348,6 +349,7 @@ fn draw_node_inspect_panel(
     cards: Rows<UiCard>,
     st: StatusRow,
     nodes: Rows<NodeRow>,
+    timings: Rows<TimingRow>,
     ports: Rows<PortRow>,
     nparams: Rows<NodeParamRow>,
     u: UiState,
@@ -393,13 +395,14 @@ fn draw_node_inspect_panel(
 
         let y_t = card.lo.y + 60.0 * k;
         let t_lbl = ttf_slot(atlas, labels, 29, 6, q, vec2(card.lo.x + 10.0 * k, y_t), ch2, th.dim);
-        let mw = float(number_width(n.ms, 2)) * ttf_advance(ch2);
+        let live_ms = node_live_ms(timings, idx, n.ms);
+        let mw = float(number_width(live_ms, 2)) * ttf_advance(ch2);
         let t_val = over(
-            ttf_float(atlas, n.ms, 2, q, vec2(card.lo.x + 58.0 * k, y_t), ch2, th.accent2),
+            ttf_float(atlas, live_ms, 2, q, vec2(card.lo.x + 58.0 * k, y_t), ch2, th.accent2),
             ttf_slot(atlas, labels, 9, 2, q, vec2(card.lo.x + 58.0 * k + mw + 3.0 * k, y_t), ch2, th.dim)
         );
         let bar_r = Rect { lo: vec2(card.lo.x + 10.0 * k, y_t + 18.0 * k), hi: vec2(card.hi.x - 10.0 * k, y_t + 23.0 * k) };
-        let frac = saturate(n.ms / max(0.25, st.frame_ms));
+        let frac = saturate(live_ms / max(0.25, st.frame_ms));
         let bar_fill = Rect { lo: bar_r.lo, hi: vec2(mix(bar_r.lo.x + 2.0 * k, bar_r.hi.x, frac), bar_r.hi.y) };
         let t_bar = over(fill(bar_r, 2.5 * k, vec4(th.track_rgb, 0.90), q), fill(bar_fill, 2.5 * k, role_col, q));
 

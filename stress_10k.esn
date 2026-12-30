@@ -35,6 +35,7 @@ use "kernels/view.ent";
 use "kernels/galaxy.ent";
 
 input params: Rows<ParamRow> = "__world__/params.json";
+input timings: Rows<TimingRow> = "__world__/timings.json";
 input ports: Rows<PortRow> = "__world__/ports.json";
 input kernels: Rows<KernelRow> = "__world__/kernels.json";
 input nparams: Rows<NodeParamRow> = "__world__/node_params.json";
@@ -144,31 +145,38 @@ node nebula: studio.nebula_step@1 {
     domain = 10000;
 }
 
+node neb_rk: studio.neb_raster_key@1 {
+    ui <- ui_state.result;
+    status <- status.result;
+    domain = 1;
+}
 node empty_edge_acc: studio.zero_edge_acc@1 { domain = window(); }
 node edge_splat: studio.edge_splat@1 {
     edges <- edges.result;
     nodes <- nodes.result;
     poses <- nebula.result;
     ports <- ports;
-    status <- status.result;
-    ui <- ui_state.result;
+    rk <- neb_rk.result;
     empty <- empty_edge_acc.result;
 }
 node star_splat: studio.star_splat@1 {
     poses <- nebula.result;
     nodes <- nodes.result;
-    status <- status.result;
-    ui <- ui_state.result;
+    rk <- neb_rk.result;
     edge_acc <- edge_splat.result;
 }
 node node_splat: studio.node_splat@1 {
     poses <- nebula.result;
     nodes <- nodes.result;
-    status <- status.result;
-    ui <- ui_state.result;
+    rk <- neb_rk.result;
     empty <- empty_pick.result;
 }
+node need_gpu_pick: studio.need_gpu_pick@1 {
+    rk <- neb_rk.result;
+    domain = 1;
+}
 node pick_probe: studio.pick_probe@1 {
+    awake = value(need_gpu_pick.result);
     pick <- node_splat.result;
     domain = 1;
 }
@@ -214,6 +222,7 @@ node view: studio.view@1 {
     status <- status.result;
     params <- params;
     nodes <- nodes.result;
+    timings <- timings;
     ports <- ports;
     kernels <- kernels;
     nparams <- nparams;
