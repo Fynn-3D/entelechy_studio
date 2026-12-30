@@ -8,6 +8,7 @@
 use "ui.entpkg";
 use "ui_ecs.entpkg";
 use "text.entpkg";
+use "proto.entpkg";
 use "types.ent";
 use "theme.ent";
 use "font.ent";

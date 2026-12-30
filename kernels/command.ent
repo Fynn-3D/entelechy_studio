@@ -1,98 +1,9 @@
-// Pure Typed Creation Protocol Request Emitter (`domain = 1`, ZERO JSON templates!).
-// Emits structured `Rows<ProtoCmd>` directly to the Host's `to protocol` device:
-//   - 1/2/3/19 = scene `param` (Float / Int / Bool / Vec3 RGB / Vec4 RGBA)
-//   - 4 = `pause`, 5/6 = `reset` (all / single node), 10 = `preview`, 12/13 = `undo`/`redo`
-//   - 16 = `thumbs`, 17 = `save`, 18 = `revert`
-//   - 7/8/9/11/14/15 = `compose` (delete / wire / unwire / add node / node-local param)
-//   - 20 = PROTO panel quick-op chips (status, graph, kernels, document list, history, prove, trace, evaluate)
-//   - 21 = PROTO panel custom console command (`raw` passthrough)
-use "text.entpkg";
+// Studio Creation Protocol Command Mapper (`domain = 1`, built directly on `proto.entpkg`!).
+// Translates Studio's `UiState.cmd_kind` into canonical `Rows<ProtoCmd>` emitted `to protocol`.
+use "proto.entpkg";
 use "types.ent";
 
-/// Native typed Creation Protocol request emitted `to protocol` (`domain = 1`).
-/// Field names match standard Creation Protocol keys (`docs/PROTOCOL.md`).
-struct ProtoCmd {
-    id: Int;
-    op: [Int; 16];
-    name: [Int; 24];
-    node: [Int; 20];
-    member: [Int; 24];
-    kernel: [Int; 24];
-    text: [Int; 96];
-    raw: [Int; 64];
-    value_kind: Int;
-    value: Float;
-    vec: Vec4;
-    enabled: Bool;
-    clear: Bool;
-    list: Bool;
-}
-
-fn len16(s: [Int; 16]) -> Int {
-    return loop 16 with acc = 0 {
-        if s[index()] != 0 && acc == index() { acc + 1 } else { acc }
-    };
-}
-
-fn len20(s: [Int; 20]) -> Int {
-    return loop 20 with acc = 0 {
-        if s[index()] != 0 && acc == index() { acc + 1 } else { acc }
-    };
-}
-
-fn len24(s: [Int; 24]) -> Int {
-    return loop 24 with acc = 0 {
-        if s[index()] != 0 && acc == index() { acc + 1 } else { acc }
-    };
-}
-
-fn len32(s: [Int; 32]) -> Int {
-    return loop 32 with acc = 0 {
-        if s[index()] != 0 && acc == index() { acc + 1 } else { acc }
-    };
-}
-
-fn widen16_24(a: [Int; 16]) -> [Int; 24] {
-    var out = [0; 24];
-    loop 16 { out[index()] = a[index()]; }
-    return out;
-}
-
-/// Pure 1-word character evaluator for `.esn` `vec3(...)` / `vec4(...)` literals (zero large SSA merges).
-fn vec_lit_ch(v: Vec4, is_v4: Bool, k: Int) -> Int {
-    if k == 0 { return 118; } // 'v'
-    if k == 1 { return 101; } // 'e'
-    if k == 2 { return 99; }  // 'c'
-    if k == 3 { return if is_v4 { 52 } else { 51 }; } // '4' / '3'
-    if k == 4 { return 40; }  // '('
-    let k1 = k - 5;
-    let wx = number_width(v.x, 2);
-    if k1 < wx { return number_code(v.x, 2, k1); }
-    let k2 = k1 - wx;
-    if k2 == 0 { return 44; }
-    if k2 == 1 { return 32; }
-    let k3 = k2 - 2;
-    let wy = number_width(v.y, 2);
-    if k3 < wy { return number_code(v.y, 2, k3); }
-    let k4 = k3 - wy;
-    if k4 == 0 { return 44; }
-    if k4 == 1 { return 32; }
-    let k5 = k4 - 2;
-    let wz = number_width(v.z, 2);
-    if k5 < wz { return number_code(v.z, 2, k5); }
-    let k6 = k5 - wz;
-    if !is_v4 { return if k6 == 0 { 41 } else if k6 == 1 { 59 } else { 0 }; } // ");"
-    if k6 == 0 { return 44; }
-    if k6 == 1 { return 32; }
-    let k7 = k6 - 2;
-    let ww = number_width(v.w, 2);
-    if k7 < ww { return number_code(v.w, 2, k7); }
-    let k8 = k7 - ww;
-    return if k8 == 0 { 41 } else if k8 == 1 { 59 } else { 0 };
-}
-
-/// Pure 1-word character evaluator for `.esn` `compose` source snippets (`wire`, `add node`, `node param`).
-fn compose_esn_ch(
+fn studio_compose_esn_ch(
     u: UiState,
     params: Rows<ParamRow>,
     nodes: Rows<RawNodeRow>,
@@ -100,122 +11,22 @@ fn compose_esn_ch(
     kernels: Rows<KernelRow>,
     k: Int
 ) -> Int {
-    // 8: `<in> <- <src>.<out>;`
     if u.cmd_kind == 8 {
         if u.cmd_param < 0 || u.cmd_param >= size(ports) || u.cmd_aux < 0 || u.cmd_aux >= size(ports) { return 0; }
         let pin = at(ports, u.cmd_param);
         let pout = at(ports, u.cmd_aux);
         if pout.node < 0 || pout.node >= size(nodes) { return 0; }
-        let nsrc = at(nodes, pout.node);
-        let li = len16(pin.name);
-        if k < li { return pin.name[k]; }
-        let k1 = k - li;
-        if k1 == 0 || k1 == 3 { return 32; }
-        if k1 == 1 { return 60; } // '<'
-        if k1 == 2 { return 45; } // '-'
-        let k2 = k1 - 4;
-        let ls = len20(nsrc.id);
-        if k2 < ls { return nsrc.id[k2]; }
-        let k3 = k2 - ls;
-        if k3 == 0 { return 46; } // '.'
-        let k4 = k3 - 1;
-        let lo = len16(pout.name);
-        if k4 < lo { return pout.name[k4]; }
-        return if k4 == lo { 59 } else { 0 }; // ';'
+        return proto_wire_esn_ch(pin.name, at(nodes, pout.node).id, pout.name, k);
     }
-
-    // 11: `node n_<seq>: <kernel> { [domain = <expr>; ]}`
     if u.cmd_kind == 11 {
         if u.cmd_param < 0 || u.cmd_param >= size(kernels) { return 0; }
-        let kr = at(kernels, u.cmd_param);
-        let pre = [110, 111, 100, 101, 32, 110, 95]; // "node n_"
-        if k < 7 { return pre[k]; }
-        let k1 = k - 7;
-        let ds = digit_count(u.cmd_seq);
-        if k1 < ds { return digit_code(u.cmd_seq, k1); }
-        let k2 = k1 - ds;
-        if k2 == 0 { return 58; } // ':'
-        if k2 == 1 { return 32; } // ' '
-        let k3 = k2 - 2;
-        let lk = len24(kr.id);
-        if k3 < lk { return kr.id[k3]; }
-        let k4 = k3 - lk;
-        if k4 == 0 || k4 == 2 { return 32; }
-        if k4 == 1 { return 123; } // '{'
-        let k5 = k4 - 3;
-        let has_dom = kr.domain_expr[0] != 0;
-        let need_dom = has_dom || kr.inputs == 0;
-        if !need_dom { return if k5 == 0 { 125 } else { 0 }; }
-        let dpre = [100, 111, 109, 97, 105, 110, 32, 61, 32]; // "domain = "
-        if k5 < 9 { return dpre[k5]; }
-        let k6 = k5 - 9;
-        let ld = if has_dom { len32(kr.domain_expr) } else if kernel_out_is_image(kr) { 8 } else { 1 };
-        if k6 < ld {
-            if has_dom { return kr.domain_expr[k6]; }
-            if kernel_out_is_image(kr) {
-                let dw = [119, 105, 110, 100, 111, 119, 40, 41]; // "window()"
-                return dw[k6];
-            }
-            return 49; // '1'
-        }
-        let k7 = k6 - ld;
-        if k7 == 0 { return 59; }  // ';'
-        if k7 == 1 { return 32; }  // ' '
-        if k7 == 2 { return 125; } // '}'
-        return 0;
+        return proto_add_node_esn_ch(u.cmd_seq, at(kernels, u.cmd_param), k);
     }
-
-    // 14 / 15: `<pname> = <val|bool|vec3|vec4>;`
     if u.cmd_kind == 14 || u.cmd_kind == 15 {
         if u.cmd_param < 0 || u.cmd_param >= size(params) { return 0; }
-        let np = at(params, u.cmd_param);
-        let lp = len24(np.name);
-        if k < lp { return np.name[k]; }
-        let k1 = k - lp;
-        if k1 == 0 || k1 == 2 { return 32; }
-        if k1 == 1 { return 61; } // '='
-        let k2 = k1 - 3;
-        if u.cmd_kind == 15 { return vec_lit_ch(u.cmd_rgba, np.kind == 5, k2); }
-        if np.kind == 2 {
-            let on = u.cmd_value > 0.5;
-            let lb = if on { 4 } else { 5 };
-            if k2 < lb {
-                let t_a = [116, 114, 117, 101];
-                let f_a = [102, 97, 108, 115, 101];
-                return if on { t_a[k2] } else { f_a[k2] };
-            }
-            return if k2 == lb { 59 } else { 0 };
-        }
-        let places = if np.kind == 1 { 0 } else { 3 };
-        let vw = number_width(u.cmd_value, places);
-        if k2 < vw { return number_code(u.cmd_value, places, k2); }
-        return if k2 == vw { 59 } else { 0 };
+        return proto_node_param_esn_ch(at(params, u.cmd_param), u.cmd_value, u.cmd_rgba, u.cmd_kind == 15, k);
     }
     return 0;
-}
-
-fn cmd_op_name(code: Int) -> [Int; 16] {
-    return match code {
-        0 => [112, 97, 114, 97, 109, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],         // "param"
-        1 => [112, 97, 117, 115, 101, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],        // "pause"
-        2 => [114, 101, 115, 101, 116, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],       // "reset"
-        3 => [99, 111, 109, 112, 111, 115, 101, 0, 0, 0, 0, 0, 0, 0, 0, 0],    // "compose"
-        4 => [112, 114, 101, 118, 105, 101, 119, 0, 0, 0, 0, 0, 0, 0, 0, 0],   // "preview"
-        5 => [117, 110, 100, 111, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],         // "undo"
-        6 => [114, 101, 100, 111, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],         // "redo"
-        7 => [116, 104, 117, 109, 98, 115, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],      // "thumbs"
-        8 => [115, 97, 118, 101, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],          // "save"
-        9 => [114, 101, 118, 101, 114, 116, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],     // "revert"
-        10 => [115, 116, 97, 116, 117, 115, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],     // "status"
-        11 => [103, 114, 97, 112, 104, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],       // "graph"
-        12 => [107, 101, 114, 110, 101, 108, 115, 0, 0, 0, 0, 0, 0, 0, 0, 0],  // "kernels"
-        13 => [100, 111, 99, 117, 109, 101, 110, 116, 0, 0, 0, 0, 0, 0, 0, 0], // "document"
-        14 => [104, 105, 115, 116, 111, 114, 121, 0, 0, 0, 0, 0, 0, 0, 0, 0],  // "history"
-        15 => [112, 114, 111, 118, 101, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],      // "prove"
-        16 => [116, 114, 97, 99, 101, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],        // "trace"
-        17 => [101, 118, 97, 108, 117, 97, 116, 101, 0, 0, 0, 0, 0, 0, 0, 0],  // "evaluate"
-        _ => [0; 16]
-    };
 }
 
 /// Emits one typed `ProtoCmd` row (`domain = 1`) directly to `to protocol` with a single flat return.
@@ -285,7 +96,7 @@ kernel studio.command@1 {
         let node_id = if target_node_idx >= 0 && target_node_idx < size(nodes) { at(nodes, target_node_idx).id } else { z20 };
         let name_arr = if valid_cmd && is_param { at(params, u.cmd_param).name } else { z24 };
         let member_arr = if !valid_cmd { z24 }
-            else if is_port_op { widen16_24(pin.name) }
+            else if is_port_op { proto_widen16_24(pin.name) }
             else if is_np_op { np.name }
             else { z24 };
         let kernel_arr = if valid_cmd && ck == 20 && u.cmd_param == 5 && quick_n >= 0 { at(nodes, quick_n).kernel } else { z24 };
@@ -296,7 +107,7 @@ kernel studio.command@1 {
         if need_text {
             loop 96 {
                 let k = index();
-                let ch = compose_esn_ch(u, params, nodes, ports, kernels, k);
+                let ch = studio_compose_esn_ch(u, params, nodes, ports, kernels, k);
                 if ch == 0 { break; }
                 text_arr[k] = ch;
             }
@@ -310,7 +121,7 @@ kernel studio.command@1 {
 
         return ProtoCmd {
             id: if valid_cmd { u.cmd_seq } else { 0 },
-            op: cmd_op_name(op_code),
+            op: proto_op_name(op_code),
             name: name_arr,
             node: node_id,
             member: member_arr,

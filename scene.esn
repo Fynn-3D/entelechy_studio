@@ -13,6 +13,7 @@
 use "text.entpkg";
 use "ui.entpkg";
 use "ui_ecs.entpkg";
+use "proto.entpkg";
 use "kernels/types.ent";
 use "kernels/layout.ent";
 use "kernels/graph_meta.ent";
@@ -37,7 +38,6 @@ use "kernels/view_nebula.ent";
 use "kernels/emit_chrome.ent";
 use "kernels/emit_pane_a.ent";
 use "kernels/emit_cards.ent";
-use "kernels/emit_proto.ent";
 use "kernels/emit_pane_b.ent";
 use "kernels/emit_overlay.ent";
 use "kernels/view_tile.ent";

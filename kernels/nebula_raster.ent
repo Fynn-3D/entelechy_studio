@@ -8,6 +8,7 @@
 //     using native 32-bit hardware `atomicMax` for O(1) pixel rendering & O(1) mouse picking!
 use "ui.entpkg";
 use "ui_ecs.entpkg";
+use "proto.entpkg";
 use "types.ent";
 use "layout.ent";
 

@@ -1,6 +1,7 @@
 // Procedural 10,000-Node / 16,000-Edge Structured Mega-Graph Generator on GPU.
 // Used by `stress_10k.esn` to benchmark & interactively fly through a real
 // 10,000-node galaxy graph using the exact same Studio kernels!
+use "proto.entpkg";
 use "types.ent";
 
 /// Emits status metadata for the 10,000-node interactive galaxy showcase.

@@ -4,6 +4,7 @@
 //   - Node-local parameter list layout & interactive RGB `@color` 3-channel slider geometry
 use "ui.entpkg";
 use "ui_ecs.entpkg";
+use "proto.entpkg";
 use "types.ent";
 use "color_wheel.ent";
 

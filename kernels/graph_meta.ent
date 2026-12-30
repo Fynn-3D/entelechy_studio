@@ -5,6 +5,7 @@
 //   - Classifies every node's primary output into Studio's 7 visual data-type preview icons
 //     (`0=IMG, 1=VAL, 2=COL, 3=FLD, 4=AUD, 5=GEO, 6=DAT`) from raw IR `out_type` + `kernel`
 //   - O(1) fast-path for 10,000+ node mega-galaxies (`count > 512`)!
+use "proto.entpkg";
 use "types.ent";
 
 struct NodeKeyRow {

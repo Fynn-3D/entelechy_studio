@@ -1,5 +1,6 @@
-// Shared Pure Data Schemas & State-Only Queries for Self-Hosted Entelechy Studio.
-// Screen-space geometry & declarative workspace layout live in `layout.ent` + `ui_ecs.entpkg`.
+// Studio-Specific Data Schemas & Pure State Queries (shared `__world__/*` reflection schemas
+// and Creation Protocol helpers live in `proto.entpkg`).
+use "proto.entpkg";
 
 /// Maximum graph nodes tracked in the live Node Nebula canvas (supports 10,000+ nodes on GPU!).
 fn max_nebula_nodes() -> Int { return 16384; }
@@ -10,76 +11,6 @@ fn max_nebula_ports() -> Int { return 65536; }
 /// Zoom threshold below which the Nebula switches seamlessly to Galaxy Starfield LOD
 /// (10,000+ glowing stars + luminous bundled edge filaments at O(1) per pixel).
 fn is_galaxy_lod(z: Float) -> Bool { return z < 0.34; }
-
-/// Projected target-world summary read from `__world__/status.json`.
-struct StatusRow {
-    loaded: Bool;
-    editable: Bool;
-    paused: Bool;
-    dirty: Bool;
-    thumbs_enabled: Bool;
-    can_undo: Bool;
-    can_redo: Bool;
-    preview_node: Int;
-    frame: Int;
-    fps: Float;
-    frame_ms: Float;
-    node_count: Int;
-    edge_count: Int;
-    param_count: Int;
-    port_count: Int;
-    kernel_count: Int;
-    node_param_count: Int;
-    swatch_count: Int;
-    proto_log_count: Int;
-    world_w: Int;
-    world_h: Int;
-    scene: [Int; 24];
-    backend: [Int; 8];
-    status: [Int; 40];
-}
-
-/// Unified projected target-world parameter read from `__world__/params.json`:
-///   - Rows `0 .. status.param_count`: scene-level params (`node = -1`, `scene_param = index`)
-///   - Rows `status.param_count .. status.param_count + status.node_param_count`:
-///     node-local params (`node >= 0`, `scene_param = bound scene param or -1`)
-/// Bounds (`min`, `max`, `step`) are strictly factual declared bounds (`0.0` when undeclared);
-/// UI slider range heuristics live purely in `.ent` (`param_ui_range`).
-struct ParamRow {
-    index: Int;
-    valid: Bool;
-    node: Int;
-    scene_param: Int;
-    name: [Int; 24];
-    kind: Int;
-    widget: Int;
-    value: Float;
-    x: Float;
-    y: Float;
-    z: Float;
-    w: Float;
-    default_value: Float;
-    min: Float;
-    max: Float;
-    step: Float;
-    overridden: Bool;
-}
-
-/// Raw policy-free graph node facts projected by the Host dumb bridge (`__world__/nodes.json`).
-struct RawNodeRow {
-    index: Int;
-    valid: Bool;
-    id: [Int; 20];
-    kernel: [Int; 24];
-    inputs: Int;
-    outputs: Int;
-    first_port: Int;
-    port_span: Int;
-    out_type: [Int; 24];
-    is_stateful: Bool;
-    is_output: Bool;
-    thumb_slot: Int;
-}
 
 /// Studio-enriched graph node (groups & data-type icons computed 100% in pure `.ent`!).
 struct NodeRow {
@@ -101,68 +32,6 @@ struct NodeRow {
     is_output: Bool;
     thumb_slot: Int;
     ms: Float;
-}
-
-/// Projected target-world graph edge read from `__world__/edges.json`.
-struct EdgeRow {
-    index: Int;
-    valid: Bool;
-    from: Int;
-    to: Int;
-    previous: Bool;
-    from_port: [Int; 16];
-    to_port: [Int; 16];
-}
-
-/// Projected typed input/output port read from `__world__/ports.json`.
-struct PortRow {
-    index: Int;
-    valid: Bool;
-    node: Int;
-    slot: Int;
-    is_output: Bool;
-    previous: Bool;
-    wired_from: Int;
-    name: [Int; 16];
-    type_name: [Int; 24];
-}
-
-/// Projected available Kernel signature read from `__world__/kernels.json`.
-/// `category` carries only an explicit `@tool(category=...)` annotation (`""` when unannotated);
-/// dot-prefix display grouping lives purely in `.ent` (`kernel_display_cat`).
-struct KernelRow {
-    index: Int;
-    valid: Bool;
-    id: [Int; 24];
-    category: [Int; 12];
-    domain_expr: [Int; 32];
-    inputs: Int;
-    outputs: Int;
-    out_type: [Int; 24];
-}
-
-/// Projected live `@palette` color swatch or `@toolbox` tool slot from `__world__/swatches.json`.
-struct SwatchRow {
-    index: Int;
-    valid: Bool;
-    kind: Int;
-    param_index: Int;
-    slot: Int;
-    r: Float;
-    g: Float;
-    b: Float;
-    a: Float;
-    icon: Int;
-}
-
-/// Projected live per-node timing row (`__world__/timings.json`, 1:1 aligned with `node_index`).
-struct TimingRow {
-    index: Int;
-    valid: Bool;
-    node_index: Int;
-    id: [Int; 20];
-    ms: Float;
-    pct: Float;
 }
 
 /// Minimal Nebula-only rasterization key projected from `UiState` + `StatusRow` (`domain = 1` JIT).
@@ -189,21 +58,6 @@ struct NebRasterKey {
     node_count: Int;
     edge_count: Int;
     port_count: Int;
-}
-
-/// Projected live Creation Protocol & file hot-reload event row from `__world__/proto_log.json`.
-/// `origin`: 0 = UI (Shell), 1 = AI (external Agent / MCP / `--serve`), 2 = FS (disk hot-reload).
-struct ProtoLogRow {
-    index: Int;
-    valid: Bool;
-    seq: Int;
-    origin: Int;
-    ok: Bool;
-    ms: Float;
-    op: [Int; 16];
-    channel: [Int; 16];
-    req: [Int; 96];
-    rep: [Int; 96];
 }
 
 /// Persistent Node Nebula pose, multi-selection & physics state per node slot (0..16,384).
@@ -416,99 +270,4 @@ fn node_focus_alpha(n: NodeRow, u: UiState) -> Float {
     if fg < 0 || u.focus_fade <= 0.001 { return 1.0; }
     if n.group == fg { return 1.0; }
     return saturate(1.0 - u.focus_fade);
-}
-
-/// Exact equality check for two null-terminated `[Int; 24]` type strings.
-fn same_type24(a: [Int; 24], b: [Int; 24]) -> Bool {
-    let diff = loop 24 with d = 0 {
-        let i = index();
-        if a[i] != b[i] { d + 1 } else { d }
-    };
-    return diff == 0 && a[0] != 0;
-}
-
-/// O(1) live per-node timing lookup from `timings` (falls back to static `NodeRow.ms`).
-fn node_live_ms(timings: Rows<TimingRow>, idx: Int, fallback_ms: Float) -> Float {
-    if idx >= 0 && idx < size(timings) {
-        let tr = at(timings, idx);
-        if tr.valid && tr.node_index == idx { return tr.ms; }
-    }
-    return fallback_ms;
-}
-
-/// Pure `.ent` UI slider range solver (`vec3(lo, hi, step)`):
-/// honors declared `[min, max]` when `p.max > p.min`; otherwise infers ergonomic slider
-/// bounds from `p.kind`, `p.default_value`, and the live value (zero Host heuristics).
-fn param_ui_range(p: ParamRow) -> Vec3 {
-    if p.max > p.min {
-        let stp = if p.step > 0.0 {
-            p.step
-        } else if p.kind == 1 || p.kind == 2 {
-            1.0
-        } else {
-            max(0.001, (p.max - p.min) / 100.0)
-        };
-        return vec3(p.min, p.max, stp);
-    }
-    if p.kind == 2 {
-        return vec3(0.0, 1.0, 1.0);
-    }
-    if p.kind == 1 {
-        let d = p.default_value;
-        let lo0 = if d < 0.0 { -max(abs(d), 10.0) * 2.0 } else { 0.0 };
-        let hi0 = if d < 0.0 { max(abs(d), 10.0) * 2.0 } else { max(d * 2.0, 10.0) };
-        let lo = min(lo0, floor(p.value));
-        let hi = max(max(hi0, ceil(p.value)), lo + 1.0);
-        return vec3(lo, hi, 1.0);
-    }
-    if p.kind >= 3 && p.kind <= 5 {
-        let ax = abs(p.x);
-        let ay = abs(p.y);
-        let az = if p.kind >= 4 { abs(p.z) } else { 0.0 };
-        let aw = if p.kind >= 5 { abs(p.w) } else { 0.0 };
-        let max_abs = max(max(ax, ay), max(az, aw));
-        let has_neg = p.x < 0.0 || p.y < 0.0 || (p.kind >= 4 && p.z < 0.0) || (p.kind >= 5 && p.w < 0.0);
-        let hi = if max_abs <= 1.0 { 1.0 } else { max_abs * 2.0 };
-        let lo = if has_neg { -hi } else { 0.0 };
-        return vec3(lo, hi, max(0.001, (hi - lo) / 100.0));
-    }
-    let d = p.default_value;
-    let lo0 = if d < 0.0 { -max(abs(d), 1.0) * 2.0 } else { 0.0 };
-    let hi0 = if d >= 0.0 && d <= 1.0 {
-        1.0
-    } else if d < 0.0 {
-        max(abs(d), 1.0) * 2.0
-    } else {
-        max(d * 2.0, 1.0)
-    };
-    let lo = min(lo0, p.value);
-    let hi = max(max(hi0, p.value), lo + 0.0001);
-    return vec3(lo, hi, max(0.001, (hi - lo) / 100.0));
-}
-
-/// Pure `.ent` kernel display category: prefers explicit `@tool(category=...)`,
-/// falling back to the dot-prefix of `kr.id` or `"core"` (zero Host heuristics).
-fn kernel_display_cat(kr: KernelRow) -> [Int; 12] {
-    if kr.category[0] != 0 { return kr.category; }
-    let dot_pos = loop 24 with p = -1 {
-        if p >= 0 { p } else if kr.id[index()] == 46 { index() } else { -1 }
-    };
-    if dot_pos <= 0 {
-        return [99, 111, 114, 101, 0, 0, 0, 0, 0, 0, 0, 0];
-    }
-    let lim = min(dot_pos, 12);
-    return [
-        if 0 < lim { kr.id[0] } else { 0 }, if 1 < lim { kr.id[1] } else { 0 },
-        if 2 < lim { kr.id[2] } else { 0 }, if 3 < lim { kr.id[3] } else { 0 },
-        if 4 < lim { kr.id[4] } else { 0 }, if 5 < lim { kr.id[5] } else { 0 },
-        if 6 < lim { kr.id[6] } else { 0 }, if 7 < lim { kr.id[7] } else { 0 },
-        if 8 < lim { kr.id[8] } else { 0 }, if 9 < lim { kr.id[9] } else { 0 },
-        if 10 < lim { kr.id[10] } else { 0 }, if 11 < lim { kr.id[11] } else { 0 }
-    ];
-}
-
-/// True when `kr`'s primary output IR type is `"Image"`.
-fn kernel_out_is_image(kr: KernelRow) -> Bool {
-    return kr.out_type[0] == 73 && kr.out_type[1] == 109 && kr.out_type[2] == 97
-        && kr.out_type[3] == 103 && kr.out_type[4] == 101 && kr.out_type[5] == 0;
 }

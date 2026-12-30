@@ -2,6 +2,7 @@
 use "text.entpkg";
 use "ui.entpkg";
 use "ui_ecs.entpkg";
+use "proto.entpkg";
 use "types.ent";
 use "layout.ent";
 use "theme.ent";
@@ -9,7 +10,42 @@ use "font.ent";
 use "workbench.ent";
 use "emit_chrome.ent";
 use "emit_cards.ent";
-use "emit_proto.ent";
+
+/// Maps Full Studio's `UiState` protocol fields into `proto.entpkg`'s `ProtoPanelState`.
+fn studio_proto_state(u: UiState) -> ProtoPanelState {
+    let hk = if u.hover_wid == 50 { 7 }
+        else if u.hover_wid == 49 { 8 }
+        else if u.hover_kind == 63 { 1 }
+        else if u.hover_kind == 64 { 2 }
+        else if u.hover_kind == 65 { 3 }
+        else if u.hover_kind == 66 { 4 }
+        else if u.hover_kind == 67 { 5 }
+        else if u.hover_kind == 68 { 6 }
+        else { 0 };
+    let dm = if u.drag_mode == 12 && u.drag_index == 7 { 1 }
+        else if u.drag_mode == 12 && u.drag_index == 6 { 2 }
+        else { 0 };
+    return ProtoPanelState {
+        filter: u.proto_filter,
+        sel_seq: u.proto_sel_seq,
+        log_scroll: u.proto_log_scroll,
+        rx_scroll: u.proto_scroll,
+        focus: u.proto_focus,
+        buf: u.proto_buf,
+        len: u.proto_len,
+        drag_mode: dm,
+        drag_anchor_y: 0.0,
+        drag_start: 0.0,
+        hover_kind: hk,
+        hover_idx: u.hover_index,
+        cmd_seq: u.cmd_seq,
+        cmd_kind: 0,
+        cmd_arg: 0,
+        capture_ptr: false,
+        capture_kbd: false,
+        cursor_id: 0
+    };
+}
 
 /// Emits active Pane B tab (`PARAMS`, `INSPECT`, or `PROTO`) primitives on JIT (`base = 0 / 64 / 128`).
 kernel studio.emit_pane_b@1 {
@@ -44,10 +80,11 @@ kernel studio.emit_pane_b@1 {
         let area4 = ui_r2v(area);
         let ptr = pointer();
 
-        // ---------------- Tab 2: `PROTO` Live Creation Protocol Console
+        // ---------------- Tab 2: `PROTO` Live Creation Protocol Console (mounted from `proto.entpkg`!)
         if u.pane_b_tab == 2 {
             let breath = 0.5 + 0.5 * sin(time() * 2.0);
-            return emit_proto_slot(slot, cards, widgets, proto_log, reply, u, th, content, area, s, breath);
+            let pth = theme_for_proto(th, u.glass_opacity);
+            return proto_panel_emit_slot(slot, studio_proto_state(u), area, content, proto_log, reply, true, u.selected_node >= 0, pth, ptr, s, breath);
         }
 
         // ---------------- Shared `slot == 191` Scrollbar for `PARAMS` (`42`) & `INSPECT` (`43`)

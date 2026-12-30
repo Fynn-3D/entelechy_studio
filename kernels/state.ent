@@ -4,6 +4,7 @@
 //   - Delegates declarative workspace & scrollbar drag math to `ui_ecs.entpkg`
 use "ui.entpkg";
 use "ui_ecs.entpkg";
+use "proto.entpkg";
 use "types.ent";
 use "layout.ent";
 use "color_wheel.ent";
@@ -641,15 +642,12 @@ kernel studio.route@1 {
         let u = at(ui, 0);
         let win = max(window(), vec2(320.0, 180.0));
         let vp = world_viewport_rect(win, scale(), u);
-        let i = element();
-        return match i {
-            0 => if u.capture_ptr { 1.0 } else { 0.0 },
-            1 => if u.capture_kbd { 1.0 } else { 0.0 },
-            2 => floor(vp.lo.x),
-            3 => floor(vp.lo.y),
-            4 => max(1.0, floor(vp.hi.x - vp.lo.x)),
-            5 => max(1.0, floor(vp.hi.y - vp.lo.y)),
-            _ => float(u.cursor_id)
-        };
+        return proto_route_slot(StageRoute {
+            capture_ptr: u.capture_ptr,
+            capture_kbd: u.capture_kbd,
+            vp_lo: vp.lo,
+            vp_hi: vp.hi,
+            cursor_id: u.cursor_id
+        }, element());
     }
 }

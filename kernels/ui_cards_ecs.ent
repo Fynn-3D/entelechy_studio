@@ -4,6 +4,7 @@
 //   Pane A (`32..63`): `NODES` outliner (32..63) OR `+ Add Node` chips (32..37) + kernel rows (38..63)
 use "ui.entpkg";
 use "ui_ecs.entpkg";
+use "proto.entpkg";
 use "types.ent";
 use "layout.ent";
 use "font.ent";

@@ -1,6 +1,6 @@
 # Entelechy Studio (`entelechy_studio`)
 
-**Self-hosted visual Studio & 10,000+ Node GPU Live Node Editor** built purely in **[Entelechy](https://github.com/Fynn-3D/entelechy)** — typed `.ent` Kernels, declarative `.esn` graphs, and reusable data-driven UI-ECS primitives from [`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg), with **zero Rust UI code** and **zero custom language syntax**.
+**Self-hosted visual Studio & 10,000+ Node GPU Live Node Editor** built purely in **[Entelechy](https://github.com/Fynn-3D/entelechy)** — typed `.ent` Kernels, declarative `.esn` graphs, symmetric world reflection & pluggable Creation Protocol console from [`proto.entpkg`](https://github.com/entpkg/proto.entpkg), and reusable data-driven UI-ECS primitives from [`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg), with **zero Rust UI code** and **zero custom language syntax**.
 
 > **Host is the world. Kernel is the law. Graph is the structure. AI is the creator.**
 
@@ -46,10 +46,12 @@ Single-Pass GPU Tile UI Compositor (kernels/view_tile.ent + optional awake-gated
 
 | Layer | Files | Responsibility |
 | --- | --- | --- |
+| **Protocol & Panel Plugin** | [`proto.entpkg`](https://github.com/entpkg/proto.entpkg) | All 9 canonical `__world__/*` reflection schemas, `ProtoCmd` typed `to protocol` builders & `.esn` snippet formatters, 7-slot `StageRoute` arbitration, pure-`.ent` queries, and the pluggable `PROTO` Creation Protocol Console panel (`kernels/panel.ent`) |
+| **Pluggable Studio Chassis** | `proto.esn`, `kernels/chassis.ent`, `kernels/chassis_view.ent` | Reusable 4-edge docking frosted-glass Studio Chassis (`SOUL`/`NOIR`/`BLENDER`/`MONO`, header drag-to-dock, DOCK/OVER split viewport, feathered sash & hover collapse) hosting mounted `.entpkg` panels such as `proto.entpkg` with zero Graph/Nebula/Inspector overhead |
 | **Reusable UI-ECS Package** | [`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg) | `UiWidget`, `UiCard`, `UiDockSpec -> UiWorkspace`, `UiPrim` + `UiTileBin` 32x32 tile-binner (`draw.ent`), unified V/H scrollbar solvers, sharp box / feathered sash / chevron / gradient scrollbar SDFs |
 | **Data & Workspace** | `kernels/types.ent`, `kernels/layout.ent`, `kernels/graph_meta.ent` | Pure Host ABI schemas, `UiState`, Studio workspace adapter, pure-`.ent` auto-grouping & 7-type classification |
 | **UI-ECS Emitters** | `kernels/ui_ecs.ent`, `kernels/ui_cards_ecs.ent` | 51 Chrome & scrollbar entities (`Rows<UiWidget>`) & 64 tab-multiplexed dynamic card/row/port/chip/timeline entities (`Rows<UiCard>`) |
-| **Pure-JIT Prim Emitters** | `kernels/emit_chrome.ent`, `kernels/emit_pane_a.ent`, `kernels/emit_pane_b.ent`, `kernels/emit_cards.ent`, `kernels/emit_proto.ent`, `kernels/emit_overlay.ent` | `domain = 64` JIT-resident `Rows<UiPrim>` emitters (`0 ms` WebGPU compile) for Chrome, `NODES`, `PARAMS`, `INSPECT`, `PROTO`, Pie Menu, `+ Add Node`, and Pixel Probe |
+| **Pure-JIT Prim Emitters** | `kernels/emit_chrome.ent`, `kernels/emit_pane_a.ent`, `kernels/emit_pane_b.ent`, `kernels/emit_cards.ent`, `kernels/emit_overlay.ent` | `domain = 64` JIT-resident `Rows<UiPrim>` emitters (`0 ms` WebGPU compile) for Chrome, `NODES`, `PARAMS`, `INSPECT`, mounted `proto.entpkg` panel, Pie Menu, `+ Add Node`, and Pixel Probe |
 | **Interaction & Protocol** | `kernels/state.ent`, `kernels/state_pick.ent`, `kernels/state_helpers.ent`, `kernels/command.ent` | O(1) GPU Z-buffer picking, laser wire-cutter, scroll/search/numeric sub-solvers, stage routing, Creation Protocol command emission |
 | **10K+ Node Nebula** | `kernels/nebula_layout.ent`, `kernels/nebula_raster.ent`, `kernels/nebula_view.ent`, `kernels/view_nebula.ent`, `kernels/galaxy.ent` | 5 layouts (`DAG`, `UPFLOW`, `NEBULA`, `RADIAL`, `GRID`), spatial-hash physics, scatter-rasterizer, awake-gated `neb_layer`, Galaxy LOD |
 | **Tile Compositor & Atlases** | `kernels/view_tile.ent`, `kernels/icon_atlas.ent`, `kernels/type_preview.ent`, `kernels/color_wheel.ent`, `kernels/workbench.ent`, `kernels/pie_menu.ent`, `kernels/glass.ent`, `kernels/theme.ent`, `kernels/font.ent` | Single-pass 32x32 GPU tile compositor (`studio.view@1`), frosted backdrop blur, Frame-0 baked icon/type/16× TrueType atlases, HSV/RGBA Color Wheel & live-gradient sliders, `@palette`/`@toolbox`/`Enum` decks, radial Pie Menu |
@@ -87,10 +89,11 @@ Single-Pass GPU Tile UI Compositor (kernels/view_tile.ent + optional awake-gated
 
 ### 1. Prerequisites
 
-Build `entelechy` and `entelechy-player` from [`Fynn-3D/entelechy`](https://github.com/Fynn-3D/entelechy), and clone [`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg) into your local `entpkg` shelf:
+Build `entelechy` and `entelechy-player` from [`Fynn-3D/entelechy`](https://github.com/Fynn-3D/entelechy), and place [`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg) and `proto.entpkg` in your local `entpkg` shelf:
 
 ```sh
 git clone https://github.com/entpkg/ui_ecs.entpkg
+git clone https://github.com/entpkg/proto.entpkg
 ```
 
 Point `ENTELECHY_PACKAGES` at both Entelechy's built-in atom packages and your `entpkg` shelf:
@@ -105,10 +108,18 @@ $env:ENTELECHY_PACKAGES = "<path-to-entelechy>/packages;<path-to-entpkg-shelf>"
 export ENTELECHY_PACKAGES="<path-to-entelechy>/packages:<path-to-entpkg-shelf>"
 ```
 
-### 2. Mount Over Any Live World
+### 2. Mount Over Any Live World (Pluggable Presets)
+
+Full Studio (4-edge docking chassis + Node Nebula + Params + Inspector + `proto.entpkg` console):
 
 ```sh
 entelechy-player <world.esn|world.entc> --shell ./entelechy_studio --window 1280x720
+```
+
+Lightweight `PROTO` Preset (`proto.esn` — same 4-edge docking frosted-glass Studio Chassis with ONLY the `proto.entpkg` console mounted, subscribing only to `status` + `proto_log`):
+
+```sh
+entelechy-player <world.esn|world.entc> --shell ./entelechy_studio/proto.esn --window 1280x720
 ```
 
 ### 3. Run the 10,000-Node / 16,000-Edge GPU Galaxy Showcase
@@ -120,10 +131,11 @@ entelechy-player ./stress_10k.esn --window 1280x720
 ### 4. Verify & Benchmark
 
 ```sh
-entelechy check ./scene.esn ./stress_10k.esn
-entelechy replay --backend jit ./tests/studio.replay ./tests/stress_10k.replay
-entelechy replay --backend gpu ./tests/stress_10k.replay
+entelechy check ./scene.esn ./proto.esn ./stress_10k.esn
+entelechy replay --backend jit ./tests/proto_studio.replay ./tests/studio.replay
+entelechy replay --backend gpu ./tests/proto_studio.replay ./tests/studio.replay ./tests/stress_10k.replay
 entelechy bench ./scene.esn --window 1280x720 --backend gpu --frames 30 --repeat 2 --nodes
+entelechy bench ./proto.esn --window 1280x720 --backend gpu --frames 30 --repeat 2 --nodes
 entelechy bench ./stress_10k.esn --window 1280x720 --backend gpu --frames 30 --repeat 2 --nodes
 ```
 
@@ -132,6 +144,7 @@ entelechy bench ./stress_10k.esn --window 1280x720 --backend gpu --frames 30 --r
 ## Links
 
 - **Entelechy Engine**: https://github.com/Fynn-3D/entelechy
+- **Protocol & Panel Plugin Package**: https://github.com/entpkg/proto.entpkg
 - **UI-ECS Foundation Package**: https://github.com/entpkg/ui_ecs.entpkg
 - **Official Capability Package Shelf (`.entpkg`)**: https://github.com/entpkg
 - **Interactive Demos**: https://github.com/Fynn-3D/entelechy_demo

@@ -1,0 +1,385 @@
+// Pluggable Studio Docking Chassis Renderer (`chassis_view.ent`):
+// Reuses Studio's shared frosted-glass blur (`glass.ent`), 4 curated themes (`theme.ent`),
+// icon atlas (`icon_atlas.ent`), TrueType font (`font.ent`), and `ui_ecs.entpkg` 32x32 Tile Compositor
+// to render the 4-edge docked Studio Chassis + any mounted `proto.entpkg` panel plugin in one GPU pass!
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "proto.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+use "icon_atlas.ent";
+use "glass.ent";
+use "studio_prims.ent";
+use "emit_chrome.ent";
+use "chassis.ent";
+
+/// Horizontal 9-tap separable frosted backdrop blur at 1/4 res with drawer early-out.
+kernel chassis.blur_h@1 {
+    requires { field.read; field.write; input.read; }
+    input world: Image;
+    input workspace: Rows<UiWorkspace>;
+    input ui: Rows<ChassisState>;
+    output result: Grid<Vec4 as unorm8>;
+    compute {
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        if at(ui, 0).drawer_collapsed { return vec4(0.0, 0.0, 0.0, 1.0); }
+        let dst_sz = max(vec2(64.0, 64.0), floor(win / vec2(256.0, 4.0)) * vec2(64.0, 1.0));
+        let q = ((coord() + 0.5) / dst_sz) * win;
+        let ws = at(workspace, 0);
+        if !near_rect(ws.drawer, q, 48.0 * ui_scale(s)) { return vec4(0.0, 0.0, 0.0, 1.0); }
+        let vp = ws.world_viewport;
+        let step = 2.6 * (win.x / dst_sz.x);
+        let c0 = sample_world_fitted(world, vp, q) * 0.227027;
+        let c1 = (sample_world_fitted(world, vp, q + vec2(step, 0.0)) + sample_world_fitted(world, vp, q - vec2(step, 0.0))) * 0.194595;
+        let c2 = (sample_world_fitted(world, vp, q + vec2(step * 2.0, 0.0)) + sample_world_fitted(world, vp, q - vec2(step * 2.0, 0.0))) * 0.121622;
+        let c3 = (sample_world_fitted(world, vp, q + vec2(step * 3.0, 0.0)) + sample_world_fitted(world, vp, q - vec2(step * 3.0, 0.0))) * 0.054054;
+        let c4 = (sample_world_fitted(world, vp, q + vec2(step * 4.0, 0.0)) + sample_world_fitted(world, vp, q - vec2(step * 4.0, 0.0))) * 0.016216;
+        return vec4(c0 + c1 + c2 + c3 + c4, 1.0);
+    }
+}
+
+/// Vertical 9-tap separable frosted backdrop blur.
+kernel chassis.blur_v@1 {
+    requires { field.read; field.write; input.read; }
+    input blur_h: Grid<Vec4 as unorm8>;
+    input workspace: Rows<UiWorkspace>;
+    input ui: Rows<ChassisState>;
+    output result: Grid<Vec4 as unorm8>;
+    compute {
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        if at(ui, 0).drawer_collapsed { return vec4(0.0, 0.0, 0.0, 1.0); }
+        let sz = vec2(float(max(1, size(blur_h).x)), float(max(1, size(blur_h).y)));
+        let uv = (coord() + 0.5) / sz;
+        if !near_rect(at(workspace, 0).drawer, uv * win, 44.0 * ui_scale(s)) { return vec4(0.0, 0.0, 0.0, 1.0); }
+        let dy = 2.6 / sz.y;
+        let c0 = sample_blur_v(blur_h, uv, 0.0) * 0.227027;
+        let c1 = (sample_blur_v(blur_h, uv, dy) + sample_blur_v(blur_h, uv, -dy)) * 0.194595;
+        let c2 = (sample_blur_v(blur_h, uv, dy * 2.0) + sample_blur_v(blur_h, uv, -dy * 2.0)) * 0.121622;
+        let c3 = (sample_blur_v(blur_h, uv, dy * 3.0) + sample_blur_v(blur_h, uv, -dy * 3.0)) * 0.054054;
+        let c4 = (sample_blur_v(blur_h, uv, dy * 4.0) + sample_blur_v(blur_h, uv, -dy * 4.0)) * 0.016216;
+        return vec4(c0 + c1 + c2 + c3 + c4, 1.0);
+    }
+}
+
+/// Emits all Studio Chassis Chrome primitives on JIT (`domain = 64`):
+/// Header bar, 13 collapsible scrollable tool icons, FPS/ms telemetry, 4-edge dock preview ghost,
+/// hover-reveal outer feathered breathing sash + collapse chevron, whisper reopen tab & error toast.
+kernel chassis.emit_chrome@1 {
+    requires { field.read; field.write; input.read; time.read; }
+    input ui: Rows<ChassisState>;
+    input workspace: Rows<UiWorkspace>;
+    input status: Rows<StatusRow>;
+    input widgets: Rows<UiWidget>;
+    output result: Rows<UiPrim>;
+    compute {
+        let id = element();
+        let c = at(ui, 0);
+        let ws = at(workspace, 0);
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let k = ui_scale(s);
+        let th = get_theme(c.theme_id);
+        let op = c.glass_opacity;
+        let win4 = vec4(0.0, 0.0, win.x, win.y);
+        let breath = 0.5 + 0.5 * sin(time() * 2.0);
+        let ptr = pointer();
+
+        if id == 60 {
+            if c.drag_mode == 2 && c.drag_preview_edge >= 0 {
+                return up_rect(ui_dock_preview_rect(win, s, c.drag_preview_edge), win4, 0.0, vec4(th.accent.rgb, 0.14), 2.0 * k, vec4(th.accent.rgb, 0.70));
+            }
+            return up_empty();
+        }
+        if c.drawer_collapsed {
+            if id == 56 {
+                let pos = match c.dock_edge { 0 => win.x - 2.5 * k, 1 => 2.5 * k, 2 => win.y - 2.5 * k, _ => 2.5 * k };
+                return up_sash(ws.collapsed_tab, pos, ui_is_side_dock(c.dock_edge), true, breath, c.hover_kind == 1, false, k, win4);
+            }
+            if id == 57 && c.hover_kind == 1 {
+                let dir_in = match c.dock_edge { 0 => 0, 1 => 1, 2 => 2, _ => 3 };
+                return up_chevron(rect_middle(ws.collapsed_tab), 4.8 * k, 1.5 * k, dir_in, win4, vec4(th.accent.rgb, 0.98));
+            }
+            return up_empty();
+        }
+
+        let dr = ws.drawer;
+        let hdr = ws.header;
+        let hdr4 = ui_r2v(hdr);
+        let st = at(status, 0);
+        let mid_y = rect_middle(hdr).y;
+
+        if id == 0 {
+            let col = vec4(th.hdr_rgb, mix(0.22, 0.50, op));
+            return if c.split_viewport { up_rect(hdr, hdr4, 0.0, col, 0.0, clear()) }
+                else { up_rect_feathered(hdr, hdr4, col, dr, c.dock_edge, k) };
+        }
+        if id == 1 {
+            let lr = Rect { lo: vec2(hdr.lo.x, hdr.hi.y - 0.55), hi: vec2(hdr.hi.x, hdr.hi.y + 0.55) };
+            let col = vec4(th.border_rgb, 0.16);
+            return if c.split_viewport { up_rect(lr, hdr4, 0.0, col, 0.0, clear()) }
+                else { up_rect_feathered(lr, hdr4, col, dr, c.dock_edge, k) };
+        }
+        if id == 2 {
+            let dot_col = if !st.loaded || status_has_error(st) { vec4(0.98, 0.30, 0.34, 1.0) }
+                else if st.dirty { vec4(1.0, 0.74, 0.24, 1.0) }
+                else if st.paused { th.state_accent }
+                else { th.accent };
+            return up_disc(vec2(hdr.lo.x + 12.0 * k, mid_y), 3.3 * k, hdr4, dot_col);
+        }
+
+        let h_max_s = hdr_icon_max_scroll(dr, s);
+        let h_strip = hdr_icon_strip_rect(dr, s);
+        let hs = clamp(c.hdr_icon_scroll, 0.0, h_max_s);
+        let left_limit = if c.hdr_icons_open {
+            max(h_strip.lo.x - 4.0 * k, header_btn_rect_scrolled(dr, s, 12, hs).lo.x - 8.0 * k)
+        } else {
+            header_toggle_btn_rect(dr, s).lo.x - 8.0 * k
+        };
+        if id == 3 {
+            let avail_w = left_limit - (hdr.lo.x + 22.0 * k);
+            let ch_t = 12.0 * k;
+            if avail_w <= 52.0 * k { return up_empty(); }
+            let max_c = clamp(int(floor(min(avail_w, 130.0 * k) / ttf_advance(ch_t))), 4, 20);
+            return up_text_packed(vec2(hdr.lo.x + 22.0 * k, mid_y - ch_t * 0.5), ch_t, max_c, up_pack_arr24_t0(st.scene), up_pack_arr24_t1(st.scene), hdr4, th.ink);
+        }
+        if id >= 4 && id <= 6 || id == 61 {
+            let ch_tel = 10.5 * k;
+            let ty_tel = mid_y - ch_tel * 0.5;
+            let tel_x = hdr.lo.x + 114.0 * k;
+            if tel_x + 98.0 * k >= left_limit { return up_empty(); }
+            let fps_w = float(number_width(st.fps, 0)) * ttf_advance(ch_tel);
+            let ms_x = tel_x + fps_w + 24.0 * k;
+            let ms_w = float(number_width(st.frame_ms, 1)) * ttf_advance(ch_tel);
+            if id == 4 { return up_text_packed(vec2(tel_x, ty_tel), ch_tel, number_width(st.fps, 0), up_pack_float(st.fps, 0), ivec4(0, 0, 0, 0), hdr4, th.ink); }
+            if id == 5 { return up_text_packed(vec2(ms_x, ty_tel), ch_tel, number_width(st.frame_ms, 1), up_pack_float(st.frame_ms, 1), ivec4(0, 0, 0, 0), hdr4, th.accent2); }
+            if id == 6 { return up_text_packed(vec2(tel_x + fps_w + 3.0 * k, ty_tel), ch_tel, 3, ivec4(up_pack4(70, 80, 83, 0), 0, 0, 0), ivec4(0, 0, 0, 0), hdr4, th.dim); }
+            return up_text_packed(vec2(ms_x + ms_w + 2.5 * k, ty_tel), ch_tel, 2, ivec4(up_pack4(77, 83, 0, 0), 0, 0, 0), ivec4(0, 0, 0, 0), hdr4, th.dim);
+        }
+        if id >= 7 && id <= 19 {
+            if !c.hdr_icons_open { return up_empty(); }
+            let wi = 4 + (id - 7);
+            let fade_l = h_max_s > 1.0 && hs < h_max_s - 0.5;
+            let fade_r = h_max_s > 1.0 && hs > 0.5;
+            return widget_icon_to_prim(at(widgets, wi), c.hover_wid == wi, wi == 12 && c.drag_mode == 3, th, op, k, fade_l, fade_r, h_strip.lo.x, h_strip.hi.x);
+        }
+        if id == 20 {
+            let w_hsb = at(widgets, 18);
+            if !w_hsb.visible || !(contains(h_strip, ptr) || c.drag_mode == 4) { return up_empty(); }
+            return up_scrollbar(ui_v2r(w_hsb.rect), w_hsb.val0, w_hsb.val1, w_hsb.val2, true, c.hover_wid == 18, c.drag_mode == 4, s, hdr4);
+        }
+        if id == 21 {
+            return widget_icon_to_prim(at(widgets, 3), c.hover_wid == 3, false, th, op, k, false, false, 0.0, 0.0);
+        }
+        if id == 54 {
+            let pos = match c.dock_edge { 0 => max(1.5 * k, dr.lo.x), 1 => min(win.x - 1.5 * k, dr.hi.x), 2 => max(1.5 * k, dr.lo.y), _ => min(win.y - 1.5 * k, dr.hi.y) };
+            let hov = c.hover_kind == 3 || c.hover_kind == 2;
+            return up_sash(dr, pos, ui_is_side_dock(c.dock_edge), true, breath, hov, c.drag_mode == 1, k, win4);
+        }
+        if id == 55 {
+            if c.hover_kind != 3 && c.hover_kind != 2 { return up_empty(); }
+            let dir_out = match c.dock_edge { 0 => 1, 1 => 0, 2 => 3, _ => 2 };
+            return up_chevron(rect_middle(ws.outer_collapse), 4.4 * k, 1.4 * k, dir_out, win4, if c.hover_kind == 2 { vec4(th.accent.rgb, 0.98) } else { vec4(th.ink.rgb, 0.72) });
+        }
+        if id == 58 || id == 59 {
+            if !status_has_error(st) { return up_empty(); }
+            let toast = Rect { lo: vec2(dr.lo.x + 10.0 * k, dr.hi.y - 28.0 * k), hi: vec2(dr.hi.x - 10.0 * k, dr.hi.y - 6.0 * k) };
+            let t4 = ui_r2v(toast);
+            if id == 58 { return up_rect(toast, t4, 5.0 * k, vec4(0.18, 0.04, 0.07, 0.92), 1.0, vec4(1.0, 0.34, 0.42, 0.85)); }
+            let ch = 10.5 * k;
+            let max_c = clamp(int(floor((rect_size(toast).x - 16.0 * k) / ttf_advance(ch))), 4, 32);
+            let t0 = ivec4(up_pack4(st.status[0], st.status[1], st.status[2], st.status[3]), up_pack4(st.status[4], st.status[5], st.status[6], st.status[7]), up_pack4(st.status[8], st.status[9], st.status[10], st.status[11]), up_pack4(st.status[12], st.status[13], st.status[14], st.status[15]));
+            let t1 = ivec4(up_pack4(st.status[16], st.status[17], st.status[18], st.status[19]), up_pack4(st.status[20], st.status[21], st.status[22], st.status[23]), up_pack4(st.status[24], st.status[25], st.status[26], st.status[27]), up_pack4(st.status[28], st.status[29], st.status[30], st.status[31]));
+            return up_text_packed(vec2(toast.lo.x + 8.0 * k, rect_middle(toast).y - ch * 0.5), ch, max_c, t0, t1, t4, vec4(1.0, 0.86, 0.88, 1.0));
+        }
+        return up_empty();
+    }
+}
+
+/// Pure-JIT `proto.entpkg` plugin slot emitter (`domain = 64`, `base = 0 / 64 / 128`).
+kernel chassis.emit_proto@1 {
+    requires { field.read; field.write; input.read; time.read; }
+    input ui: Rows<ChassisState>;
+    input workspace: Rows<UiWorkspace>;
+    input proto_log: Rows<ProtoLogRow>;
+    input reply: Rows<Int>;
+    param base: Int = 0;
+    output result: Rows<UiPrim>;
+    compute {
+        let c = at(ui, 0);
+        if c.drawer_collapsed { return up_empty(); }
+        let ws = at(workspace, 0);
+        let s = scale();
+        let area = chassis_plugin_area(ws.body, s);
+        let th = theme_for_proto(get_theme(c.theme_id), c.glass_opacity);
+        let breath = 0.5 + 0.5 * sin(time() * 2.0);
+        return proto_panel_emit_slot(base + element(), c.proto, area, ws.body, proto_log, reply, false, false, th, pointer(), s, breath);
+    }
+}
+
+fn cv_strip_fade(p_lo: Float, p_hi: Float, fade_l: Bool, fade_r: Bool, k: Float, qx: Float) -> Float {
+    let fl = if fade_l { smoothstep(0.0, 12.0 * k, qx - p_lo) } else { 1.0 };
+    let fr = if fade_r { smoothstep(0.0, 12.0 * k, p_hi - qx) } else { 1.0 };
+    return fl * fr;
+}
+
+fn cv_eval_wrap(
+    atlas: Grid<Float as unorm8>,
+    proto_log: Rows<ProtoLogRow>,
+    reply: Rows<Int>,
+    box_r: Rect,
+    arg0: Int,
+    arg1: Int,
+    pp: Vec4,
+    c0: Vec4, c1: Vec4, c2: Vec4, c3: Vec4,
+    q: Vec2
+) -> Vec4 {
+    let adv = ttf_advance(pp.y);
+    let cols = max(8, int(floor(max(1.0, rect_size(box_r).x) / adv)));
+    let rel_x = q.x - box_r.lo.x;
+    let rel_y = q.y - box_r.lo.y + pp.x;
+    if rel_x < 0.0 || rel_y < 0.0 { return clear(); }
+    let row = int(floor(rel_y / pp.z));
+    let col = int(floor(rel_x / adv));
+    if col < 0 || col >= cols { return clear(); }
+    let ly = rel_y - float(row) * pp.z;
+    if ly >= pp.y { return clear(); }
+    let ci = row * cols + col;
+    let code = if arg0 < 0 {
+        if ci < 0 || ci >= arg1 || ci >= size(reply) { 0 } else { at(reply, ci) }
+    } else {
+        if ci < 0 || ci >= 96 || arg0 >= size(proto_log) { 0 }
+        else if arg1 == 0 { at(proto_log, arg0).req[clamp(ci, 0, 95)] }
+        else { at(proto_log, arg0).rep[clamp(ci, 0, 95)] }
+    };
+    if code <= 32 { return clear(); }
+    let cov = ttf_glyph_uv(atlas, code, vec2((rel_x - float(col) * adv) / adv, ly / pp.y), pp.y);
+    if cov <= 0.002 { return clear(); }
+    let col_px = if code == 123 || code == 125 || code == 91 || code == 93 || code == 44 || code == 58 { vec4(c1.rgb, 0.92) }
+        else if code == 34 { vec4(c2.rgb, 0.95) }
+        else if (code >= 48 && code <= 57) || code == 45 || code == 46 { c3 }
+        else { vec4(c0.rgb, 0.94) };
+    return faded(col_px, cov);
+}
+
+/// Final Single-Pass 32x32 GPU Tile Compositor for the Pluggable Studio Chassis (`chassis.view@1` -> `Image`).
+kernel chassis.view@1 {
+    requires { field.read; field.write; input.read; }
+    input world: Image;
+    input glass_bg: Grid<Vec4 as unorm8>;
+    input font_atlas: Grid<Float as unorm8>;
+    input icon_atlas: Grid<Float as unorm8>;
+    input tile_bins: Grid<UiTileBin>;
+    input prims: Rows<UiPrim>;
+    input proto_log: Rows<ProtoLogRow>;
+    input reply: Rows<Int>;
+    input workspace: Rows<UiWorkspace>;
+    input ui: Rows<ChassisState>;
+    output result: Image;
+    compute {
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let k = ui_scale(s);
+        let q = coord() + 0.5;
+        let c = at(ui, 0);
+        let ws = at(workspace, 0);
+        let bg = sample_world_fitted(world, ws.world_viewport, q);
+
+        let tsz = size(tile_bins);
+        let tc = icoord() / 32;
+        let bin = at(tile_bins, ivec2(clamp(tc.x, 0, max(0, int(tsz.x) - 1)), clamp(tc.y, 0, max(0, int(tsz.y) - 1))));
+        let in_apron = !c.drawer_collapsed && near_rect(ws.drawer, q, 48.0 * k);
+        if bin.n <= 0 && !in_apron { return vec4(bg, 1.0); }
+
+        let th = get_theme(c.theme_id);
+        let glass = if in_apron {
+            draw_glass_drawer(glass_bg, win, ws.drawer, c.dock_edge, c.split_viewport, th, c.glass_opacity, k, q)
+        } else { clear() };
+        let base_rgb = onto(bg, glass);
+        if bin.n <= 0 { return vec4(base_rgb, 1.0); }
+
+        var ui_px = clear();
+        loop bin.n {
+            let idx = ut_get(bin, index());
+            let p = at(prims, idx);
+            if ui_pt_in4(p.clip, q) && ui_pt_in4(p.rect, q) {
+                let col = match p.body {
+                    UiPrimBody.Rect { r, fill: fc, sh_off, bd, p: pp } => {
+                        let rr = ui_v2r(r);
+                        let sh = if pp.z > 0.1 { shadow(rr, pp.x, sh_off.xy, pp.z, pp.w, q) } else { clear() };
+                        let fl = if fc.a > 0.001 { fill(rr, pp.x, fc, q) } else { clear() };
+                        let b = if pp.y > 0.05 && bd.a > 0.001 { outline(rr, pp.x, pp.y, bd, q) } else { clear() };
+                        over(sh, over(fl, b))
+                    },
+                    UiPrimBody.RectFeathered { dr, fill: fc, p: pp, dock } => vec4(fc.rgb, fc.a * drawer_world_edge_mask(ui_v2r(dr), dock, false, pp.x, q)),
+                    UiPrimBody.Sharp { bg_top, bg_bot, gc0, gc1, gc2, p: pp } => ui_draw_sharp_box(ui_v2r(p.rect), pp.x, false, bg_top, bg_bot, gc0, gc1, gc2, pp.y, q),
+                    UiPrimBody.Disc { col: dc, p: pp } => disc(pp.xy, pp.z, dc, q),
+                    UiPrimBody.Chevron { col: cc, p: pp, dir } => ui_draw_soft_chevron(pp.xy, pp.z, pp.w, dir, cc, q),
+                    UiPrimBody.IconBtn { r, ink, bg: bbg, bd, p: pp, strip, slot, badge } => {
+                        let rr = ui_v2r(r);
+                        let fr = over(fill(rr, 4.5 * pp.x, bbg, q), outline(rr, 4.5 * pp.x, 1.0, bd, q));
+                        let gl = sample_icon_atlas(icon_atlas, slot, rect_middle(rr), pp.x, ink, q);
+                        let dot_b = if badge != 0 { disc(vec2(rr.hi.x - 3.6 * pp.x, rr.lo.y + 3.6 * pp.x), 2.1 * pp.x, vec4(1.0, 0.68, 0.18, 1.0), q) } else { clear() };
+                        let res = over(over(fr, gl), dot_b);
+                        vec4(res.rgb, res.a * cv_strip_fade(float(strip.x), float(strip.y), pp.y > 0.5, pp.z > 0.5, pp.x, q.x))
+                    },
+                    UiPrimBody.TextInline { col: tc2, p: pp, t0, t1, len } => {
+                        let adv = ttf_advance(pp.z);
+                        let rel = q - pp.xy;
+                        if rel.x < 0.0 || rel.y < 0.0 || rel.y >= pp.z || rel.x >= float(len) * adv { clear() } else {
+                            let ci = int(floor(rel.x / adv));
+                            let code = if ci >= 0 && ci < len { up_unpack_char(t0, t1, ci) } else { 0 };
+                            let cov = ttf_glyph_uv(font_atlas, code, vec2((rel.x - float(ci) * adv) / adv, rel.y / pp.z), pp.z);
+                            if cov > 0.002 { faded(tc2, cov) } else { clear() }
+                        }
+                    },
+                    UiPrimBody.Sash { span, p: pp, state, flags } => ui_draw_feathered_sash(ui_v2r(span), pp.x, (flags % 2) != 0, (flags / 2) != 0, th.sash_base, th.sash_inner, th.accent.rgb, th.accent2.rgb, th.ink.rgb, pp.y, (state % 2) != 0, (state / 2) != 0, pp.z, q),
+                    UiPrimBody.Scrollbar { track, p: pp, state, horiz } => {
+                        let hov = (state % 2) != 0;
+                        let drag = (state / 2) != 0;
+                        if horiz != 0 {
+                            ui_draw_scrollbar_h_right(ui_v2r(track), pp.x, pp.y, pp.z, true, hov, drag, th.border_rgb, th.accent.rgb, th.accent2.rgb, th.ink.rgb, pp.w, q)
+                        } else {
+                            ui_draw_scrollbar_v(ui_v2r(track), pp.x, pp.y, pp.z, true, hov, drag, th.border_rgb, th.accent.rgb, th.accent2.rgb, th.ink.rgb, pp.w, q)
+                        }
+                    },
+                    UiPrimBody.Custom { v0, v1, v2, v3, v4, p: pp, iv0, iv1, a0, a1 } => match iv1.x {
+                        1 => {
+                            let rr = ui_v2r(v0);
+                            let fr = over(fill(rr, 4.5 * pp.x, v3, q), outline(rr, 4.5 * pp.x, 1.0, v4, q));
+                            let ctr = rect_middle(rr);
+                            let orb = over(over(ring(ctr, 5.2 * pp.x, 1.15 * pp.x, vec4(v1.rgb, if a0 != 0 { 0.96 } else { 0.76 }), q), disc(ctr, 3.3 * pp.x, v1, q)), disc(ctr + vec2(1.4 * pp.x, -1.4 * pp.x), 1.4 * pp.x, v2, q));
+                            let res = over(fr, orb);
+                            vec4(res.rgb, res.a * cv_strip_fade(float(iv0.x), float(iv0.y), pp.y > 0.5, pp.z > 0.5, pp.x, q.x))
+                        },
+                        2 => {
+                            let rr = ui_v2r(v0);
+                            let hov = (a0 % 2) != 0;
+                            let drag = (a0 / 2) != 0;
+                            let fr = over(fill(rr, 4.5 * pp.x, v1, q), outline(rr, 4.5 * pp.x, 1.0, v2, q));
+                            let mid_y = rect_middle(rr).y;
+                            let ic = vec2(rr.lo.x + 9.0 * pp.x, mid_y);
+                            let ir = 3.8 * pp.x;
+                            let icol = if hov || drag { th.accent } else { vec4(th.ink.rgb, 0.80) };
+                            let ico = over(ring(ic, ir, 1.05 * pp.x, icol, q), if q.x <= ic.x { disc(ic, ir - 0.8 * pp.x, icol, q) } else { clear() });
+                            let tr = Rect { lo: vec2(rr.lo.x + 16.0 * pp.x, mid_y - 2.0 * pp.x), hi: vec2(rr.hi.x - 5.5 * pp.x, mid_y + 2.0 * pp.x) };
+                            let fx = mix(tr.lo.x + 1.5 * pp.x, tr.hi.x, saturate((pp.y - 0.22) / 0.74));
+                            let trk = over(fill(tr, 2.0 * pp.x, vec4(th.track_rgb, 0.92), q), fill(Rect { lo: tr.lo, hi: vec2(fx, tr.hi.y) }, 2.0 * pp.x, th.accent, q));
+                            let res = over(over(fr, ico), over(trk, disc(vec2(fx, mid_y), if drag { 3.6 * pp.x } else { 2.9 * pp.x }, th.ink, q)));
+                            vec4(res.rgb, res.a * cv_strip_fade(pp.z, pp.w, (a1 % 2) != 0, (a1 / 2) != 0, pp.x, q.x))
+                        },
+                        3 => cv_eval_wrap(font_atlas, proto_log, reply, ui_v2r(p.rect), a0, a1, pp, v0, v1, v2, v3, q),
+                        _ => clear()
+                    },
+                    _ => clear()
+                };
+                ui_px = over(ui_px, col);
+            }
+        }
+        return vec4(onto(base_rgb, ui_px), 1.0);
+    }
+}

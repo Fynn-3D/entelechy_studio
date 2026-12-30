@@ -5,6 +5,7 @@
 //   - Unified cursor resolver (`resolve_studio_cursor`) & group/value helpers
 use "ui.entpkg";
 use "ui_ecs.entpkg";
+use "proto.entpkg";
 use "types.ent";
 use "layout.ent";
 use "pie_menu.ent";

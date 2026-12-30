@@ -3,6 +3,7 @@
 //   1 = NOIR    (Dark Anime Crimson-Rose Cyber-Noir / 黑化二次元)
 //   2 = BLENDER (Blender 4.x Pro Slate & Orange)
 //   3 = MONO    (Minimalist Pure Obsidian Monochrome / 极简黑)
+use "proto.entpkg";
 
 struct ThemePalette {
     glass_tint: Vec3;
@@ -161,4 +162,24 @@ fn theme_label_slot(theme_id: Int) -> Int {
 /// Character length of each theme name label (`SOUL`=4, `NOIR`=4, `BLENDER`=7, `MONO`=4).
 fn theme_label_len(theme_id: Int) -> Int {
     return if theme_id == 2 { 7 } else { 4 };
+}
+
+/// Adapts Studio's calibrated 4-theme `ThemePalette` into `proto.entpkg`'s `ProtoPanelTheme`.
+fn theme_for_proto(th: ThemePalette, opacity: Float) -> ProtoPanelTheme {
+    return ProtoPanelTheme {
+        card_rgb: th.card_rgb,
+        btn_rgb: th.btn_rgb,
+        btn_hover_rgb: th.btn_hover_rgb,
+        track_rgb: th.track_rgb,
+        border_rgb: th.border_rgb,
+        ink: th.ink,
+        dim: th.dim,
+        on_accent: th.on_accent,
+        accent: th.accent,
+        accent2: th.accent2,
+        state_accent: th.state_accent,
+        opacity: opacity,
+        wrap_tag: 3,
+        clear_icon: 27
+    };
 }

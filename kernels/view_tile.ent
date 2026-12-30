@@ -6,6 +6,7 @@
 use "text.entpkg";
 use "ui.entpkg";
 use "ui_ecs.entpkg";
+use "proto.entpkg";
 use "types.ent";
 use "layout.ent";
 use "theme.ent";

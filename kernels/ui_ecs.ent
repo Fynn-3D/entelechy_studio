@@ -3,6 +3,7 @@
 // its 51 concrete Chrome entities (icon rendering reads the Frame-0 baked `icon_atlas.ent`).
 use "ui.entpkg";
 use "ui_ecs.entpkg";
+use "proto.entpkg";
 use "types.ent";
 use "layout.ent";
 use "theme.ent";

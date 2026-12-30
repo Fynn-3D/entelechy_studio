@@ -4,6 +4,7 @@
 //     and Node Nebula coordinate + port-socket projections.
 use "ui.entpkg";
 use "ui_ecs.entpkg";
+use "proto.entpkg";
 use "types.ent";
 
 // ---------------------------------------------------------------- declarative workspace bridge (`ui_ecs.entpkg`)
@@ -413,103 +414,21 @@ fn inspect_port_unwire_rect(row_r: Rect, s: Float) -> Rect {
     return Rect { lo: vec2(row_r.hi.x - 4.0 * k - iw, y0), hi: vec2(row_r.hi.x - 4.0 * k, y0 + iw) };
 }
 
-// ---------------------------------------------------------------- Creation Protocol Console (`PROTO` tab)
+// ---------------------------------------------------------------- Creation Protocol Console (`proto.entpkg` single source!)
 
-fn proto_header_rect(area: Rect, s: Float) -> Rect {
-    let k = ui_scale(s);
-    return Rect { lo: area.lo, hi: vec2(area.hi.x, min(area.hi.y, area.lo.y + 26.0 * k)) };
-}
-
-/// 4x2 grid of one-click Creation Protocol op chips (`idx = 0..7`).
-fn proto_chip_rect(area: Rect, s: Float, idx: Int) -> Rect {
-    let k = ui_scale(s);
-    let col = idx % 4;
-    let row = idx / 4;
-    let gap = 3.5 * k;
-    let cw = max(24.0 * k, (rect_size(area).x - 3.0 * gap) * 0.25);
-    let ch = 19.0 * k;
-    let x0 = area.lo.x + float(col) * (cw + gap);
-    let y0 = area.lo.y + 30.0 * k + float(row) * (ch + gap);
-    return Rect { lo: vec2(x0, y0), hi: vec2(x0 + cw, y0 + ch) };
-}
-
-fn proto_input_box_rect(area: Rect, s: Float) -> Rect {
-    let k = ui_scale(s);
-    let y0 = area.lo.y + 76.0 * k;
-    let y1 = y0 + 23.0 * k;
-    return Rect { lo: vec2(area.lo.x, y0), hi: vec2(max(area.lo.x + 40.0 * k, area.hi.x - 66.0 * k), y1) };
-}
-
-fn proto_send_btn_rect(area: Rect, s: Float) -> Rect {
-    let k = ui_scale(s);
-    let y0 = area.lo.y + 76.0 * k;
-    let y1 = y0 + 23.0 * k;
-    return Rect { lo: vec2(max(area.lo.x + 44.0 * k, area.hi.x - 62.0 * k), y0), hi: vec2(max(area.lo.x + 68.0 * k, area.hi.x - 23.0 * k), y1) };
-}
-
-fn proto_clear_btn_rect(area: Rect, s: Float) -> Rect {
-    let k = ui_scale(s);
-    let y0 = area.lo.y + 76.0 * k;
-    let y1 = y0 + 23.0 * k;
-    return Rect { lo: vec2(max(area.lo.x + 71.0 * k, area.hi.x - 20.0 * k), y0), hi: vec2(area.hi.x, y1) };
-}
-
-/// 4 source filter pills (`0=ALL, 1=AI, 2=UI, 3=FS`) right above the live event timeline.
-fn proto_filter_rect(area: Rect, s: Float, idx: Int) -> Rect {
-    let k = ui_scale(s);
-    let y0 = area.lo.y + 104.0 * k;
-    let gap = 3.0 * k;
-    let cw = 36.0 * k;
-    let x0 = area.lo.x + float(idx) * (cw + gap);
-    return Rect { lo: vec2(x0, y0), hi: vec2(min(area.hi.x, x0 + cw), y0 + 18.0 * k) };
-}
-
-/// Scrollable Human + AI + File-Reload live protocol event timeline container.
-fn proto_log_rect(area: Rect, s: Float) -> Rect {
-    let k = ui_scale(s);
-    let y0 = area.lo.y + 126.0 * k;
-    let rem = max(0.0, area.hi.y - y0);
-    let lh = clamp(rem * 0.44, min(rem, 56.0 * k), 196.0 * k);
-    return Rect { lo: vec2(area.lo.x, y0), hi: vec2(area.hi.x, min(area.hi.y, y0 + lh)) };
-}
-
-fn proto_log_row_pitch(s: Float) -> Float { return 21.0 * ui_scale(s); }
-
-fn proto_log_row_rect(log_r: Rect, s: Float, row_i: Int, scroll: Float) -> Rect {
-    let k = ui_scale(s);
-    let y0 = log_r.lo.y + 3.0 * k + float(row_i) * proto_log_row_pitch(s) - scroll;
-    return Rect { lo: vec2(log_r.lo.x + 3.0 * k, y0), hi: vec2(max(log_r.lo.x + 6.0 * k, log_r.hi.x - 3.0 * k), y0 + 19.0 * k) };
-}
-
-fn proto_log_scrollbar_rect(area: Rect, s: Float) -> Rect {
-    let k = ui_scale(s);
-    let lr = proto_log_rect(area, s);
-    return Rect {
-        lo: vec2(area.hi.x + 2.0 * k, lr.lo.y + 2.0 * k),
-        hi: vec2(area.hi.x + 8.5 * k, max(lr.lo.y + 4.0 * k, lr.hi.y - 2.0 * k))
-    };
-}
-
-fn proto_tx_rect(area: Rect, s: Float) -> Rect {
-    let k = ui_scale(s);
-    let y0 = proto_log_rect(area, s).hi.y + 5.0 * k;
-    return Rect { lo: vec2(area.lo.x, y0), hi: vec2(area.hi.x, min(area.hi.y, y0 + 36.0 * k)) };
-}
-
-fn proto_rx_rect(area: Rect, s: Float) -> Rect {
-    let k = ui_scale(s);
-    let y0 = proto_tx_rect(area, s).hi.y + 5.0 * k;
-    return Rect { lo: vec2(area.lo.x, y0), hi: vec2(area.hi.x, max(y0 + 30.0 * k, area.hi.y)) };
-}
-
-fn proto_rx_scrollbar_rect(area: Rect, s: Float) -> Rect {
-    let k = ui_scale(s);
-    let rx = proto_rx_rect(area, s);
-    return Rect {
-        lo: vec2(area.hi.x + 2.0 * k, rx.lo.y + 18.0 * k),
-        hi: vec2(area.hi.x + 8.5 * k, max(rx.lo.y + 20.0 * k, rx.hi.y - 2.0 * k))
-    };
-}
+fn proto_header_rect(area: Rect, s: Float) -> Rect { return proto_panel_header_rect(area, s); }
+fn proto_chip_rect(area: Rect, s: Float, idx: Int) -> Rect { return proto_panel_chip_rect(area, s, idx); }
+fn proto_input_box_rect(area: Rect, s: Float) -> Rect { return proto_panel_input_rect(area, s); }
+fn proto_send_btn_rect(area: Rect, s: Float) -> Rect { return proto_panel_send_rect(area, s); }
+fn proto_clear_btn_rect(area: Rect, s: Float) -> Rect { return proto_panel_clr_rect(area, s); }
+fn proto_filter_rect(area: Rect, s: Float, idx: Int) -> Rect { return proto_panel_filter_rect(area, s, idx); }
+fn proto_log_rect(area: Rect, s: Float) -> Rect { return proto_panel_log_rect(area, s); }
+fn proto_log_row_pitch(s: Float) -> Float { return proto_panel_row_pitch(s); }
+fn proto_log_row_rect(log_r: Rect, s: Float, row_i: Int, scroll: Float) -> Rect { return proto_panel_row_rect(log_r, s, row_i, scroll); }
+fn proto_log_scrollbar_rect(area: Rect, s: Float) -> Rect { return proto_panel_log_sb_rect(area, s); }
+fn proto_tx_rect(area: Rect, s: Float) -> Rect { return proto_panel_tx_rect(area, s); }
+fn proto_rx_rect(area: Rect, s: Float) -> Rect { return proto_panel_rx_rect(area, s); }
+fn proto_rx_scrollbar_rect(area: Rect, s: Float) -> Rect { return proto_panel_rx_sb_rect(area, s); }
 
 // ---------------------------------------------------------------- nebula mapping, ports & chrome masks
 

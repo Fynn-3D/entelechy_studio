@@ -5,6 +5,7 @@
 //   - `compute_neb_fit` & `first_node_in_box`: O(1) strided framing & marquee selection helpers
 use "ui.entpkg";
 use "ui_ecs.entpkg";
+use "proto.entpkg";
 use "types.ent";
 use "layout.ent";
 use "pie_menu.ent";

@@ -1,0 +1,156 @@
+//! Pluggable Entelechy Studio — Lightweight `PROTO` Preset (`proto.esn`):
+//! Full 4-edge dockable frosted-glass Studio Chassis (`SOUL`/`NOIR`/`BLENDER`/`MONO`,
+//! header drag-to-dock, DOCK/OVER split viewport, hover-reveal feathered breathing sash & collapse,
+//! Save/Revert/Undo/Redo/Pause/Reset controls) mounting ONLY the `proto.entpkg` Creation Protocol
+//! Console plugin — zero Node Nebula, zero Params, zero Inspector (`ShellBridge` skips all 7 other
+//! unused world tables at `0.00 ms`!).
+//!
+//! Mount over any live world with:
+//!   entelechy-player <world.esn|world.entc> --shell ./entelechy_studio/proto.esn --window 1280x720
+//! Toggle live with F12.
+
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "proto.entpkg";
+use "kernels/types.ent";
+use "kernels/layout.ent";
+use "kernels/theme.ent";
+use "kernels/font.ent";
+use "kernels/icon_atlas.ent";
+use "kernels/glass.ent";
+use "kernels/studio_prims.ent";
+use "kernels/emit_chrome.ent";
+use "kernels/chassis.ent";
+use "kernels/chassis_view.ent";
+
+// Live Host IO devices (`= stage` zero-copy GPU picture, `= protocol` replies).
+input world: Image = stage;
+input reply: Rows<Int> = protocol;
+
+// Minimal 2-table reflection subscription (`ShellBridge` skips all 7 unused tables automatically!).
+input status: Rows<StatusRow> = "__world__/status.json";
+input proto_log: Rows<ProtoLogRow> = "__world__/proto_log.json";
+
+// Shared Studio Frame-0 GPU Atlas Bakes (`0.00 ms` steady-state).
+node ascii: studio.ascii_codes@1 { domain = 95; }
+node ttf: font "assets/CascadiaMono.ttf" { codes <- ascii.result; }
+node font_atlas: studio.font_bake@1 {
+    glyphs <- ttf.glyphs;
+    outlines <- ttf.outlines;
+    metrics <- ttf.metrics;
+    domain = vec2(384, 216);
+}
+node icon_atlas: studio.icon_bake@1 { domain = vec2(512, 128); }
+
+// Pluggable Studio Docking Chassis state + mounted `proto.entpkg` panel plugin.
+node ui_init: chassis.state_init@1 { domain = 1; }
+node widgets_pre: chassis.widgets@1 {
+    ui <~ ui_state.result from ui_init.result;
+    status <- status;
+    domain = 24;
+}
+node ui_state: chassis.state_step@1 {
+    previous <~ ui_state.result from ui_init.result;
+    widgets <- widgets_pre.result;
+    status <- status;
+    proto_log <- proto_log;
+    reply <- reply;
+    domain = 1;
+}
+node workspace: chassis.workspace@1 {
+    ui <- ui_state.result;
+    domain = 1;
+}
+node widgets: chassis.widgets@1 {
+    ui <- ui_state.result;
+    status <- status;
+    domain = 24;
+}
+
+// 64px-aligned 1/4-res frosted glass backdrop blur (drawer-scissored early-out).
+node blur_h: chassis.blur_h@1 {
+    world <- world;
+    workspace <- workspace.result;
+    ui <- ui_state.result;
+    domain = max(vec2(64, 64), floor(window() / vec2(256, 4)) * vec2(64, 1));
+}
+node blur_v: chassis.blur_v@1 {
+    blur_h <- blur_h.result;
+    workspace <- workspace.result;
+    ui <- ui_state.result;
+    domain = size(blur_h);
+}
+
+// Stage router (`to stage`) & typed Creation Protocol emitter (`to protocol`).
+node route: chassis.route@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    domain = 7;
+}
+node cmd: chassis.cmd@1 {
+    ui <- ui_state.result;
+    domain = 1;
+}
+
+// Pure-JIT `Rows<UiPrim>` Emitters (Chassis chrome + mounted `proto.entpkg` plugin) + 32x32 Tile Compositor.
+node prims_c: chassis.emit_chrome@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    status <- status;
+    widgets <- widgets.result;
+    domain = 64;
+}
+node prims_p0: chassis.emit_proto@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    proto_log <- proto_log;
+    reply <- reply;
+    base = 0;
+    domain = 64;
+}
+node prims_p1: chassis.emit_proto@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    proto_log <- proto_log;
+    reply <- reply;
+    base = 64;
+    domain = 64;
+}
+node prims_p2: chassis.emit_proto@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    proto_log <- proto_log;
+    reply <- reply;
+    base = 128;
+    domain = 64;
+}
+node prims_all: ui_ecs.prim_merge4@1 {
+    a <- prims_p0.result;
+    b <- prims_p1.result;
+    c <- prims_p2.result;
+    d <- prims_c.result;
+    domain = 256;
+}
+node tile_bins: ui_ecs.tile_bin@1 {
+    prims <- prims_all.result;
+    domain = max(vec2(1, 1), ceil(window() / 32));
+}
+
+node view: chassis.view@1 {
+    world <- world;
+    glass_bg <- blur_v.result;
+    font_atlas <- font_atlas.result;
+    icon_atlas <- icon_atlas.result;
+    tile_bins <- tile_bins.result;
+    prims <- prims_all.result;
+    proto_log <- proto_log;
+    reply <- reply;
+    workspace <- workspace.result;
+    ui <- ui_state.result;
+    domain = window();
+}
+
+output result <- view.result;
+output stage_route <- route.result to stage;
+output proto_cmd <- cmd.result to protocol;
