@@ -1,12 +1,11 @@
-// Studio Chrome UI-ECS Emitter & Icon Dispatch (`domain = 64`, 100% JIT-resident):
+// Studio Chrome UI-ECS Emitter (`domain = 64`, 100% JIT-resident):
 // Built on `ui_ecs.entpkg` (`UiWidget`, `UiWorkspace`, `ui_pick_widget`) so Studio only declares
-// its 48 concrete Chrome entities and maps glyph IDs to `icons.ent`!
+// its 51 concrete Chrome entities (icon rendering reads the Frame-0 baked `icon_atlas.ent`).
 use "ui.entpkg";
 use "ui_ecs.entpkg";
 use "types.ent";
 use "layout.ent";
 use "theme.ent";
-use "icons.ent";
 use "workbench.ent";
 use "ui_cards_ecs.ent";
 
@@ -15,7 +14,6 @@ kernel studio.ui_emit@1 {
     requires { field.read; field.write; input.read; }
     input ui: Rows<UiState>;
     input status: Rows<StatusRow>;
-    input nodes: Rows<NodeRow>;
     input cards: Rows<UiCard>;
     output result: Rows<UiWidget>;
     compute {
@@ -27,8 +25,9 @@ kernel studio.ui_emit@1 {
         let k = ui_scale(s);
 
         let p_count = max(0, st.param_count);
-        let n_count = max(0, min(min(st.node_count, size(nodes)), max_nebula_nodes()));
-        let g_count = if n_count > 0 { clamp(at(nodes, 0).group_count, 0, 32) } else { 0 };
+        let meta_c = at(cards, 63);
+        let n_count = max(0, meta_c.target_idx);
+        let g_count = clamp(meta_c.aux_idx, 0, 32);
 
         let auto_galaxy = n_count > 256 && raw_u.layout_epoch == 0 && raw_u.cam_zoom > 0.50;
         let u = UiState {
@@ -376,46 +375,4 @@ kernel studio.ui_emit@1 {
 
         return ui_empty_widget();
     }
-}
-
-/// Unified Studio Icon Renderer dispatching any `UiWidget` (`glyph = 1..23`) from its component data.
-fn draw_ecs_icon_widget(
-    w: UiWidget,
-    hovered: Bool,
-    dragging: Bool,
-    th: ThemePalette,
-    op: Float,
-    k: Float,
-    q: Vec2
-) -> Vec4 {
-    let r = ui_v2r(w.rect);
-    if !w.valid || !w.visible || !ui_pt_in4(w.clip, q) || !near_rect(r, q, 1.5) {
-        return clear();
-    }
-    return match w.glyph {
-        1 => draw_icon_fold_strip(r, w.active, hovered, th, op, k, q),
-        2 => draw_icon_save(r, w.enabled, hovered, th, op, k, q),
-        3 => draw_icon_revert(r, w.enabled, hovered, th, op, k, q),
-        4 => draw_icon_undo_redo(r, 1.0, w.enabled, hovered, th, op, k, q),
-        5 => draw_icon_undo_redo(r, -1.0, w.enabled, hovered, th, op, k, q),
-        6 => draw_icon_play_pause(r, w.active, hovered, th, op, k, q),
-        7 => draw_icon_reset(r, hovered, th, op, k, q),
-        8 => draw_icon_viewport(r, w.active, hovered, th, op, k, q),
-        9 => draw_icon_theme_orb(r, th, hovered, op, k, q),
-        10 => draw_opacity_control(r, w.val0, hovered, dragging, th, k, q),
-        11 => draw_icon_dock_edge(r, w.aux, w.active, hovered, th, op, k, q),
-        12 => draw_icon_groups(r, w.active, hovered, th, op, k, q),
-        13 => draw_icon_thumbs(r, w.active, hovered, th, op, k, q),
-        14 => draw_icon_dag(r, w.active, hovered, th, op, k, q),
-        15 => draw_icon_upflow(r, w.active, hovered, th, op, k, q),
-        16 => draw_icon_nebula(r, w.active, hovered, th, op, k, q),
-        17 => draw_icon_radial(r, w.active, hovered, th, op, k, q),
-        18 => draw_icon_grid(r, w.active, hovered, th, op, k, q),
-        19 => draw_icon_fit(r, hovered, th, op, k, q),
-        20 => draw_icon_snap(r, w.active, hovered, th, op, k, q),
-        21 => draw_icon_plus(r, w.active, hovered, th, op, k, q),
-        22 => draw_icon_eye(r, w.active, hovered, th, op, k, q),
-        23 => draw_icon_delete(r, hovered, th, op, k, q),
-        _ => clear()
-    };
 }

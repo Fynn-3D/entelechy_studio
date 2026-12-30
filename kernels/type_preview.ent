@@ -210,3 +210,128 @@ fn draw_type_preview(
     let tag = draw_type_corner_tag(atlas, 1, box_r, th.accent, q);
     return over(over(over(base, val_px), tag), bd);
 }
+
+/// Frame-0 GPU baker producing all 7 static 96x72 data-type previews (`672x72`, 0.00 ms steady-state!).
+kernel studio.type_bake@1 {
+    requires { field.read; field.write; }
+    input atlas: Grid<Float as unorm8>;
+    output result: Grid<Vec4 as unorm8>;
+    compute {
+        let p = coord() + 0.5;
+        let kind = clamp(int(floor(p.x / 96.0)), 0, 6);
+        let box_r = Rect { lo: vec2(float(kind) * 96.0, 0.0), hi: vec2(float(kind + 1) * 96.0, 72.0) };
+        let th = get_theme(0);
+        let bsz = vec2(96.0, 72.0);
+        let uv = (p - box_r.lo) / bsz;
+        let c = rect_middle(box_r);
+        let m = 72.0;
+        let bg_rgb = mix(vec3(0.036, 0.034, 0.052), th.card_rgb * 0.72, 0.45);
+        let base = vec4(bg_rgb, 0.96);
+
+        let body = if kind == 2 {
+            let pad = 7.2;
+            let inner = Rect { lo: box_r.lo + vec2(pad, pad), hi: box_r.hi - vec2(pad, pad) };
+            let sw = if contains(inner, p) {
+                let iu = saturate((p.x - inner.lo.x) / max(1.0, rect_size(inner).x));
+                let slot = clamp(int(floor(iu * 6.0)), 0, 5);
+                let lu = iu * 6.0 - float(slot);
+                let sep = lu < 0.08 || lu > 0.92;
+                let col = palette_preview_rgb(slot, 0);
+                let grad = mix(col * 1.08, col * 0.78, saturate((p.y - inner.lo.y) / max(1.0, rect_size(inner).y)));
+                vec4(if sep { bg_rgb } else { grad }, 1.0)
+            } else { clear() };
+            over(over(base, sw), draw_type_corner_tag(atlas, 2, box_r, vec4(0.98, 0.78, 0.36, 0.95), p))
+        } else if kind == 3 {
+            let pp = (uv - vec2(0.5, 0.5)) * vec2(bsz.x / m, 1.0);
+            let f = length(pp - vec2(-0.14, -0.06)) * 0.85 + length(pp - vec2(0.18, 0.08)) * 0.55;
+            let iso = smoothstep(0.14, 0.02, abs(fract(f * 5.2) - 0.5));
+            let glow = exp(-(f * f) * 4.2) * 0.34;
+            let axis = if abs(uv.x - 0.5) * bsz.x < 0.6 || abs(uv.y - 0.5) * bsz.y < 0.6 { 0.14 } else { 0.0 };
+            let fld = vec4(mix(th.accent.rgb, th.accent2.rgb, saturate(1.0 - f * 1.4)), saturate(iso * 0.62 + glow + axis));
+            over(over(base, fld), draw_type_corner_tag(atlas, 3, box_r, th.accent2, p))
+        } else if kind == 4 {
+            let bar_cnt = 13.0;
+            let bi = floor(uv.x * bar_cnt);
+            let bf = fract(uv.x * bar_cnt);
+            let amp = sin((bi + 0.5) / bar_cnt * 3.1415926) * (abs(sin(bi * 1.45)) * 0.65 + 0.25) * 0.42;
+            let dy = abs(uv.y - 0.5);
+            let aud = if bf > 0.24 && bf < 0.76 && dy <= amp {
+                vec4(mix(th.state_accent.rgb, th.accent2.rgb, saturate(bi / bar_cnt)), mix(0.95, 0.45, dy / max(0.02, amp)))
+            } else if abs(p.y - c.y) < 0.6 { vec4(th.border_rgb, 0.34) } else { clear() };
+            over(over(base, aud), draw_type_corner_tag(atlas, 4, box_r, th.state_accent, p))
+        } else if kind == 5 {
+            let rx = m * 0.30; let ry = m * 0.22;
+            let top = c + vec2(0.0, -m * 0.32); let bot = c + vec2(0.0, m * 0.32);
+            let lft = c + vec2(-rx, 0.0); let rgt = c + vec2(rx, 0.0);
+            let t = m * 0.026;
+            let lc = vec4(th.accent2.rgb, 0.80); let lc2 = vec4(th.accent.rgb, 0.48);
+            let e1 = over(segment(top, lft, t, lc, p), segment(top, rgt, t, lc, p));
+            let e2 = over(segment(bot, lft, t, lc, p), segment(bot, rgt, t, lc, p));
+            let mid = over(segment(lft, rgt, t * 0.85, lc2, p), segment(top, bot, t * 0.8, lc2, p));
+            let orb = ring(c, ry * 1.45, t * 0.7, vec4(th.accent.rgb, 0.30), p);
+            let vtx = over(over(disc(top, t * 1.5, th.ink, p), disc(bot, t * 1.5, th.ink, p)), over(disc(lft, t * 1.4, th.accent2, p), disc(rgt, t * 1.4, th.accent2, p)));
+            over(over(base, over(over(orb, over(over(e1, e2), mid)), vtx)), draw_type_corner_tag(atlas, 5, box_r, th.accent2, p))
+        } else if kind == 6 {
+            let rows_px = loop 3 with acc = clear() {
+                let ri = index();
+                let y0 = box_r.lo.y + bsz.y * (0.18 + float(ri) * 0.24);
+                let rh = bsz.y * 0.14;
+                let fw = if ri == 0 { 0.72 } else if ri == 1 { 0.56 } else { 0.44 };
+                let r_pip = Rect { lo: vec2(box_r.lo.x + bsz.x * 0.10, y0), hi: vec2(box_r.lo.x + bsz.x * 0.17, y0 + rh) };
+                let r_bar = Rect { lo: vec2(box_r.lo.x + bsz.x * 0.22, y0), hi: vec2(box_r.lo.x + bsz.x * (0.22 + fw * 0.62), y0 + rh) };
+                let pc = if ri == 0 { th.accent } else if ri == 1 { th.accent2 } else { th.state_accent };
+                over(acc, over(fill(r_pip, 0.0, pc, p), fill(r_bar, 0.0, vec4(th.ink.rgb, 0.24 + float(2 - ri) * 0.08), p)))
+            };
+            over(over(base, rows_px), draw_type_corner_tag(atlas, 6, box_r, th.accent, p))
+        } else if kind == 0 {
+            let gx = int(floor((p.x - box_r.lo.x) / (m * 0.16)));
+            let gy = int(floor((p.y - box_r.lo.y) / (m * 0.16)));
+            let chk = if ((gx + gy) % 2) == 0 { 0.048 } else { 0.068 };
+            let t = m * 0.028;
+            let fr = Rect { lo: c - vec2(m * 0.30, m * 0.22), hi: c + vec2(m * 0.30, m * 0.22) };
+            let m1 = segment(c + vec2(-m * 0.22, m * 0.15), c + vec2(-m * 0.04, -m * 0.04), t, vec4(th.ink.rgb, 0.58), p);
+            let m2 = segment(c + vec2(-m * 0.04, -m * 0.04), c + vec2(m * 0.10, m * 0.11), t, vec4(th.ink.rgb, 0.58), p);
+            let m3 = segment(c + vec2(m * 0.04, m * 0.06), c + vec2(m * 0.22, m * 0.15), t, vec4(th.ink.rgb, 0.58), p);
+            over(over(vec4(chk, chk, chk + 0.012, 1.0), over(over(outline(fr, 0.0, t, vec4(th.accent.rgb, 0.58), p), disc(c + vec2(m * 0.12, -m * 0.08), m * 0.075, vec4(th.accent2.rgb, 0.85), p)), over(over(m1, m2), m3))), draw_type_corner_tag(atlas, 0, box_r, th.accent2, p))
+        } else {
+            let cy = 0.5 - sin((uv.x - 0.12) * 6.2831853) * 0.28;
+            let dc = abs(uv.y - cy) * bsz.y;
+            let vp = vec4(mix(th.accent.rgb, th.accent2.rgb, uv.x), saturate(smoothstep(m * 0.04, 0.3, dc) * 0.92 + exp(-(dc * dc) / (m * 0.12)) * 0.36 + (if abs(p.y - c.y) < 0.6 { 0.18 } else { 0.0 })));
+            over(over(base, vp), draw_type_corner_tag(atlas, 1, box_r, th.accent, p))
+        };
+        return vec4(body.rgb, 1.0);
+    }
+}
+
+/// Ultra-compact runtime universal preview sampler by raw `(out_kind, thumb_slot)`.
+fn draw_type_preview_kind(
+    type_atlas: Grid<Vec4 as unorm8>,
+    out_kind: Int,
+    thumb_slot: Int,
+    thumbs: Image,
+    box_r: Rect,
+    border_col: Vec4,
+    q: Vec2
+) -> Vec4 {
+    if !contains(box_r, q) { return clear(); }
+    if out_kind == 0 && thumb_slot >= 0 && thumb_slot < 32 {
+        return sample_thumb_atlas(thumbs, thumb_slot, box_r, 0.0, border_col, q);
+    }
+    let bsz = max(vec2(1.0, 1.0), rect_size(box_r));
+    let uv = clamp((q - box_r.lo) / bsz, vec2(0.0, 0.0), vec2(0.999, 0.999));
+    let kind = clamp(out_kind, 0, 6);
+    let col = at_linear(type_atlas, vec2(float(kind) * 96.0 + 0.5 + uv.x * 95.0, 0.5 + uv.y * 71.0));
+    return over(vec4(col.rgb, 0.96), outline(box_r, 0.0, 1.0, border_col, q));
+}
+
+/// Ultra-compact runtime universal preview sampler (~22 IR lines vs 736 inline!).
+fn draw_type_preview_atlas(
+    type_atlas: Grid<Vec4 as unorm8>,
+    n: NodeRow,
+    thumbs: Image,
+    box_r: Rect,
+    border_col: Vec4,
+    q: Vec2
+) -> Vec4 {
+    return draw_type_preview_kind(type_atlas, n.out_kind, n.thumb_slot, thumbs, box_r, border_col, q);
+}

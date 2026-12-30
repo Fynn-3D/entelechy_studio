@@ -13,7 +13,7 @@ use "ui_ecs.entpkg";
 use "kernels/types.ent";
 use "kernels/layout.ent";
 use "kernels/theme.ent";
-use "kernels/icons.ent";
+use "kernels/icon_atlas.ent";
 use "kernels/font.ent";
 use "kernels/color_wheel.ent";
 use "kernels/workbench.ent";
@@ -27,11 +27,15 @@ use "kernels/type_preview.ent";
 use "kernels/state_pick.ent";
 use "kernels/state_helpers.ent";
 use "kernels/state.ent";
-use "kernels/nebula_overlays.ent";
 use "kernels/nebula_view.ent";
-use "kernels/cards_view.ent";
-use "kernels/proto_view.ent";
-use "kernels/view.ent";
+use "kernels/view_nebula.ent";
+use "kernels/emit_chrome.ent";
+use "kernels/emit_pane_a.ent";
+use "kernels/emit_cards.ent";
+use "kernels/emit_proto.ent";
+use "kernels/emit_pane_b.ent";
+use "kernels/emit_overlay.ent";
+use "kernels/view_tile.ent";
 use "kernels/galaxy.ent";
 
 input params: Rows<ParamRow> = "__world__/params.json";
@@ -50,7 +54,7 @@ node status: studio.galaxy_status@1 { domain = 1; }
 node nodes: studio.galaxy_nodes@1 { domain = 10000; }
 node edges: studio.galaxy_edges@1 { domain = 16000; }
 
-// Frame-0 TrueType vector font bake (cached on GPU -> 0.00 ms).
+// Frame-0 GPU Atlas Bakes (TrueType font + monochrome SDF icons + 7 static data-type previews -> 0.00 ms steady-state!).
 node ascii: studio.ascii_codes@1 { domain = 95; }
 node ttf: font "assets/CascadiaMono.ttf" { codes <- ascii.result; }
 node font_atlas: studio.font_bake@1 {
@@ -58,6 +62,11 @@ node font_atlas: studio.font_bake@1 {
     outlines <- ttf.outlines;
     metrics <- ttf.metrics;
     domain = vec2(384, 216);
+}
+node icon_atlas: studio.icon_bake@1 { domain = vec2(512, 128); }
+node type_atlas: studio.type_bake@1 {
+    atlas <- font_atlas.result;
+    domain = vec2(672, 72);
 }
 
 // 10,000-Node O(N+E) GPU Layout, Spatial-Hash Physics & Scatter-Raster Pipeline!
@@ -84,7 +93,6 @@ node ui_cards_pre: studio.ui_cards_emit@1 {
 node ui_widgets_pre: studio.ui_emit@1 {
     ui <~ ui_state.result from ui_init.result;
     status <- status.result;
-    nodes <- nodes.result;
     cards <- ui_cards_pre.result;
     domain = 64;
 }
@@ -119,19 +127,30 @@ node lcounts: studio.layer_counts@1 {
     layers <- topo_state.result;
     empty <- empty_lcounts.result;
 }
+node need_nebula: studio.need_nebula@1 {
+    ui <- ui_state.result;
+    domain = 1;
+}
+node need_nebula_sim: studio.need_nebula_sim@1 {
+    ui <- ui_state.result;
+    domain = 1;
+}
 node empty_sgrid: studio.zero_sgrid@1 { domain = vec2(64, 64); }
 node sgrid: studio.sgrid_splat@1 {
+    awake = value(need_nebula_sim.result);
     poses <~ nebula.result from neb_init.result;
     empty <- empty_sgrid.result;
 }
 node empty_forces: studio.zero_forces@1 { nodes <- nodes.result; }
 node eforces: studio.edge_force@1 {
+    awake = value(need_nebula_sim.result);
     edges <- edges.result;
     poses <~ nebula.result from neb_init.result;
     empty <- empty_forces.result;
 }
 
 node nebula: studio.nebula_step@1 {
+    awake = value(need_nebula_sim.result);
     previous <~ nebula.result from neb_init.result;
     status <- status.result;
     nodes <- nodes.result;
@@ -152,6 +171,7 @@ node neb_rk: studio.neb_raster_key@1 {
 }
 node empty_edge_acc: studio.zero_edge_acc@1 { domain = window(); }
 node edge_splat: studio.edge_splat@1 {
+    awake = value(need_nebula.result);
     edges <- edges.result;
     nodes <- nodes.result;
     poses <- nebula.result;
@@ -160,12 +180,14 @@ node edge_splat: studio.edge_splat@1 {
     empty <- empty_edge_acc.result;
 }
 node star_splat: studio.star_splat@1 {
+    awake = value(need_nebula.result);
     poses <- nebula.result;
     nodes <- nodes.result;
     rk <- neb_rk.result;
     edge_acc <- edge_splat.result;
 }
 node node_splat: studio.node_splat@1 {
+    awake = value(need_nebula.result);
     poses <- nebula.result;
     nodes <- nodes.result;
     rk <- neb_rk.result;
@@ -181,13 +203,20 @@ node pick_probe: studio.pick_probe@1 {
     domain = 1;
 }
 
+node workspace: studio.workspace_solve@1 {
+    ui <- ui_state.result;
+    domain = 1;
+}
+
 node blur_h: studio.blur_h@1 {
     world <- world_bg.result;
+    workspace <- workspace.result;
     ui <- ui_state.result;
     domain = max(vec2(64, 64), floor(window() / 4));
 }
 node blur_v: studio.blur_v@1 {
     blur_h <- blur_h.result;
+    workspace <- workspace.result;
     ui <- ui_state.result;
     domain = size(blur_h);
 }
@@ -208,33 +237,184 @@ node ui_cards: studio.ui_cards_emit@1 {
 node ui_widgets: studio.ui_emit@1 {
     ui <- ui_state.result;
     status <- status.result;
-    nodes <- nodes.result;
     cards <- ui_cards.result;
     domain = 64;
+}
+
+node prims_a0: studio.emit_pane_a@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    status <- status.result;
+    nodes <- nodes.result;
+    timings <- timings;
+    widgets <- ui_widgets.result;
+    cards <- ui_cards.result;
+    base = 0;
+    domain = 64;
+}
+
+node prims_a1: studio.emit_pane_a@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    status <- status.result;
+    nodes <- nodes.result;
+    timings <- timings;
+    widgets <- ui_widgets.result;
+    cards <- ui_cards.result;
+    base = 64;
+    domain = 64;
+}
+
+node prims_b0: studio.emit_pane_b@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    status <- status.result;
+    params <- params;
+    swatches <- swatches;
+    nodes <- nodes.result;
+    timings <- timings;
+    ports <- ports;
+    nparams <- nparams;
+    proto_log <- proto_log;
+    proto_tx <- empty_proto.result;
+    reply <- empty_proto.result;
+    widgets <- ui_widgets.result;
+    cards <- ui_cards.result;
+    base = 0;
+    domain = 64;
+}
+
+node prims_b1: studio.emit_pane_b@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    status <- status.result;
+    params <- params;
+    swatches <- swatches;
+    nodes <- nodes.result;
+    timings <- timings;
+    ports <- ports;
+    nparams <- nparams;
+    proto_log <- proto_log;
+    proto_tx <- empty_proto.result;
+    reply <- empty_proto.result;
+    widgets <- ui_widgets.result;
+    cards <- ui_cards.result;
+    base = 64;
+    domain = 64;
+}
+
+node prims_b2: studio.emit_pane_b@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    status <- status.result;
+    params <- params;
+    swatches <- swatches;
+    nodes <- nodes.result;
+    timings <- timings;
+    ports <- ports;
+    nparams <- nparams;
+    proto_log <- proto_log;
+    proto_tx <- empty_proto.result;
+    reply <- empty_proto.result;
+    widgets <- ui_widgets.result;
+    cards <- ui_cards.result;
+    base = 128;
+    domain = 64;
+}
+
+node prims_c0: studio.emit_chrome@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    status <- status.result;
+    widgets <- ui_widgets.result;
+    ports <- ports;
+    domain = 64;
+}
+
+node prims_o0: studio.emit_overlay@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    status <- status.result;
+    nodes <- nodes.result;
+    kernels <- kernels;
+    widgets <- ui_widgets.result;
+    cards <- ui_cards.result;
+    base = 0;
+    domain = 64;
+}
+
+node prims_o1: studio.emit_overlay@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    status <- status.result;
+    nodes <- nodes.result;
+    kernels <- kernels;
+    widgets <- ui_widgets.result;
+    cards <- ui_cards.result;
+    base = 64;
+    domain = 64;
+}
+
+node prims_ab: ui_ecs.prim_merge4@1 {
+    a <- prims_a0.result;
+    b <- prims_a1.result;
+    c <- prims_b0.result;
+    d <- prims_b1.result;
+    domain = 256;
+}
+
+node prims_co: ui_ecs.prim_merge4@1 {
+    a <- prims_b2.result;
+    b <- prims_c0.result;
+    c <- prims_o0.result;
+    d <- prims_o1.result;
+    domain = 256;
+}
+
+node prims_all: ui_ecs.prim_merge2@1 {
+    a <- prims_ab.result;
+    b <- prims_co.result;
+    domain = 512;
+}
+
+node tile_bins: ui_ecs.tile_bin@1 {
+    prims <- prims_all.result;
+    domain = max(vec2(1, 1), ceil(window() / 32));
+}
+
+node neb_layer: studio.view_nebula@1 {
+    awake = value(need_nebula.result);
+    thumbs <- thumbs;
+    type_atlas <- type_atlas.result;
+    atlas <- font_atlas.result;
+    status <- status.result;
+    nodes <- nodes.result;
+    timings <- timings;
+    ports <- ports;
+    poses <- nebula.result;
+    edge_acc <- star_splat.result;
+    node_pick <- node_splat.result;
+    workspace <- workspace.result;
+    ui <- ui_state.result;
+    domain = window();
 }
 
 node view: studio.view@1 {
     world <- world_bg.result;
     glass_bg <- blur_v.result;
+    neb_layer <- neb_layer.result;
     thumbs <- thumbs;
-    atlas <- font_atlas.result;
+    font_atlas <- font_atlas.result;
+    icon_atlas <- icon_atlas.result;
+    type_atlas <- type_atlas.result;
+    tile_bins <- tile_bins.result;
+    prims <- prims_all.result;
     labels <- labels;
-    status <- status.result;
-    params <- params;
-    nodes <- nodes.result;
-    timings <- timings;
-    ports <- ports;
-    kernels <- kernels;
-    nparams <- nparams;
     swatches <- swatches;
-    poses <- nebula.result;
-    edge_acc <- star_splat.result;
-    node_pick <- node_splat.result;
-    widgets <- ui_widgets.result;
-    cards <- ui_cards.result;
     proto_log <- proto_log;
     proto_tx <- empty_proto.result;
     reply <- empty_proto.result;
+    workspace <- workspace.result;
     ui <- ui_state.result;
     domain = window();
 }

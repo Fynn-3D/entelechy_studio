@@ -89,6 +89,10 @@ kernel studio.ui_cards_emit@1 {
 
         let p_count = max(0, min(st.param_count, size(params)));
         let n_count = max(0, min(min(st.node_count, size(nodes)), max_nebula_nodes()));
+        if id == 63 {
+            let g_count = if n_count > 0 { clamp(at(nodes, 0).group_count, 0, 32) } else { 0 };
+            return UiCard { ..uc_empty_card(), target_idx: n_count, aux_idx: g_count };
+        }
         let port_count = max(0, min(min(st.port_count, size(ports)), max_nebula_ports()));
         let k_count = max(0, min(st.kernel_count, size(kernels)));
         let np_count = max(0, min(st.node_param_count, size(nparams)));

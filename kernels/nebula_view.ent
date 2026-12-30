@@ -10,9 +10,7 @@ use "types.ent";
 use "layout.ent";
 use "theme.ent";
 use "font.ent";
-use "pie_menu.ent";
 use "type_preview.ent";
-use "nebula_overlays.ent";
 
 fn eval_cubic(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: Float) -> Vec2 {
     let it = 1.0 - t;
@@ -181,6 +179,7 @@ fn draw_galaxy_star_orb(
 fn draw_nebula_node_capsule(
     atlas: Grid<Float as unorm8>,
     thumbs: Image,
+    type_atlas: Grid<Vec4 as unorm8>,
     n: NodeRow,
     live_ms: Float,
     pose: NodePose,
@@ -262,7 +261,7 @@ fn draw_nebula_node_capsule(
     let thumb_px = if neb_node_has_thumb(n, u) {
         let tr = Rect { lo: vec2(nr.lo.x + 6.0 * z, nr.lo.y + 33.5 * z), hi: vec2(nr.hi.x - 6.0 * z, nr.hi.y - 5.0 * z) };
         let tbd = if previewed { vec4(th.accent2.rgb, 0.78) } else if selected { vec4(th.accent.rgb, 0.60) } else { vec4(th.border_rgb, 0.28) };
-        draw_type_preview(atlas, n, thumbs, tr, tbd, th, q)
+        draw_type_preview_atlas(type_atlas, n, thumbs, tr, tbd, q)
     } else { clear() };
 
     let role_col = if n.is_output { th.accent2 } else if n.is_stateful { th.state_accent } else { vec4(th.dim.rgb, 0.78) };
@@ -327,17 +326,10 @@ fn draw_nebula_node_capsule(
 
     let ch_title = clamp(11.0 * z, 6.5, 22.0);
     let ch_sub = clamp(8.8 * z, 5.5, 17.0);
-    let title = if is_folded_lead {
-        ttf_arr16(atlas, n.group_name, 10, q, vec2(nr.lo.x + 14.5 * z, nr.lo.y + 4.0 * z), ch_title, th.accent2)
-    } else {
-        ttf_arr20(atlas, n.id, if is_grouped { 9 } else { 12 }, q, vec2(nr.lo.x + 14.5 * z, nr.lo.y + 4.0 * z), ch_title, th.ink)
-    };
-    let sub = if is_folded_lead {
-        ttf_arr20(atlas, n.id, 17, q, vec2(nr.lo.x + 8.5 * z, div_y + 3.0 * z), ch_sub, th.dim)
-    } else {
-        ttf_arr24(atlas, n.kernel, 17, q, vec2(nr.lo.x + 8.5 * z, div_y + 3.0 * z), ch_sub, th.dim)
-    };
-    let fold_badge = if is_grouped {
+    let adv_t = ttf_advance(ch_title);
+    let adv_s = ttf_advance(ch_sub);
+
+    let fold_bg = if is_grouped {
         let br = node_fold_badge_rect(nr, z);
         if !contains(br, q) {
             clear()
@@ -356,20 +348,51 @@ fn draw_nebula_node_capsule(
                 over(segment(chev_pt + vec2(-r_ch * 0.85, -r_ch * 0.45), chev_pt + vec2(0.0, r_ch * 0.55), t_ch, ink_b, q),
                      segment(chev_pt + vec2(r_ch * 0.85, -r_ch * 0.45), chev_pt + vec2(0.0, r_ch * 0.55), t_ch, ink_b, q))
             };
-            let cnt_px = if is_folded_lead {
-                let ch_b = clamp(8.4 * z, 5.5, 14.0);
-                ttf_int(atlas, n.group_size, q, vec2(br.lo.x + 8.8 * z, rect_middle(br).y - ch_b * 0.5), ch_b, th.ink)
-            } else { clear() };
-            over(over(over(b_bg, b_bd), chev), cnt_px)
+            over(over(b_bg, b_bd), chev)
         }
     } else { clear() };
-    let ms_txt = if !is_grouped && live_ms > 0.005 {
-        let mw = number_width(live_ms, 2);
-        let mx = nr.hi.x - 6.5 * z - float(mw) * ttf_advance(ch_sub);
-        ttf_float(atlas, live_ms, 2, q, vec2(mx, nr.lo.y + 5.0 * z), ch_sub, th.accent2)
+
+    // Single unified `ttf_glyph_uv` lookup across all 4 mutually-exclusive card text spans
+    // (cuts 5 redundant inline font-sampler copies from `studio.view_nebula@1`!).
+    let br_f = node_fold_badge_rect(nr, z);
+    let ch_b = clamp(8.4 * z, 5.5, 14.0);
+    let adv_b = ttf_advance(ch_b);
+    let b_rel = q - vec2(br_f.lo.x + 8.8 * z, rect_middle(br_f).y - ch_b * 0.5);
+    let b_w = if is_grouped && is_folded_lead { digit_count(n.group_size) } else { 0 };
+    let in_b = b_w > 0 && contains(br_f, q) && b_rel.x >= 0.0 && b_rel.y >= 0.0 && b_rel.y < ch_b && b_rel.x < float(b_w) * adv_b;
+
+    let mw = if !is_grouped && live_ms > 0.005 { number_width(live_ms, 2) } else { 0 };
+    let m_rel = q - vec2(nr.hi.x - 6.5 * z - float(mw) * adv_s, nr.lo.y + 5.0 * z);
+    let in_m = !in_b && mw > 0 && m_rel.x >= 0.0 && m_rel.y >= 0.0 && m_rel.y < ch_sub && m_rel.x < float(mw) * adv_s;
+
+    let t_lim = if is_folded_lead { 10 } else if is_grouped { 9 } else { 12 };
+    let t_rel = q - vec2(nr.lo.x + 14.5 * z, nr.lo.y + 4.0 * z);
+    let in_t = !in_b && !in_m && t_rel.x >= 0.0 && t_rel.y >= 0.0 && t_rel.y < ch_title && t_rel.x < float(t_lim) * adv_t;
+
+    let s_rel = q - vec2(nr.lo.x + 8.5 * z, div_y + 3.0 * z);
+    let in_s = !in_b && !in_m && !in_t && s_rel.x >= 0.0 && s_rel.y >= 0.0 && s_rel.y < ch_sub && s_rel.x < 17.0 * adv_s;
+
+    let txt_px = if in_b || in_m || in_t || in_s {
+        let ch_u = if in_b { ch_b } else if in_t { ch_title } else { ch_sub };
+        let adv_u = if in_b { adv_b } else if in_t { adv_t } else { adv_s };
+        let rel_u = if in_b { b_rel } else if in_m { m_rel } else if in_t { t_rel } else { s_rel };
+        let ci = int(floor(rel_u.x / adv_u));
+        let code = if in_b {
+            digit_code(n.group_size, ci)
+        } else if in_m {
+            number_code(live_ms, 2, ci)
+        } else if in_t {
+            if is_folded_lead { n.group_name[clamp(ci, 0, 15)] } else { n.id[clamp(ci, 0, 19)] }
+        } else {
+            if is_folded_lead { n.id[clamp(ci, 0, 19)] } else { n.kernel[clamp(ci, 0, 23)] }
+        };
+        let uv = vec2((rel_u.x - float(ci) * adv_u) / adv_u, rel_u.y / ch_u);
+        let cov = ttf_glyph_uv(atlas, code, uv, ch_u);
+        let ink = if in_b { th.ink } else if in_m { th.accent2 } else if in_t { if is_folded_lead { th.accent2 } else { th.ink } } else { th.dim };
+        if cov > 0.002 { faded(ink, cov) } else { clear() }
     } else { clear() };
 
-    let card_out = over(over(over(over(over(body, div), badge_dot), thumb_px), over(over(title, sub), over(ms_txt, fold_badge))), sockets);
+    let card_out = over(over(over(over(over(body, div), badge_dot), thumb_px), over(fold_bg, txt_px)), sockets);
     return vec4(card_out.rgb, card_out.a * vis);
 }
 
@@ -377,13 +400,11 @@ fn draw_nebula_node_capsule(
 fn draw_nebula_canvas(
     atlas: Grid<Float as unorm8>,
     thumbs: Image,
-    labels: Rows<Int>,
-    cards: Rows<UiCard>,
+    type_atlas: Grid<Vec4 as unorm8>,
     st: StatusRow,
     nodes: Rows<NodeRow>,
     timings: Rows<TimingRow>,
     ports: Rows<PortRow>,
-    kernels: Rows<KernelRow>,
     poses: Rows<NodePose>,
     edge_acc: Grid<IVec4>,
     node_pick: Grid<Int>,
@@ -424,15 +445,10 @@ fn draw_nebula_canvas(
         } else {
             let nr = neb_node_screen_rect_for(canvas, u, pose.pos, n);
             let live_ms = node_live_ms(timings, hit_idx, n.ms);
-            draw_nebula_node_capsule(atlas, thumbs, n, live_ms, pose, ports, port_count, st.preview_node, u, th, nr, hit_idx, breath, q)
+            draw_nebula_node_capsule(atlas, thumbs, type_atlas, n, live_ms, pose, ports, port_count, st.preview_node, u, th, nr, hit_idx, breath, q)
         }
     } else { clear() };
 
     let drag_wire = draw_live_drag_wire(canvas, u, th, nodes, poses, ports, n_count, port_count, now, q);
-    let marquee = draw_marquee_box(u, th, canvas, s, q);
-    let cutter = draw_wire_cutter(u, canvas, s, q);
-    let focus_pill = draw_focus_spotlight_pill(atlas, nodes, n_count, u, th, canvas, s, q);
-    let picker = draw_add_kernel_menu(atlas, labels, cards, st, kernels, u, th, canvas, s, breath, q);
-
-    return over(over(over(over(over(grid_layer, edge_layer), node_layer), over(drag_wire, over(marquee, cutter))), focus_pill), picker);
+    return over(over(over(grid_layer, edge_layer), node_layer), drag_wire);
 }

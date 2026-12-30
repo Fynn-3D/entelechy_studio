@@ -1,0 +1,151 @@
+// Pure-JIT Pane A Outliner (`NODES`) Primitive Emitter (`domain = 64` x 2 = 128 slots, `0 ms` WebGPU compile!).
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+
+/// Emits Pane A Tab 1 (`NODES` Outliner cards + scrollbar) on JIT (`base = 0` or `64`).
+kernel studio.emit_pane_a@1 {
+    requires { field.read; field.write; input.read; }
+    input ui: Rows<UiState>;
+    input workspace: Rows<UiWorkspace>;
+    input status: Rows<StatusRow>;
+    input nodes: Rows<NodeRow>;
+    input timings: Rows<TimingRow>;
+    input widgets: Rows<UiWidget>;
+    input cards: Rows<UiCard>;
+    param base: Int = 0;
+    output result: Rows<UiPrim>;
+    compute {
+        let slot = base + element();
+        let u = at(ui, 0);
+        if u.drawer_collapsed || u.split_collapsed == 1 || u.pane_a_tab != 1 {
+            return up_empty();
+        }
+        let ws = at(workspace, 0);
+        let s = scale();
+        let k = ui_scale(s);
+        let st = at(status, 0);
+        let th = get_theme(u.theme_id);
+        let area = ws.pane_a_area;
+        let area4 = ui_r2v(area);
+        let content = ws.pane_a_content;
+        let n_count = max(0, min(st.node_count, size(nodes)));
+
+        // Slot 0: Vertical gradient scrollbar (drawn on top by putting it at slot 127!)
+        if slot == 127 {
+            let w_psb = at(widgets, 41);
+            let vis = w_psb.visible && (contains(content, pointer()) || (u.drag_mode == 12 && u.drag_index == 0));
+            if !vis { return up_empty(); }
+            return up_scrollbar(ui_v2r(w_psb.rect), w_psb.val0, w_psb.val1, w_psb.val2, false, u.hover_wid == 41, u.drag_mode == 12 && u.drag_index == 0, s, ui_r2v(content));
+        }
+
+        if n_count == 0 {
+            if slot == 0 {
+                return up_text_slot(vec2(area.lo.x + 8.0 * k, area.lo.y + 10.0 * k), 12.0 * k, 15, 8, area4, th.dim);
+            }
+            return up_empty();
+        }
+
+        // Slots 0..125: 21 visible node rows x 6 prims/row (`cards[32..52]`)
+        let row_i = slot / 6;
+        let sub_i = slot % 6;
+        if row_i >= 21 { return up_empty(); }
+        let nc = at(cards, 32 + row_i);
+        if !nc.valid || !nc.visible { return up_empty(); }
+        let idx = nc.target_idx;
+        if idx < 0 || idx >= n_count { return up_empty(); }
+        let n = at(nodes, idx);
+        if !n.valid { return up_empty(); }
+
+        let card = uc_v2r(nc.rect);
+        let c4 = vec4(max(area4.x, card.lo.x), max(area4.y, card.lo.y), min(area4.z, card.hi.x), min(area4.w, card.hi.y));
+        let selected = u.selected_node == idx;
+        let previewed = st.preview_node == idx;
+        let eye_hov = u.hover_kind == 59 && u.hover_index == idx;
+        let hovered = (u.hover_kind == 45 && u.hover_index == idx) || eye_hov;
+        let live_ms = node_live_ms(timings, idx, n.ms);
+
+        // +0: Sharp chromatic gradient box + left accent rail + bottom heat bar
+        if sub_i == 0 {
+            let card_a = mix(0.58, 0.90, u.glass_opacity);
+            let base_rgb = if selected || hovered { th.card_hover_rgb } else { th.card_rgb };
+            let c0 = if previewed { vec4(th.accent2.rgb, 0.96) }
+                else if selected { vec4(th.accent.rgb, 0.96) }
+                else if hovered { vec4(th.accent.rgb, 0.72) }
+                else if n.is_output { vec4(th.accent2.rgb, 0.62) }
+                else if n.is_stateful { vec4(th.state_accent.rgb, 0.56) }
+                else { vec4(mix(th.accent.rgb, th.border_rgb, 0.45), 0.34) };
+            let c1 = if previewed || selected { vec4(mix(th.ink.rgb, c0.rgb, 0.40), 0.72) }
+                else if hovered { vec4(th.accent2.rgb, 0.42) }
+                else { vec4(th.border_rgb, 0.20) };
+            let c2 = vec4(th.border_rgb, if selected || previewed { 0.42 } else { 0.12 });
+            let acol = if previewed || n.is_output { th.accent2 } else if selected { th.accent } else if n.is_stateful { th.state_accent } else { vec4(th.dim.rgb, 0.55) };
+            let heat_frac = saturate(live_ms / max(0.25, st.frame_ms));
+            return up_sharp_box(
+                card, area4, if selected || previewed { 1.2 } else { 1.0 },
+                vec4(base_rgb * 1.10, card_a), vec4(base_rgb * 0.88, card_a),
+                c0, c1, c2, if selected || previewed { 0.14 } else if hovered { 0.08 } else { 0.03 },
+                acol, 2.2 * k, heat_frac, th.accent.rgb, th.accent2.rgb
+            );
+        }
+        // +1: 4:3 universal preview thumbnail
+        if sub_i == 1 {
+            let tr = node_list_thumb_rect(card, s);
+            let tbd = if previewed { vec4(th.accent2.rgb, 0.85) } else if selected { vec4(th.accent.rgb, 0.65) } else { vec4(th.border_rgb, 0.32) };
+            return up_preview(tr, c4, n.out_kind, n.thumb_slot, tbd);
+        }
+        let ch1 = 11.2 * k;
+        let ch2 = 9.4 * k;
+        let x0 = card.lo.x + 51.0 * k;
+        let y0 = card.lo.y + 5.5 * k;
+        let y1 = card.lo.y + 20.5 * k;
+        // +2: Node ID text
+        if sub_i == 2 {
+            return up_text_packed(vec2(x0, y0), ch1, 15, up_pack_arr20_t0(n.id), up_pack_arr20_t1(n.id), c4, if previewed { th.accent2 } else { th.ink });
+        }
+        // +3: Kernel name text
+        if sub_i == 3 {
+            return up_text_packed(vec2(x0, y1), ch2, 20, up_pack_arr24_t0(n.kernel), up_pack_arr24_t1(n.kernel), c4, th.dim);
+        }
+        let show_eye = hovered || previewed;
+        let eye_r = node_list_eye_rect(card, s);
+        let right_x = if show_eye { eye_r.lo.x - 5.0 * k } else { card.hi.x - 8.0 * k };
+        // +4: Timing / Group / Role badge text
+        if sub_i == 4 {
+            if live_ms > 0.005 {
+                let mw = float(number_width(live_ms, 2)) * ttf_advance(ch2);
+                let mx = right_x - mw - 14.0 * k;
+                if mx > x0 + 60.0 * k {
+                    return up_text_packed(vec2(mx, y0 + 1.0 * k), ch2, number_width(live_ms, 2), up_pack_float(live_ms, 2), ivec4(0, 0, 0, 0), c4, th.accent2);
+                }
+                return up_empty();
+            }
+            if n.group >= 0 && n.group_name[0] != 0 {
+                let gx = right_x - 42.0 * k;
+                if gx > x0 + 56.0 * k {
+                    return up_text_packed(vec2(gx, y0 + 1.0 * k), ch2, 7, up_pack_arr16(n.group_name), ivec4(0, 0, 0, 0), c4, vec4(th.accent.rgb, 0.85));
+                }
+                return up_empty();
+            }
+            if n.is_output {
+                return up_text_slot(vec2(right_x - 3.0 * ttf_advance(ch2), y0 + 1.0 * k), ch2, 13, 3, c4, th.accent2);
+            }
+            if n.is_stateful {
+                return up_text_slot(vec2(right_x - 5.0 * ttf_advance(ch2), y0 + 1.0 * k), ch2, 12, 5, c4, th.state_accent);
+            }
+            return up_empty();
+        }
+        // +5: Quick-preview Eye icon button (slot 26)
+        if show_eye {
+            let bg = theme_btn_bg(th, u.glass_opacity, previewed, eye_hov);
+            let bd = theme_btn_bd(th, previewed, eye_hov);
+            let ink = if previewed || eye_hov { th.accent2 } else { vec4(th.ink.rgb, 0.82) };
+            return up_icon_btn(eye_r, c4, k, 26, 0, ink, bg, bd, false, false, 0.0, 0.0);
+        }
+        return up_empty();
+    }
+}

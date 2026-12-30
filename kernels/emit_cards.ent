@@ -1,0 +1,271 @@
+// Pure-JIT Card Primitive Builders shared by `PARAMS` & `INSPECT` (`emit_pane_b.ent`):
+// Converts Scene Params, Node Params, Color Wheels, RGBA Sliders, Bool Toggles,
+// Inline Numeric Editors, and Swatch/Toolbox/Enum Decks into compact `UiPrim`s (7 slots/card).
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+use "color_wheel.ent";
+use "workbench.ent";
+use "studio_prims.ent";
+
+/// Emits sub-primitive `sub` (`0..6`) for an expandable Color Wheel / RGBA Sliders card.
+fn emit_color_card_sub(
+    sub: Int,
+    card: Rect,
+    clip: Vec4,
+    name_t0: IVec4,
+    name_t1: IVec4,
+    rgba: Vec4,
+    hsv: Vec3,
+    is_rgba: Bool,
+    open: Bool,
+    has_dot: Bool,
+    dot_col: Vec4,
+    active: Bool,
+    hovered: Bool,
+    u: UiState,
+    th: ThemePalette,
+    s: Float
+) -> UiPrim {
+    let k = ui_scale(s);
+    let hh = cw_header_h(open, s);
+    let sw = cw_swatch_rect(card, open, has_dot, s);
+    let mbtn = cw_mode_btn_rect(card, s);
+
+    if sub == 0 {
+        let bg = theme_card_bg(th, u.glass_opacity, active || hovered);
+        let bd = if active { th.accent } else if open { vec4(th.accent.rgb, 0.56) } else if hovered { vec4(th.accent.rgb, 0.44) } else { theme_border(th) };
+        return up_rect(card, clip, 0.0, bg, 1.0, bd);
+    }
+    if sub == 1 {
+        if !has_dot { return up_empty(); }
+        return up_disc(vec2(card.lo.x + 7.5 * k, card.lo.y + hh * 0.5), 2.2 * k, clip, dot_col);
+    }
+    if sub == 2 {
+        return up_color_swatch(sw, clip, rgba, vec4(th.ink.rgb, 0.55), k, is_rgba);
+    }
+    if sub == 3 {
+        let ch = 10.5 * k;
+        return up_text_packed(vec2(sw.hi.x + 6.0 * k, card.lo.y + (hh - ch) * 0.5), ch, 14, name_t0, name_t1, clip, th.ink);
+    }
+    if sub == 4 {
+        // `#RRGGBB` hex readout
+        let ch_hex = 9.0 * k;
+        let hex_w = 7.0 * ttf_advance(ch_hex);
+        let hex_right = if open { mbtn.lo.x - 5.0 * k } else { card.hi.x - 19.0 * k };
+        let hex_x = hex_right - hex_w;
+        if hex_x <= sw.hi.x + 48.0 * k { return up_empty(); }
+        return up_text_packed(vec2(hex_x, card.lo.y + (hh - ch_hex) * 0.5), ch_hex, 7, up_pack_hex(rgba.rgb), ivec4(0, 0, 0, 0), clip, if active { th.accent } else { th.dim });
+    }
+    if sub == 5 {
+        if !open {
+            let chev_c = vec2(card.hi.x - 10.5 * k, card.lo.y + hh * 0.5);
+            return up_chevron(chev_c, 3.2 * k, 1.05 * k, 1, clip, th.dim);
+        }
+        let mhov = contains(mbtn, pointer());
+        let bg = vec4(if mhov { th.card_hover_rgb } else { th.track_rgb }, mix(0.55, 0.88, u.glass_opacity));
+        let bd = if mhov { th.accent } else { vec4(th.border_rgb, 0.42) };
+        let ink = if u.color_sliders_mode { th.accent2 } else if mhov { th.ink } else { th.dim };
+        let icon_slot = if u.color_sliders_mode { 44 } else { 45 };
+        return up_icon_btn(mbtn, clip, k, icon_slot, 0, ink, bg, bd, false, false, 0.0, 0.0);
+    }
+    // sub == 6: Expanded analytic body (HSV Color Wheel + Alpha bar OR 4 RGBA gradient sliders)
+    if !open { return up_empty(); }
+    let body_r = Rect { lo: vec2(card.lo.x, card.lo.y + hh - 1.0), hi: card.hi };
+    return up_color_body(body_r, card, clip, u.color_sliders_mode, rgba, hsv, s, k, hh, is_rgba, active, u.drag_chan);
+}
+
+/// Emits sub-primitive `sub` (`0..6`) for a Scene Parameter card (`PARAMS` tab).
+fn emit_scene_param_sub(
+    sub: Int,
+    p: ParamRow,
+    idx: Int,
+    is_color: Bool,
+    single_c: Bool,
+    card: Rect,
+    clip: Vec4,
+    swatches: Rows<SwatchRow>,
+    sw_count: Int,
+    u: UiState,
+    th: ThemePalette,
+    s: Float
+) -> UiPrim {
+    let k = ui_scale(s);
+    if is_color {
+        let active = u.drag_mode == 13 && u.drag_index == idx;
+        let hovered = u.hover_kind == 52 && u.hover_index == idx;
+        let open = cw_is_open(u, 1, idx, single_c);
+        let rgba = if active { u.drag_rgba } else { vec4(p.x, p.y, p.z, if p.kind == 5 { p.w } else { 1.0 }) };
+        let hsv = if active { u.color_hsv } else { cw_resolve_hsv(rgba.rgb, 10000 + idx, u) };
+        return emit_color_card_sub(
+            sub, card, clip, up_pack_arr24_t0(p.name), up_pack_arr24_t1(p.name),
+            rgba, hsv, p.kind == 5, open, p.overridden || active, th.accent,
+            active, hovered, u, th, s
+        );
+    }
+
+    let active = u.drag_mode == 1 && u.drag_index == idx;
+    let hovered = u.hover_kind == 52 && u.hover_index == idx;
+    let is_bool = p.kind == 2;
+    let ch = 12.0 * k;
+    let name_y = if is_bool { rect_middle(card).y - ch * 0.5 } else { card.lo.y + 7.0 * k };
+    let display_val = if active { u.drag_value } else { p.value };
+
+    if sub == 0 {
+        let bg = theme_card_bg(th, u.glass_opacity, active || hovered);
+        let bd = if active { th.accent } else if hovered { vec4(th.accent.rgb, 0.48) } else { theme_border(th) };
+        return up_rect(card, clip, 6.0 * k, bg, 1.0, bd);
+    }
+    if sub == 1 {
+        if !p.overridden && !active { return up_empty(); }
+        let dot_y = if is_bool { rect_middle(card).y } else { card.lo.y + 13.0 * k };
+        return up_disc(vec2(card.lo.x + 9.0 * k, dot_y), 2.4 * k, clip, th.accent);
+    }
+    if sub == 2 {
+        let name_x = card.lo.x + (if p.overridden || active { 17.0 } else { 10.0 }) * k;
+        return up_text_packed(vec2(name_x, name_y), ch, 18, up_pack_arr24_t0(p.name), up_pack_arr24_t1(p.name), clip, th.ink);
+    }
+    if is_bool {
+        let pill = param_toggle_rect(card, s);
+        let on = display_val > 0.5;
+        if sub == 3 {
+            return up_rect(pill, clip, 9.0 * k, if on { th.accent } else { vec4(th.track_rgb, 0.90) }, 1.0, if on { th.accent } else { theme_border(th) });
+        }
+        if sub == 4 {
+            let slen = if on { 2 } else { 3 };
+            let ch_b = 10.5 * k;
+            let org = vec2(rect_middle(pill).x - float(slen) * ttf_advance(ch_b) * 0.5, rect_middle(pill).y - ch_b * 0.5);
+            return up_text_slot(org, ch_b, if on { 10 } else { 11 }, slen, clip, if on { th.on_accent } else { th.dim });
+        }
+        return up_empty();
+    }
+
+    let places = if p.kind == 1 { 0 } else { 2 };
+    let editing = u.num_edit_kind == 1 && u.num_edit_idx == idx;
+    if sub == 3 {
+        if editing {
+            let ebox = Rect { lo: vec2(card.hi.x - 76.0 * k, name_y - 2.5 * k), hi: vec2(card.hi.x - 8.0 * k, name_y + ch + 2.5 * k) };
+            return up_rect(ebox, clip, 0.0, vec4(th.track_rgb, 0.96), 1.0, th.accent);
+        }
+        let w = number_width(display_val, places);
+        let vx = card.hi.x - 10.0 * k - float(w) * ttf_advance(ch);
+        return up_text_packed(vec2(vx, name_y), ch, w, up_pack_float(display_val, places), ivec4(0, 0, 0, 0), clip, if active { th.accent } else { th.accent2 });
+    }
+    if sub == 4 {
+        if !editing { return up_empty(); }
+        let tx = card.hi.x - 71.0 * k;
+        if u.num_edit_len > 0 {
+            return up_text_packed(vec2(tx, name_y), ch, min(10, u.num_edit_len), up_pack_arr12(u.num_edit_buf), ivec4(0, 0, 0, 0), clip, th.ink);
+        }
+        return up_text_packed(vec2(tx, name_y), ch, number_width(display_val, places), up_pack_float(display_val, places), ivec4(0, 0, 0, 0), clip, vec4(th.dim.rgb, 0.72));
+    }
+    if sub == 5 {
+        if !editing { return up_empty(); }
+        let cx = card.hi.x - 71.0 * k + float(u.num_edit_len) * ttf_advance(ch) + 1.0 * k;
+        let cr = Rect { lo: vec2(cx - 0.75 * k, name_y), hi: vec2(cx + 0.75 * k, name_y + ch) };
+        return up_rect(cr, clip, 0.0, th.accent, 0.0, clear());
+    }
+    // sub == 6: Deck (`@palette`, `@toolbox`, `@enum`) OR Slider track + knob
+    if p.widget == 1 || p.widget == 2 || p.widget == 4 {
+        let cnt = if p.widget == 1 { count_swatches_for_param(swatches, sw_count, 0, idx) }
+            else if p.widget == 2 { count_swatches_for_param(swatches, sw_count, 1, idx) }
+            else { clamp(int(round(p.max - p.min)) + 1, 2, 8) };
+        if cnt > 0 {
+            return st_deck(param_deck_rect(card, s), clip, idx, p.widget, cnt, display_val, p.min, s);
+        }
+    }
+    let tr = param_slider_rect(card, s);
+    let frac = saturate((display_val - p.min) / max(0.0001, p.max - p.min));
+    let kr = if active { 6.0 * k } else if hovered { 5.2 * k } else { 4.4 * k };
+    return up_slider(tr, clip, 3.5 * k, frac, vec4(th.track_rgb, 0.90), th.accent, kr, th.ink, 1.4 * k, th.accent);
+}
+
+/// Emits sub-primitive `sub` (`0..6`) for a Node-Local Parameter card (`INSPECT` tab).
+fn emit_node_param_sub(
+    sub: Int,
+    np: NodeParamRow,
+    np_idx: Int,
+    is_color: Bool,
+    single_c: Bool,
+    card: Rect,
+    clip: Vec4,
+    u: UiState,
+    th: ThemePalette,
+    s: Float
+) -> UiPrim {
+    let k = ui_scale(s);
+    let active = u.drag_mode == 9 && u.drag_index == np_idx;
+    let hovered = u.hover_kind == 58 && u.hover_index == np_idx;
+    if is_color {
+        let open = cw_is_open(u, 2, np_idx, single_c);
+        let rgba = if active { u.drag_rgba } else { vec4(np.x, np.y, np.z, if np.kind == 5 { np.w } else { 1.0 }) };
+        let hsv = if active { u.color_hsv } else { cw_resolve_hsv(rgba.rgb, 20000 + np_idx, u) };
+        return emit_color_card_sub(
+            sub, card, clip, up_pack_arr16(np.name), ivec4(0, 0, 0, 0),
+            rgba, hsv, np.kind == 5, open, np.scene_param >= 0, th.accent2,
+            active, hovered, u, th, s
+        );
+    }
+
+    let is_bool = np.kind == 2;
+    let ch = 10.5 * k;
+    let ny = if is_bool { rect_middle(card).y - ch * 0.5 } else { card.lo.y + 6.5 * k };
+    let val = if active { u.drag_value } else { np.value };
+
+    if sub == 0 {
+        let bg = theme_card_bg(th, u.glass_opacity, active || hovered);
+        let bd = if active { th.accent } else if hovered { vec4(th.accent.rgb, 0.50) } else { theme_border(th) };
+        return up_rect(card, clip, 5.5 * k, bg, 1.0, bd);
+    }
+    if sub == 1 {
+        if np.scene_param < 0 { return up_empty(); }
+        let dy = card.lo.y + (if is_bool { rect_size(card).y * 0.5 } else { 12.5 * k });
+        return up_disc(vec2(card.lo.x + 8.0 * k, dy), 2.2 * k, clip, th.accent2);
+    }
+    if sub == 2 {
+        let nx = card.lo.x + (if np.scene_param >= 0 { 15.0 } else { 8.0 }) * k;
+        return up_text_packed(vec2(nx, ny), ch, 16, up_pack_arr16(np.name), ivec4(0, 0, 0, 0), clip, th.ink);
+    }
+    if is_bool {
+        let pill = Rect { lo: vec2(card.hi.x - 42.0 * k, card.lo.y + 7.0 * k), hi: vec2(card.hi.x - 8.0 * k, card.hi.y - 7.0 * k) };
+        let on = val > 0.5;
+        if sub == 3 { return up_rect(pill, clip, 7.0 * k, if on { th.accent } else { vec4(th.track_rgb, 0.90) }, 0.0, clear()); }
+        if sub == 4 {
+            let slen = if on { 2 } else { 3 };
+            let ch_b = 9.5 * k;
+            let org = vec2(rect_middle(pill).x - float(slen) * ttf_advance(ch_b) * 0.5, rect_middle(pill).y - ch_b * 0.5);
+            return up_text_slot(org, ch_b, if on { 10 } else { 11 }, slen, clip, if on { th.on_accent } else { th.dim });
+        }
+        return up_empty();
+    }
+    let places = if np.kind == 1 { 0 } else { 2 };
+    let editing = u.num_edit_kind == 2 && u.num_edit_idx == np_idx;
+    if sub == 3 {
+        if editing {
+            let ebox = Rect { lo: vec2(card.hi.x - 72.0 * k, ny - 2.0 * k), hi: vec2(card.hi.x - 6.0 * k, ny + ch + 2.0 * k) };
+            return up_rect(ebox, clip, 0.0, vec4(th.track_rgb, 0.96), 1.0, th.accent);
+        }
+        let w = number_width(val, places);
+        return up_text_packed(vec2(card.hi.x - 8.0 * k - float(w) * ttf_advance(ch), ny), ch, w, up_pack_float(val, places), ivec4(0, 0, 0, 0), clip, if active { th.accent } else { th.accent2 });
+    }
+    if sub == 4 {
+        if !editing { return up_empty(); }
+        let tx = card.hi.x - 67.0 * k;
+        if u.num_edit_len > 0 {
+            return up_text_packed(vec2(tx, ny), ch, min(10, u.num_edit_len), up_pack_arr12(u.num_edit_buf), ivec4(0, 0, 0, 0), clip, th.ink);
+        }
+        return up_text_packed(vec2(tx, ny), ch, number_width(val, places), up_pack_float(val, places), ivec4(0, 0, 0, 0), clip, vec4(th.dim.rgb, 0.72));
+    }
+    if sub == 5 {
+        if !editing { return up_empty(); }
+        let cx = card.hi.x - 67.0 * k + float(u.num_edit_len) * ttf_advance(ch) + 1.0 * k;
+        return up_rect(Rect { lo: vec2(cx - 0.75 * k, ny), hi: vec2(cx + 0.75 * k, ny + ch) }, clip, 0.0, th.accent, 0.0, clear());
+    }
+    let tr = Rect { lo: vec2(card.lo.x + 10.0 * k, card.hi.y - 13.0 * k), hi: vec2(card.hi.x - 10.0 * k, card.hi.y - 7.0 * k) };
+    let frac = saturate((val - np.min) / max(0.0001, np.max - np.min));
+    return up_slider(tr, clip, 3.0 * k, frac, vec4(th.track_rgb, 0.90), th.accent, if active { 5.2 * k } else { 3.8 * k }, th.ink, 0.0, clear());
+}

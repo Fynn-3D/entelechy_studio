@@ -100,24 +100,9 @@ kernel studio.font_bake@1 {
     }
 }
 
-/// One bilinear tap inside glyph cell `(col, row)` at atlas cell-local texel `(fx, fy)`.
-fn ttf_atlas_tap(atlas: Grid<Float as unorm8>, ox: Int, oy: Int, fx: Float, fy: Float) -> Float {
-    let cx = clamp(fx, 0.0, 22.999);
-    let cy = clamp(fy, 0.0, 34.999);
-    let ix = int(floor(cx));
-    let iy = int(floor(cy));
-    let tx = cx - float(ix);
-    let ty = cy - float(iy);
-    let a00 = at(atlas, ivec2(ox + ix, oy + iy));
-    let a10 = at(atlas, ivec2(ox + ix + 1, oy + iy));
-    let a01 = at(atlas, ivec2(ox + ix, oy + iy + 1));
-    let a11 = at(atlas, ivec2(ox + ix + 1, oy + iy + 1));
-    return mix(mix(a00, a10, tx), mix(a01, a11, tx), ty);
-}
-
-/// 2x2 box-filtered, isotropic TrueType glyph coverage with dark-UI stem boost.
+/// Hardware-bilinear isotropic TrueType glyph coverage with dark-UI stem boost.
 /// Maps `uv` in `[0,1]^2` at 1:1 aspect ratio onto the active 17.28x32.0 texel core
-/// of each 24x36 baked cell, preventing stroke thinning when downscaled to 10-14px.
+/// of each 4x4-supersampled 24x36 baked cell via a single hardware `at_linear` tap.
 fn ttf_glyph_uv(atlas: Grid<Float as unorm8>, code: Int, uv: Vec2, char_h: Float) -> Float {
     if uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0 {
         return 0.0;
@@ -126,19 +111,11 @@ fn ttf_glyph_uv(atlas: Grid<Float as unorm8>, code: Int, uv: Vec2, char_h: Float
         return 0.0;
     }
     let idx = code - 32;
-    let ox = (idx % 16) * 24;
-    let oy = (idx / 16) * 36;
-    // Isotropic mapping: 32.0 vertical texels = char_h; 17.28 horizontal texels = 0.54 * char_h.
-    let fx = 12.0 + (uv.x - 0.5) * 17.28 - 0.5;
-    let fy = 2.0 + uv.y * 32.0 - 0.5;
-    // Screen-pixel footprint in atlas texels for crisp 2x2 anti-aliased minification.
-    let step = clamp(32.0 / max(char_h, 6.0) * 0.28, 0.15, 1.35);
-    let c00 = ttf_atlas_tap(atlas, ox, oy, fx - step, fy - step);
-    let c10 = ttf_atlas_tap(atlas, ox, oy, fx + step, fy - step);
-    let c01 = ttf_atlas_tap(atlas, ox, oy, fx - step, fy + step);
-    let c11 = ttf_atlas_tap(atlas, ox, oy, fx + step, fy + step);
-    let cov = (c00 + c10 + c01 + c11) * 0.25;
-    // Gentle dark-background stem darkening so 10-13px labels stay razor-legible.
+    let ox = float((idx % 16) * 24);
+    let oy = float((idx / 16) * 36);
+    let cx = clamp(12.0 + (uv.x - 0.5) * 17.28, 0.5, 23.499);
+    let cy = clamp(2.0 + uv.y * 32.0, 0.5, 35.499);
+    let cov = at_linear(atlas, vec2(ox + cx, oy + cy));
     return if cov > 0.002 { pow(saturate(cov), 0.78) } else { 0.0 };
 }
 

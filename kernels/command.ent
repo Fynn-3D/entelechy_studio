@@ -237,7 +237,7 @@ kernel studio.command@1 {
     requires { field.read; field.write; }
     input ui: Rows<UiState>;
     input params: Rows<ParamRow>;
-    input nodes: Rows<NodeRow>;
+    input nodes: Rows<RawNodeRow>;
     input ports: Rows<PortRow>;
     input kernels: Rows<KernelRow>;
     input nparams: Rows<NodeParamRow>;

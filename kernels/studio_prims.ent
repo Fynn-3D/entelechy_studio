@@ -1,0 +1,117 @@
+// Studio-Specific Custom `UiPrim` Builders (Layer 3 Application Domain):
+// Keeps Studio-only widgets (Theme Orb, Glass Opacity Control, Protocol Wrapped Text,
+// Workbench Option Deck, Radial Pie Menu, Pixel Probe Loupe) strictly inside
+// `entelechy_studio` via `ui_ecs.entpkg`'s zero-overhead `UiPrimBody.Custom` slot.
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+
+fn st_tag_theme_orb() -> Int { return 1; }
+fn st_tag_opacity_ctl() -> Int { return 2; }
+fn st_tag_text_wrap() -> Int { return 3; }
+fn st_tag_deck() -> Int { return 4; }
+fn st_tag_pie_ring() -> Int { return 5; }
+fn st_tag_probe_loupe() -> Int { return 6; }
+
+fn st_theme_orb(r: Rect, clip: Vec4, k: Float, hovered: Bool, accent: Vec4, accent2: Vec4, bg: Vec4, bd: Vec4, fade_l: Bool, fade_r: Bool, strip_lo_x: Float, strip_hi_x: Float) -> UiPrim {
+    return up_custom(
+        vec4(r.lo.x - 1.5, r.lo.y - 1.5, r.hi.x + 1.5, r.hi.y + 1.5),
+        clip,
+        st_tag_theme_orb(),
+        vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+        accent,
+        accent2,
+        bg,
+        bd,
+        vec4(k, if fade_l { 1.0 } else { 0.0 }, if fade_r { 1.0 } else { 0.0 }, 0.0),
+        ivec4(int(round(strip_lo_x)), int(round(strip_hi_x)), 0, 0),
+        if hovered { 1 } else { 0 },
+        0
+    );
+}
+
+fn st_opacity_ctl(r: Rect, clip: Vec4, k: Float, opacity: Float, hovered: Bool, dragging: Bool, bg: Vec4, bd: Vec4, fade_l: Bool, fade_r: Bool, strip_lo_x: Float, strip_hi_x: Float) -> UiPrim {
+    let z = vec4(0.0, 0.0, 0.0, 0.0);
+    return up_custom(
+        vec4(r.lo.x - 1.5, r.lo.y - 1.5, r.hi.x + 1.5, r.hi.y + 1.5),
+        clip,
+        st_tag_opacity_ctl(),
+        vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+        bg,
+        bd,
+        z,
+        z,
+        vec4(k, opacity, strip_lo_x, strip_hi_x),
+        ivec4(0, 0, 0, 0),
+        (if hovered { 1 } else { 0 }) + (if dragging { 2 } else { 0 }),
+        (if fade_l { 1 } else { 0 }) + (if fade_r { 2 } else { 0 })
+    );
+}
+
+fn st_text_stream(box_r: Rect, clip: Vec4, src: Int, len: Int, scroll_y: Float, ch: Float, line_h: Float, c0: Vec4, c1: Vec4, c2: Vec4, c3: Vec4) -> UiPrim {
+    return up_custom(
+        vec4(box_r.lo.x, box_r.lo.y, box_r.hi.x, box_r.hi.y),
+        clip,
+        st_tag_text_wrap(),
+        c0, c1, c2, c3, vec4(0.0, 0.0, 0.0, 0.0),
+        vec4(scroll_y, ch, line_h, 1.0),
+        ivec4(0, 0, 0, 0),
+        if src == 0 { -1 } else { -2 },
+        len
+    );
+}
+
+fn st_text_log_row(box_r: Rect, clip: Vec4, row: Int, which: Int, scroll_y: Float, ch: Float, line_h: Float, c0: Vec4, c1: Vec4, c2: Vec4, c3: Vec4) -> UiPrim {
+    return up_custom(
+        vec4(box_r.lo.x, box_r.lo.y, box_r.hi.x, box_r.hi.y),
+        clip,
+        st_tag_text_wrap(),
+        c0, c1, c2, c3, vec4(0.0, 0.0, 0.0, 0.0),
+        vec4(scroll_y, ch, line_h, 1.0),
+        ivec4(0, 0, 0, 0),
+        row,
+        which
+    );
+}
+
+fn st_deck(deck: Rect, clip: Vec4, param_idx: Int, widget: Int, count: Int, val: Float, pmin: Float, s: Float) -> UiPrim {
+    let z = vec4(0.0, 0.0, 0.0, 0.0);
+    return up_custom(
+        vec4(deck.lo.x, deck.lo.y, deck.hi.x, deck.hi.y),
+        clip,
+        st_tag_deck(),
+        z, z, z, z, z,
+        vec4(float(count), val, pmin, s),
+        ivec4(0, 0, 0, 0),
+        param_idx,
+        widget
+    );
+}
+
+fn st_pie_ring(center: Vec2, pad: Float, s: Float, breath: Float, hover: Int, act_mask: Int, clip: Vec4) -> UiPrim {
+    let z = vec4(0.0, 0.0, 0.0, 0.0);
+    return up_custom(
+        vec4(center.x - pad, center.y - pad, center.x + pad, center.y + pad),
+        clip,
+        st_tag_pie_ring(),
+        z, z, z, z, z,
+        vec4(center.x, center.y, s, breath),
+        ivec4(0, 0, 0, 0),
+        hover,
+        act_mask
+    );
+}
+
+fn st_probe_loupe(box_r: Rect, vp: Rect, ptr: Vec2, s: Float, clip: Vec4) -> UiPrim {
+    let z = vec4(0.0, 0.0, 0.0, 0.0);
+    return up_custom(
+        vec4(box_r.lo.x, box_r.lo.y, box_r.hi.x, box_r.hi.y),
+        clip,
+        st_tag_probe_loupe(),
+        vec4(vp.lo.x, vp.lo.y, vp.hi.x, vp.hi.y),
+        z, z, z, z,
+        vec4(ptr.x, ptr.y, s, 0.0),
+        ivec4(0, 0, 0, 0),
+        0,
+        0
+    );
+}

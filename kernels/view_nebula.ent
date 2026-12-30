@@ -1,0 +1,80 @@
+// Studio Compositor Pass 1 — Transparent O(1) Node Nebula Layer (`unorm8`, sleeps at `0.00 ms` when hidden!).
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+use "nebula_view.ent";
+
+/// 1-element JIT wake predicate: `1` only when the Node Nebula canvas is visible.
+kernel studio.need_nebula@1 {
+    requires { field.read; field.write; }
+    input ui: Rows<UiState>;
+    output result: Rows<Int>;
+    compute {
+        let u = at(ui, 0);
+        return if !u.drawer_collapsed && u.split_collapsed != 1 && u.pane_a_tab == 0 { 1 } else { 0 };
+    }
+}
+
+/// 1-element JIT wake predicate for Nebula layout physics (`sgrid`/`eforces`/`nebula`):
+/// sleeps at `0.00 ms` (zero GPU->CPU `poses` readbacks!) once layout converges or when Nebula is hidden,
+/// waking immediately on node drags, selection changes, group unfold, or layout switches.
+kernel studio.need_nebula_sim@1 {
+    requires { field.read; field.write; }
+    input ui: Rows<UiState>;
+    output result: Rows<Int>;
+    compute {
+        let u = at(ui, 0);
+        if u.nebula_ticks <= 2 { return 1; }
+        let visible = !u.drawer_collapsed && u.split_collapsed != 1 && u.pane_a_tab == 0;
+        if !visible { return 0; }
+        let settle_lim = if u.layout_mode == 1 { 185 } else { 55 };
+        let moving = u.nebula_ticks < settle_lim
+            || (u.nebula_ticks >= 124 && u.nebula_ticks < 165)
+            || u.drag_mode == 7
+            || u.sel_op != 0;
+        return if moving { 1 } else { 0 };
+    }
+}
+
+/// Renders transparent Node Nebula RGBA into `Grid<Vec4 as unorm8>` (handles 6 to 10,000+ nodes in O(1)/px!).
+kernel studio.view_nebula@1 {
+    requires { field.read; field.write; input.read; time.read; }
+    input thumbs: Image;
+    input type_atlas: Grid<Vec4 as unorm8>;
+    input atlas: Grid<Float as unorm8>;
+    input status: Rows<StatusRow>;
+    input nodes: Rows<NodeRow>;
+    input timings: Rows<TimingRow>;
+    input ports: Rows<PortRow>;
+    input poses: Rows<NodePose>;
+    input edge_acc: Grid<IVec4>;
+    input node_pick: Grid<Int>;
+    input workspace: Rows<UiWorkspace>;
+    input ui: Rows<UiState>;
+    output result: Grid<Vec4 as unorm8>;
+    compute {
+        let u = at(ui, 0);
+        if u.drawer_collapsed || u.split_collapsed == 1 || u.pane_a_tab != 0 {
+            return clear();
+        }
+        let s = scale();
+        let q = coord() + 0.5;
+        let ws = at(workspace, 0);
+        let content = ws.pane_a_content;
+        if !contains(content, q) {
+            return clear();
+        }
+        let now = time();
+        let breath = 0.5 + 0.5 * sin(now * 2.0);
+        let st = at(status, 0);
+        let th = get_theme(u.theme_id);
+        return draw_nebula_canvas(
+            atlas, thumbs, type_atlas, st, nodes, timings, ports,
+            poses, edge_acc, node_pick, u, th, ws.drawer, content, s, now, breath, q
+        );
+    }
+}

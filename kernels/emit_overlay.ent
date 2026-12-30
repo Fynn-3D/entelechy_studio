@@ -1,0 +1,235 @@
+// Pure-JIT Floating Overlays Primitive Emitter (`domain = 64` x 2 = 128 slots, `0 ms` WebGPU compile!):
+// Emits Focus Spotlight Pill, Marquee Box, Laser Wire Cutter, `+ Add Node` Picker, Radial Pie Menu, & Pixel Probe.
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+use "pie_menu.ent";
+use "studio_prims.ent";
+
+/// Emits floating overlay primitives on JIT (`base = 0` or `64`).
+kernel studio.emit_overlay@1 {
+    requires { field.read; field.write; input.read; time.read; }
+    input ui: Rows<UiState>;
+    input workspace: Rows<UiWorkspace>;
+    input status: Rows<StatusRow>;
+    input nodes: Rows<NodeRow>;
+    input kernels: Rows<KernelRow>;
+    input widgets: Rows<UiWidget>;
+    input cards: Rows<UiCard>;
+    param base: Int = 0;
+    output result: Rows<UiPrim>;
+    compute {
+        let slot = base + element();
+        let u = at(ui, 0);
+        let ws = at(workspace, 0);
+        let win = max(window(), vec2(320.0, 180.0));
+        let win4 = vec4(0.0, 0.0, win.x, win.y);
+        let s = scale();
+        let k = ui_scale(s);
+        let th = get_theme(u.theme_id);
+        let st = at(status, 0);
+        let breath = 0.5 + 0.5 * sin(time() * 2.0);
+        let canvas = ws.pane_a_content;
+        let can4 = ui_r2v(canvas);
+        let in_neb = !u.drawer_collapsed && u.split_collapsed != 1 && u.pane_a_tab == 0;
+
+        // ---- 0..5: Nebula Canvas Overlays (Marquee Box, Laser Wire Cutter, Group Focus Spotlight Pill)
+        if slot == 0 {
+            if !in_neb || u.drag_mode != 10 { return up_empty(); }
+            let lo = max(min(u.box_lo, u.box_hi), canvas.lo);
+            let hi = min(max(u.box_lo, u.box_hi), canvas.hi);
+            if hi.x - lo.x < 2.0 && hi.y - lo.y < 2.0 { return up_empty(); }
+            return up_sharp_box(
+                Rect { lo: lo, hi: hi }, can4, 1.25 * k,
+                vec4(th.accent.rgb, 0.10), vec4(th.accent2.rgb, 0.10),
+                vec4(th.accent.rgb, 0.92), vec4(th.accent2.rgb, 0.92), vec4(th.accent2.rgb, 0.92),
+                0.0, clear(), 0.0, 0.0, vec3(0.0, 0.0, 0.0), vec3(0.0, 0.0, 0.0)
+            );
+        }
+        if slot == 1 {
+            if !in_neb || u.drag_mode != 11 || length(u.cut_b - u.cut_a) < 3.0 { return up_empty(); }
+            return up_seg(u.cut_a, u.cut_b, 1.15 * k, can4, vec4(1.0, 0.28, 0.38, 0.98), k);
+        }
+        if slot >= 2 && slot <= 5 {
+            let fg = active_spotlight_group(u);
+            if !in_neb || fg < 0 || u.focus_fade <= 0.04 { return up_empty(); }
+            let n_count = max(0, min(min(st.node_count, size(nodes)), max_nebula_nodes()));
+            let rep_idx = loop min(n_count, 512) with found = -1 {
+                if found >= 0 { found } else { let ni = index(); if at(nodes, ni).group == fg { ni } else { -1 } }
+            };
+            if rep_idx < 0 { return up_empty(); }
+            let pill = focus_pill_rect(canvas, s);
+            let hov = u.hover_kind == 49;
+            let fa = saturate(u.focus_fade);
+            let mid_y = rect_middle(pill).y;
+            if slot == 2 {
+                return up_rect(pill, can4, 0.0, vec4(th.card_rgb, (if hov { 0.94 } else { 0.84 }) * fa), 1.0, vec4(th.accent.rgb, (if hov { 0.92 } else { 0.62 }) * fa));
+            }
+            if slot == 3 {
+                return up_ring_disc(vec2(pill.lo.x + 11.0 * k, mid_y), 3.6 * k, 1.0 * k, 1.6 * k, can4, vec4(th.accent2.rgb, fa), vec4(th.accent2.rgb, fa));
+            }
+            if slot == 4 {
+                let ch = 10.0 * k;
+                return up_text_packed(vec2(pill.lo.x + 20.0 * k, mid_y - ch * 0.5), ch, 10, up_pack_arr16(at(nodes, rep_idx).group_name), ivec4(0, 0, 0, 0), can4, vec4(th.ink.rgb, fa));
+            }
+            let xcol = if hov { vec4(th.accent.rgb, fa) } else { vec4(th.dim.rgb, fa) };
+            return up_icon_glyph(vec2(pill.hi.x - 11.0 * k, mid_y), k * 0.82, 27, can4, xcol);
+        }
+
+        // ---- 8..127: `+ Add Node` Searchable Kernel Picker (`in_neb && u.add_menu_open`)
+        if in_neb && u.add_menu_open {
+            let menu = add_menu_rect(canvas, s);
+            let m4 = ui_r2v(menu);
+            let sbox = add_menu_search_rect(menu, s);
+            let list = add_menu_list_rect(menu, s);
+            let k_count = max(0, min(st.kernel_count, size(kernels)));
+            let match_cnt = max(0, at(cards, 38).aux_idx);
+
+            if slot == 8 { return up_rect_shadow(menu, can4, 8.0 * k, vec4(th.card_rgb, 0.95), 1.0, vec4(th.accent.rgb, 0.65), vec2(0.0, 4.0 * k), 14.0 * k, 0.50); }
+            if slot == 9 {
+                return up_text_slot(vec2(menu.lo.x + 8.0 * k, menu.lo.y + 5.0 * k), 10.5 * k, if st.editable { 38 } else { 43 }, if st.editable { 8 } else { 7 }, m4, if st.editable { th.accent } else { th.state_accent });
+            }
+            if slot == 10 {
+                let ch_c = 9.5 * k;
+                let cw = float(digit_count(match_cnt)) * ttf_advance(ch_c);
+                return up_text_packed(vec2(menu.hi.x - 8.0 * k - cw, menu.lo.y + 5.5 * k), ch_c, digit_count(match_cnt), up_pack_int(match_cnt), ivec4(0, 0, 0, 0), m4, th.accent2);
+            }
+            if slot == 11 { return up_rect(sbox, m4, 4.5 * k, vec4(th.track_rgb, 0.92), 1.0, vec4(th.accent.rgb, if u.add_qlen > 0 { 0.72 } else { 0.36 })); }
+            if slot == 12 {
+                let ch_s = 10.5 * k;
+                let ty = rect_middle(sbox).y - ch_s * 0.5;
+                let tx = sbox.lo.x + 7.0 * k;
+                if u.add_qlen > 0 {
+                    return up_text_packed(vec2(tx, ty), ch_s, min(12, u.add_qlen), up_pack_arr12(u.add_query), ivec4(0, 0, 0, 0), ui_r2v(sbox), th.ink);
+                }
+                return up_text_slot(vec2(tx, ty), ch_s, 47, 6, ui_r2v(sbox), vec4(th.dim.rgb, 0.70));
+            }
+            if slot == 13 {
+                let ch_s = 10.5 * k;
+                let cx = sbox.lo.x + 7.0 * k + float(u.add_qlen) * ttf_advance(ch_s) + 1.0 * k;
+                return up_rect(Rect { lo: vec2(cx - 0.7 * k, sbox.lo.y + 4.0 * k), hi: vec2(cx + 0.7 * k, sbox.hi.y - 4.0 * k) }, ui_r2v(sbox), 0.0, vec4(th.accent.rgb, 0.45 + 0.55 * breath), 0.0, clear());
+            }
+            if slot == 14 {
+                if match_cnt > 0 { return up_empty(); }
+                return up_text_slot(vec2(list.lo.x + 6.0 * k, list.lo.y + 6.0 * k), 10.5 * k, 15, 8, ui_r2v(list), th.dim);
+            }
+            if slot == 127 {
+                let w = at(widgets, 44);
+                if !w.visible || !(contains(list, pointer()) || (u.drag_mode == 12 && u.drag_index == 3)) { return up_empty(); }
+                return up_scrollbar(ui_v2r(w.rect), w.val0, w.val1, w.val2, false, u.hover_wid == 44, u.drag_mode == 12 && u.drag_index == 3, s, ui_r2v(list));
+            }
+            // Category filter chips (`slots 15..26` -> `cards[32..37]` x 2)
+            if slot >= 15 && slot <= 26 {
+                let ci = (slot - 15) / 2;
+                let sub = (slot - 15) % 2;
+                let cc = at(cards, 32 + ci);
+                if !cc.valid || !cc.visible { return up_empty(); }
+                let cr = uc_v2r(cc.rect);
+                let act = cc.flags != 0;
+                let hov = u.hover_kind == 47 && u.hover_index == cc.target_idx;
+                if sub == 0 {
+                    return up_rect(cr, m4, 3.5 * k, if act { vec4(th.accent.rgb, 0.28) } else if hov { vec4(th.btn_hover_rgb, 0.75) } else { vec4(th.btn_rgb, 0.50) }, 1.0, if act { vec4(th.accent.rgb, 0.85) } else { vec4(th.border_rgb, 0.22) });
+                }
+                let ch_c = 8.5 * k;
+                let ty = rect_middle(cr).y - ch_c * 0.5;
+                if cc.target_idx == 0 { return up_text_slot(vec2(cr.lo.x + 5.0 * k, ty), ch_c, 46, 3, m4, if act { th.ink } else { th.dim }); }
+                if cc.aux_idx >= 0 && cc.aux_idx < k_count {
+                    return up_text_packed(vec2(cr.lo.x + 4.0 * k, ty), ch_c, 5, up_pack_arr12(at(kernels, cc.aux_idx).category), ivec4(0, 0, 0, 0), m4, if act { th.ink } else { th.dim });
+                }
+                return up_empty();
+            }
+            // Filtered kernel rows (`slots 27..104` -> `cards[38..63]` x 3)
+            let ri = (slot - 27) / 3;
+            let sub = (slot - 27) % 3;
+            if ri >= 26 || match_cnt == 0 { return up_empty(); }
+            let rc = at(cards, 38 + ri);
+            if !rc.valid || !rc.visible { return up_empty(); }
+            let rk = rc.target_idx;
+            if rk < 0 || rk >= k_count { return up_empty(); }
+            let kr = at(kernels, rk);
+            let rr = uc_v2r(rc.rect);
+            let hov = u.hover_kind == 40 && u.hover_index == rk;
+            let ch = 10.0 * k;
+            let ty = rect_middle(rr).y - ch * 0.5;
+            if sub == 0 { return up_rect(rr, ui_r2v(list), 4.5 * k, if hov { vec4(th.accent.rgb, 0.24) } else { vec4(th.btn_rgb, 0.52) }, if hov { 1.0 } else { 0.0 }, vec4(th.accent.rgb, 0.78)); }
+            if sub == 1 { return up_text_packed(vec2(rr.lo.x + 6.0 * k, ty), ch, 22, up_pack_arr24_t0(kr.id), up_pack_arr24_t1(kr.id), ui_r2v(list), if hov { th.ink } else { vec4(th.ink.rgb, 0.92) }); }
+            return up_text_packed(vec2(rr.hi.x - 14.0 * k, ty), ch, digit_count(kr.inputs), up_pack_int(kr.inputs), ivec4(0, 0, 0, 0), ui_r2v(list), th.accent2);
+        }
+
+        // ---- Radial Pie Menu (`u.pie_open`, slots `8..24`)
+        if u.pie_open {
+            let c = clamp_pie_center(u.pie_pos, win, s);
+            let r_out = pie_outer_r(s);
+            let has_sel = u.selected_node >= 0;
+            let warn = vec4(1.0, 0.30, 0.38, 1.0);
+            if slot == 8 {
+                let pad = r_out + 22.0 * k;
+                let act_mask = (if has_sel && st.preview_node == u.selected_node { 1 } else { 0 })
+                    + (if u.thumbs_enabled { 2 } else { 0 })
+                    + (if u.probe_enabled { 4 } else { 0 })
+                    + (if has_sel { 8 } else { 0 });
+                return st_pie_ring(c, pad, s, breath, u.pie_hover, act_mask, win4);
+            }
+            if slot >= 9 && slot <= 24 {
+                let is_lbl = slot >= 17;
+                let sec = if is_lbl { slot - 17 } else { slot - 9 };
+                let ang = pie_wedge_angle(sec);
+                let w_mid = c + vec2(cos(ang), sin(ang)) * (64.0 * k);
+                let is_hov = u.pie_hover == sec;
+                let is_del = sec == 4;
+                let sec_dis = (sec == 1 || sec == 4) && !has_sel;
+                let sec_act = (sec == 1 && has_sel && st.preview_node == u.selected_node)
+                    || (sec == 2 && u.thumbs_enabled)
+                    || (sec == 3 && u.probe_enabled);
+                let ink = if sec_dis { vec4(th.dim.rgb, 0.34) }
+                    else if is_hov && is_del { warn }
+                    else if sec_act { th.accent2 }
+                    else if is_hov { th.ink }
+                    else { vec4(th.ink.rgb, 0.84) };
+                if !is_lbl {
+                    let ico_slot = match sec { 0 => 25, 1 => 26, 2 => 17, 3 => 43, 4 => 27, 5 => 8, 6 => 23, _ => 18 };
+                    return up_icon_glyph(w_mid + vec2(0.0, -5.5 * k), k, ico_slot, win4, ink);
+                }
+                let lslot = match sec { 0 => 51, 1 => 39, 2 => 48, 3 => 49, 4 => 40, 5 => 5, 6 => 22, _ => 50 };
+                let llen = match sec { 0 => 3, 1 => 7, 2 => 6, 3 => 5, 4 => 6, 5 => 5, 6 => 3, _ => 6 };
+                let ch = 8.0 * k;
+                let lc = w_mid + vec2(0.0, 8.5 * k);
+                return up_text_slot(vec2(lc.x - float(llen) * ttf_advance(ch) * 0.5, lc.y - ch * 0.5), ch, lslot, llen, win4, if sec_dis { vec4(th.dim.rgb, 0.32) } else if is_hov { ink } else { th.dim });
+            }
+            return up_empty();
+        }
+
+        // ---- Live 11x11 Pixel Probe Magnifier Loupe (`u.probe_enabled`, slots `8..13`)
+        if u.probe_enabled && !u.capture_ptr {
+            let ptr = pointer();
+            if !contains(ws.world_viewport, ptr) { return up_empty(); }
+            let lw = 136.0 * k;
+            let lh = 162.0 * k;
+            let off = 18.0 * k;
+            let lx = if ptr.x + off + lw <= win.x - 6.0 * k { ptr.x + off } else { max(6.0 * k, ptr.x - off - lw) };
+            let ly = if ptr.y + off + lh <= win.y - 6.0 * k { ptr.y + off } else { max(6.0 * k, ptr.y - off - lh) };
+            let box_r = Rect { lo: vec2(floor(lx), floor(ly)), hi: vec2(floor(lx + lw), floor(ly + lh)) };
+            if slot == 8 { return up_seg(ptr + vec2(-9.5 * k, 0.0), ptr + vec2(9.5 * k, 0.0), 0.9 * k, win4, vec4(th.accent2.rgb, 0.85), 0.0); }
+            if slot == 9 { return up_seg(ptr + vec2(0.0, -9.5 * k), ptr + vec2(0.0, 9.5 * k), 0.9 * k, win4, vec4(th.accent2.rgb, 0.85), 0.0); }
+            if slot == 10 { return up_rect_shadow(box_r, win4, 0.0, vec4(th.card_rgb, 0.94), 1.2 * k, vec4(th.accent2.rgb, 0.90), vec2(0.0, 3.0 * k), 10.0 * k, 0.55); }
+            if slot == 11 {
+                return st_probe_loupe(box_r, ws.world_viewport, ptr, s, ui_r2v(box_r));
+            }
+            let grid_s = 110.0 * k;
+            let gx0 = box_r.lo.x + floor((lw - grid_s) * 0.5);
+            let gy0 = box_r.lo.y + 8.0 * k;
+            let ch = 9.0 * k;
+            let tx = gx0 + 24.0 * k;
+            let ty0 = gy0 + grid_s + 7.0 * k;
+            let ix = int(floor(ptr.x));
+            let iy = int(floor(ptr.y));
+            if slot == 12 { return up_text_packed(vec2(tx, ty0), ch, digit_count(ix), up_pack_int(ix), ivec4(0, 0, 0, 0), ui_r2v(box_r), th.ink); }
+            if slot == 13 { return up_text_packed(vec2(tx + float(digit_count(ix)) * ttf_advance(ch) + 8.0 * k, ty0), ch, digit_count(iy), up_pack_int(iy), ivec4(0, 0, 0, 0), ui_r2v(box_r), th.accent2); }
+        }
+        return up_empty();
+    }
+}

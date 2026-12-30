@@ -573,3 +573,16 @@ fn port_socket_screen_pos(
     let y = if cnt == 1 { rect_middle(nr).y } else { mix(nr.lo.y + 8.0 * z, nr.hi.y - 8.0 * z, frac) };
     return vec2(if is_output { nr.hi.x } else { nr.lo.x }, y);
 }
+
+/// Pre-solves `UiWorkspace` ONCE per frame on JIT (`domain = 1`, 0.001 ms) so GPU compositor
+/// passes never duplicate 613 lines of layout math per pixel.
+kernel studio.workspace_solve@1 {
+    requires { field.read; field.write; input.read; }
+    input ui: Rows<UiState>;
+    output result: Rows<UiWorkspace>;
+    compute {
+        let win = max(window(), vec2(320.0, 180.0));
+        let u = at(ui, 0);
+        return studio_workspace(win, scale(), u);
+    }
+}

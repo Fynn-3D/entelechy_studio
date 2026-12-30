@@ -9,7 +9,6 @@ use "ui_ecs.entpkg";
 use "types.ent";
 use "layout.ent";
 use "theme.ent";
-use "icons.ent";
 use "font.ent";
 
 // ---------------------------------------------------------------- pure `.ent` float parser (`[Int; 12]`)

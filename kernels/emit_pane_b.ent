@@ -1,0 +1,206 @@
+// Pure-JIT Pane B (`PARAMS` / `INSPECT` / `PROTO`) Primitive Emitter (`domain = 64` x 3 = 192 slots, `0 ms` WebGPU compile!).
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+use "workbench.ent";
+use "emit_chrome.ent";
+use "emit_cards.ent";
+use "emit_proto.ent";
+
+/// Emits active Pane B tab (`PARAMS`, `INSPECT`, or `PROTO`) primitives on JIT (`base = 0 / 64 / 128`).
+kernel studio.emit_pane_b@1 {
+    requires { field.read; field.write; input.read; time.read; }
+    input ui: Rows<UiState>;
+    input workspace: Rows<UiWorkspace>;
+    input status: Rows<StatusRow>;
+    input params: Rows<ParamRow>;
+    input swatches: Rows<SwatchRow>;
+    input nodes: Rows<NodeRow>;
+    input timings: Rows<TimingRow>;
+    input ports: Rows<PortRow>;
+    input nparams: Rows<NodeParamRow>;
+    input proto_log: Rows<ProtoLogRow>;
+    input proto_tx: Rows<Int>;
+    input reply: Rows<Int>;
+    input widgets: Rows<UiWidget>;
+    input cards: Rows<UiCard>;
+    param base: Int = 0;
+    output result: Rows<UiPrim>;
+    compute {
+        let slot = base + element();
+        let u = at(ui, 0);
+        if u.drawer_collapsed || u.split_collapsed == 2 {
+            return up_empty();
+        }
+        let ws = at(workspace, 0);
+        let s = scale();
+        let k = ui_scale(s);
+        let st = at(status, 0);
+        let th = get_theme(u.theme_id);
+        let content = ws.pane_b_content;
+        let area = ws.pane_b_area;
+        let area4 = ui_r2v(area);
+        let ptr = pointer();
+
+        // ---------------- Tab 2: `PROTO` Live Creation Protocol Console
+        if u.pane_b_tab == 2 {
+            let breath = 0.5 + 0.5 * sin(time() * 2.0);
+            return emit_proto_slot(slot, cards, widgets, proto_log, proto_tx, reply, u, th, content, area, s, breath);
+        }
+
+        // ---------------- Shared `slot == 191` Scrollbar for `PARAMS` (`42`) & `INSPECT` (`43`)
+        if slot == 191 {
+            let is_p = u.pane_b_tab == 0;
+            let wid = if is_p { 42 } else { 43 };
+            let did = if is_p { 1 } else { 2 };
+            let w = at(widgets, wid);
+            if !w.visible || !(contains(content, ptr) || (u.drag_mode == 12 && u.drag_index == did)) { return up_empty(); }
+            return up_scrollbar(ui_v2r(w.rect), w.val0, w.val1, w.val2, false, u.hover_wid == wid, u.drag_mode == 12 && u.drag_index == did, s, ui_r2v(content));
+        }
+
+        // ---------------- Tab 0: `PARAMS` Scene Parameters
+        if u.pane_b_tab == 0 {
+            let p_count = max(0, min(st.param_count, size(params)));
+            if p_count == 0 {
+                if slot == 0 { return up_text_slot(vec2(area.lo.x + 8.0 * k, area.lo.y + 10.0 * k), 12.0 * k, 14, 8, area4, th.dim); }
+                return up_empty();
+            }
+            let ci = slot / 7;
+            let sub = slot % 7;
+            if ci >= 27 { return up_empty(); }
+            let pc = at(cards, ci);
+            if !pc.valid || !pc.visible { return up_empty(); }
+            let idx = pc.target_idx;
+            if idx < 0 || idx >= p_count { return up_empty(); }
+            let p = at(params, idx);
+            if !p.valid { return up_empty(); }
+            let is_c = (pc.flags % 2) != 0;
+            let single_c = (pc.flags / 4) % 2 != 0;
+            let sw_count = max(0, min(st.swatch_count, size(swatches)));
+            return emit_scene_param_sub(sub, p, idx, is_c, single_c, uc_v2r(pc.rect), area4, swatches, sw_count, u, th, s);
+        }
+
+        // ---------------- Tab 1: `INSPECT` Selected Node Inspector
+        let n_count = max(0, min(st.node_count, size(nodes)));
+        let sel = if u.selected_node >= 0 && u.selected_node < n_count { u.selected_node } else { -1 };
+        if sel < 0 {
+            if slot == 0 { return up_text_slot(vec2(area.lo.x + 8.0 * k, area.lo.y + 10.0 * k), 12.0 * k, 27, 7, area4, th.dim); }
+            return up_empty();
+        }
+        let n = at(nodes, sel);
+        let op = u.glass_opacity;
+        let card = Rect { lo: area.lo, hi: vec2(area.hi.x, min(area.hi.y, area.lo.y + 116.0 * k)) };
+        let card4 = ui_r2v(card);
+        let role_col = if st.preview_node == sel || n.is_output { th.accent2 } else if n.is_stateful { th.state_accent } else { th.dim };
+        let body_clip = vec4(area.lo.x, area.lo.y + 116.0 * k, area.hi.x, area.hi.y);
+
+        // Slots 0..17: Selected Node Header Card + Optional Live Preview Card
+        if slot <= 17 {
+            let ch1 = 13.0 * k;
+            let ch2 = 10.5 * k;
+            let y_k = card.lo.y + 38.0 * k;
+            let y_t = card.lo.y + 60.0 * k;
+            let y_p = card.lo.y + 92.0 * k;
+            let live_ms = node_live_ms(timings, sel, n.ms);
+
+            if slot == 0 { return up_rect(card, area4, 7.0 * k, theme_card_bg(th, op, false), 1.0, vec4(role_col.rgb, 0.50)); }
+            if slot == 1 { return up_disc(vec2(card.lo.x + 12.0 * k, card.lo.y + 17.0 * k), 3.4 * k, card4, role_col); }
+            if slot >= 3 && slot <= 6 {
+                let wi = 36 + (slot - 3);
+                if wi > 36 && !u.insp_icons_open { return up_empty(); }
+                return widget_icon_to_prim(at(widgets, wi), u.hover_wid == wi, false, th, op, k, false, false, 0.0, 0.0);
+            }
+            if slot == 12 {
+                let bar_r = Rect { lo: vec2(card.lo.x + 10.0 * k, y_t + 18.0 * k), hi: vec2(card.hi.x - 10.0 * k, y_t + 23.0 * k) };
+                return up_slider(bar_r, card4, 2.5 * k, saturate(live_ms / max(0.25, st.frame_ms)), vec4(th.track_rgb, 0.90), role_col, 0.0, clear(), 0.0, clear());
+            }
+            if slot == 7 || slot == 9 || slot == 11 || slot == 13 {
+                let mw = float(number_width(live_ms, 2)) * ttf_advance(ch2);
+                let org = if slot == 7 { vec2(card.lo.x + 10.0 * k, y_k) }
+                    else if slot == 9 { vec2(card.lo.x + 10.0 * k, y_t) }
+                    else if slot == 11 { vec2(card.lo.x + 58.0 * k + mw + 3.0 * k, y_t) }
+                    else { vec2(card.lo.x + 10.0 * k, y_p) };
+                let lslot = if slot == 7 { 28 } else if slot == 9 { 29 } else if slot == 11 { 9 } else { 30 };
+                let llen = if slot == 7 || slot == 9 { 6 } else if slot == 11 { 2 } else { 5 };
+                return up_text_slot(org, ch2, lslot, llen, card4, th.dim);
+            }
+            if slot == 2 || slot == 8 || slot == 10 || slot == 14 || slot == 15 {
+                let org = if slot == 2 { vec2(card.lo.x + 22.0 * k, card.lo.y + 10.5 * k) }
+                    else if slot == 8 { vec2(card.lo.x + 58.0 * k, y_k) }
+                    else if slot == 10 { vec2(card.lo.x + 58.0 * k, y_t) }
+                    else if slot == 14 { vec2(card.lo.x + 76.0 * k, y_p) }
+                    else { vec2(card.lo.x + 132.0 * k, y_p) };
+                let ch = if slot == 2 { ch1 } else { ch2 };
+                let len = if slot == 2 { 14 } else if slot == 8 { 22 } else if slot == 10 { number_width(live_ms, 2) } else if slot == 14 { digit_count(n.inputs) } else { digit_count(n.outputs) };
+                let t0 = if slot == 2 { up_pack_arr20_t0(n.id) } else if slot == 8 { up_pack_arr24_t0(n.kernel) } else if slot == 10 { up_pack_float(live_ms, 2) } else if slot == 14 { up_pack_int(n.inputs) } else { up_pack_int(n.outputs) };
+                let t1 = if slot == 2 { up_pack_arr20_t1(n.id) } else if slot == 8 { up_pack_arr24_t1(n.kernel) } else { ivec4(0, 0, 0, 0) };
+                let col = if slot == 10 || slot == 15 { th.accent2 } else { th.ink };
+                return up_text_packed(org, ch, len, t0, t1, card4, col);
+            }
+            // Optional Live Thumbnail Preview card (`slots 16..17`)
+            let extra_y = inspect_thumb_extra_h(n, u, s);
+            if extra_y <= 1.0 { return up_empty(); }
+            let pv_y0 = area.lo.y + 121.0 * k - u.inspect_scroll;
+            let pv_card = Rect { lo: vec2(area.lo.x, pv_y0), hi: vec2(area.hi.x, pv_y0 + 86.0 * k) };
+            if pv_card.lo.y < area.lo.y + 116.0 * k { return up_empty(); }
+            if slot == 16 { return up_rect(pv_card, body_clip, 0.0, theme_card_bg(th, op, false), 1.0, vec4(role_col.rgb, 0.42)); }
+            let iw = min(rect_size(pv_card).x - 16.0 * k, 104.0 * k);
+            let ih = iw * 0.75;
+            let pc = rect_middle(pv_card);
+            return up_preview(Rect { lo: pc - vec2(iw * 0.5, ih * 0.5), hi: pc + vec2(iw * 0.5, ih * 0.5) }, body_clip, n.out_kind, n.thumb_slot, vec4(role_col.rgb, 0.70));
+        }
+
+        // Slots 18..129: Up to 16 Local Node Params (`cards[0..15]` x 7)
+        if slot >= 18 && slot <= 129 {
+            let np_count = max(0, min(st.node_param_count, size(nparams)));
+            let ci = (slot - 18) / 7;
+            let sub = (slot - 18) % 7;
+            let nc = at(cards, ci);
+            if !nc.valid || !nc.visible { return up_empty(); }
+            let np_idx = nc.target_idx;
+            if np_idx < 0 || np_idx >= np_count { return up_empty(); }
+            let is_c = (nc.flags % 2) != 0;
+            let single_c = (nc.flags / 4) % 2 != 0;
+            return emit_node_param_sub(sub, at(nparams, np_idx), np_idx, is_c, single_c, uc_v2r(nc.rect), body_clip, u, th, s);
+        }
+
+        // Slots 130..189: Up to 12 Input Ports (`cards[20..31]` x 5: card, dot, name, type_name, unwire X)
+        let pi = (slot - 130) / 5;
+        let sub = (slot - 130) % 5;
+        if pi >= 12 { return up_empty(); }
+        let port_count = max(0, min(min(st.port_count, size(ports)), max_nebula_ports()));
+        let pc = at(cards, 20 + pi);
+        if !pc.valid || !pc.visible { return up_empty(); }
+        let pidx = pc.target_idx;
+        if pidx < 0 || pidx >= port_count { return up_empty(); }
+        let p = at(ports, pidx);
+        let rr = uc_v2r(pc.rect);
+        let ch = 10.0 * k;
+        let ty = rect_middle(rr).y - ch * 0.5;
+        if sub == 0 { return up_rect(rr, body_clip, 4.5 * k, theme_card_bg(th, op, false), 1.0, theme_border(th)); }
+        if sub == 1 { return up_disc(vec2(rr.lo.x + 8.0 * k, rect_middle(rr).y), 2.3 * k, body_clip, if p.previous { th.state_accent } else { th.accent2 }); }
+        if sub == 2 || sub == 3 {
+            let org = if sub == 2 { vec2(rr.lo.x + 15.0 * k, ty) } else { vec2(rr.lo.x + 84.0 * k, ty) };
+            let len = if sub == 2 { 14 } else { 16 };
+            let t0 = if sub == 2 { up_pack_arr16(p.name) } else { up_pack_arr24_t0(p.type_name) };
+            let t1 = if sub == 2 { ivec4(0, 0, 0, 0) } else { up_pack_arr24_t1(p.type_name) };
+            return up_text_packed(org, ch, len, t0, t1, body_clip, if sub == 2 { th.ink } else { th.dim });
+        }
+        if pc.aux_action > 0 {
+            let hov = u.hover_kind == 56 && u.hover_index == pidx;
+            let warn = vec4(1.0, 0.32, 0.40, 1.0);
+            return up_icon_btn(
+                uc_v2r(pc.aux_rect), body_clip, k, 27, 0,
+                if hov { warn } else { vec4(th.dim.rgb, 0.86) },
+                if hov { vec4(warn.rgb, 0.22) } else { theme_btn_bg(th, op, false, false) },
+                if hov { vec4(warn.rgb, 0.82) } else { theme_btn_bd(th, false, false) },
+                false, false, 0.0, 0.0
+            );
+        }
+        return up_empty();
+    }
+}

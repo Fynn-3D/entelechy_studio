@@ -1,0 +1,496 @@
+// Single Ultra-Compact GPU Tile UI Compositor (`studio.view@1`):
+// Data-driven 32x32 Tile Primitive Evaluator dispatching exhaustively on `UiPrimBody` enum ADT:
+//   - Outside the drawer (70%+ of the screen): 1 world sample + instant exit (`0` extra passes!)
+//   - Inside the drawer: frosted glass + optional O(1) `neb_layer` + `loop bin.n` (avg 3-8 prims/tile)
+//   - Zero magic `kind`/`sub` integers; compiler-enforced exhaustive `match` + exact-type ADT slot reuse!
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+use "icon_atlas.ent";
+use "type_preview.ent";
+use "glass.ent";
+use "color_wheel.ent";
+use "workbench.ent";
+use "pie_menu.ent";
+use "studio_prims.ent";
+
+fn vt_unpack_rgb(packed: Int) -> Vec3 {
+    let r = float(packed % 256) / 255.0;
+    let g = float((packed / 256) % 256) / 255.0;
+    let b = float((packed / 65536) % 256) / 255.0;
+    return vec3(r, g, b);
+}
+
+fn vt_strip_fade(p_lo: Float, p_hi: Float, fade_l: Bool, fade_r: Bool, k: Float, qx: Float) -> Float {
+    let fl = if fade_l { smoothstep(0.0, 12.0 * k, qx - p_lo) } else { 1.0 };
+    let fr = if fade_r { smoothstep(0.0, 12.0 * k, p_hi - qx) } else { 1.0 };
+    return fl * fr;
+}
+
+fn eval_rect_basic(r: Rect, fc: Vec4, bd: Vec4, rad: Float, bw: Float, q: Vec2) -> Vec4 {
+    let fl = if fc.a > 0.001 { fill(r, rad, fc, q) } else { clear() };
+    let b = if bw > 0.05 && bd.a > 0.001 { outline(r, rad, bw, bd, q) } else { clear() };
+    return over(fl, b);
+}
+
+fn eval_slider(r: Rect, track_col: Vec4, fill_col: Vec4, knob_col: Vec4, ring_col: Vec4, pp: Vec4, q: Vec2) -> Vec4 {
+    let rad = pp.x;
+    let frac = pp.y;
+    let kr = pp.z;
+    let rw = pp.w;
+    let fill_hi = r.lo.x + (r.hi.x - r.lo.x) * frac;
+    let filled = Rect { lo: r.lo, hi: vec2(max(r.lo.x + max(1.0, rad * 0.6), fill_hi), r.hi.y) };
+    let track = over(fill(r, rad, track_col, q), fill(filled, rad, fill_col, q));
+    if kr <= 0.1 { return track; }
+    let knob = vec2(clamp(fill_hi, r.lo.x + kr, r.hi.x - kr), rect_middle(r).y);
+    let h_disc = disc(knob, kr, knob_col, q);
+    let h_ring = if rw > 0.1 { ring(knob, kr, rw, ring_col, q) } else { clear() };
+    return over(track, over(h_disc, h_ring));
+}
+
+fn eval_sharp(r: Rect, bg_top: Vec4, bg_bot: Vec4, gc0: Vec4, gc1: Vec4, gc2: Vec4, pp: Vec4, rail_rgb: IVec4, h0: Int, h1: Int, q: Vec2) -> Vec4 {
+    let box_px = ui_draw_sharp_box(r, pp.x, false, bg_top, bg_bot, gc0, gc1, gc2, pp.y, q);
+    if rail_rgb.w == 0 { return box_px; }
+    let rail_w = pp.z;
+    let rail = if rail_w > 0.1 && (q.x - r.lo.x) <= rail_w {
+        let rv = saturate((q.y - r.lo.y) / max(1.0, rect_size(r).y));
+        let rrgb = vec3(float(rail_rgb.x) / 255.0, float(rail_rgb.y) / 255.0, float(rail_rgb.z) / 255.0);
+        vec4(rrgb, mix(0.92, 0.18, rv))
+    } else { clear() };
+    let hf = pp.w;
+    let heat = if hf > 0.01 && q.y >= r.hi.y - rail_w && q.y <= r.hi.y - 0.5 {
+        let x0 = r.lo.x + rail_w;
+        let x1 = mix(x0, r.hi.x - 2.0, hf);
+        if q.x >= x0 && q.x <= x1 {
+            let hu = saturate((q.x - x0) / max(1.0, x1 - x0));
+            vec4(mix(vt_unpack_rgb(h0), vt_unpack_rgb(h1), hu), 0.72)
+        } else { clear() }
+    } else { clear() };
+    return over(over(box_px, rail), heat);
+}
+
+fn eval_segment(a: Vec2, b: Vec2, thick: Float, gk: Float, col: Vec4, q: Vec2) -> Vec4 {
+    if gk <= 0.0 { return segment(a, b, thick, col, q); }
+    let ab = b - a;
+    let h = saturate(dot(q - a, ab) / max(dot(ab, ab), 0.0001));
+    let d = length(q - a - ab * h);
+    let glow = faded(vec4(col.rgb, 0.38), exp(-(d * d) / max(1.0, 14.0 * gk * gk)));
+    let core = faded(vec4(1.0, 0.86, 0.88, 0.98), cover(d - thick));
+    let tips = over(disc(a, 2.6 * gk, vec4(col.rgb, 0.95), q), disc(b, 3.0 * gk, vec4(1.0, 0.88, 0.90, 0.98), q));
+    return over(over(glow, core), tips);
+}
+
+fn eval_icon_btn(icon_atlas: Grid<Float as unorm8>, r: Rect, ink: Vec4, bg: Vec4, bd: Vec4, pp: Vec4, strip: IVec4, slot: Int, badge: Int, q: Vec2) -> Vec4 {
+    let k = pp.x;
+    let fr = over(fill(r, 4.5 * k, bg, q), outline(r, 4.5 * k, 1.0, bd, q));
+    let gl = sample_icon_atlas(icon_atlas, slot, rect_middle(r), k, ink, q);
+    let dot_b = if badge != 0 { disc(vec2(r.hi.x - 3.6 * k, r.lo.y + 3.6 * k), 2.1 * k, vec4(1.0, 0.68, 0.18, 1.0), q) } else { clear() };
+    let res = over(over(fr, gl), dot_b);
+    let f = vt_strip_fade(float(strip.x), float(strip.y), pp.y > 0.5, pp.z > 0.5, k, q.x);
+    return vec4(res.rgb, res.a * f);
+}
+
+fn eval_theme_orb(r: Rect, acc0: Vec4, acc1: Vec4, bg: Vec4, bd: Vec4, pp: Vec4, strip: IVec4, hov: Int, q: Vec2) -> Vec4 {
+    let k = pp.x;
+    let fr = over(fill(r, 4.5 * k, bg, q), outline(r, 4.5 * k, 1.0, bd, q));
+    let c = rect_middle(r);
+    let orb = over(over(ring(c, 5.2 * k, 1.15 * k, vec4(acc0.rgb, if hov != 0 { 0.96 } else { 0.76 }), q), disc(c, 3.3 * k, acc0, q)), disc(c + vec2(1.4 * k, -1.4 * k), 1.4 * k, acc1, q));
+    let res = over(fr, orb);
+    let f = vt_strip_fade(float(strip.x), float(strip.y), pp.y > 0.5, pp.z > 0.5, k, q.x);
+    return vec4(res.rgb, res.a * f);
+}
+
+fn eval_opacity_ctl(r: Rect, bg: Vec4, bd: Vec4, pp: Vec4, state: Int, fades: Int, th: ThemePalette, q: Vec2) -> Vec4 {
+    let k = pp.x;
+    let op = pp.y;
+    let hov = (state % 2) != 0;
+    let drag = (state / 2) != 0;
+    let act = hov || drag;
+    let fr = over(fill(r, 4.5 * k, bg, q), outline(r, 4.5 * k, 1.0, bd, q));
+    let mid_y = rect_middle(r).y;
+    let ic = vec2(r.lo.x + 9.0 * k, mid_y);
+    let ir = 3.8 * k;
+    let icol = if act { th.accent } else { vec4(th.ink.rgb, 0.80) };
+    let ico = over(ring(ic, ir, 1.05 * k, icol, q), if q.x <= ic.x { disc(ic, ir - 0.8 * k, icol, q) } else { clear() });
+    let tr = Rect { lo: vec2(r.lo.x + 16.0 * k, mid_y - 2.0 * k), hi: vec2(r.hi.x - 5.5 * k, mid_y + 2.0 * k) };
+    let fx = mix(tr.lo.x + 1.5 * k, tr.hi.x, saturate((op - 0.22) / 0.74));
+    let trk = over(fill(tr, 2.0 * k, vec4(th.track_rgb, 0.92), q), fill(Rect { lo: tr.lo, hi: vec2(fx, tr.hi.y) }, 2.0 * k, th.accent, q));
+    let res = over(over(fr, ico), over(trk, disc(vec2(fx, mid_y), if drag { 3.6 * k } else { 2.9 * k }, th.ink, q)));
+    let f = vt_strip_fade(pp.z, pp.w, (fades % 2) != 0, (fades / 2) != 0, k, q.x);
+    return vec4(res.rgb, res.a * f);
+}
+
+fn eval_tab_item(icon_atlas: Grid<Float as unorm8>, r: Rect, ink: Vec4, bg: Vec4, accent: Vec4, k: Float, glyph: Int, active: Int, q: Vec2) -> Vec4 {
+    let base = fill(r, 4.0 * k, bg, q);
+    let ind = if active != 0 {
+        fill(Rect { lo: vec2(r.lo.x + 6.0 * k, r.hi.y - 1.8 * k), hi: vec2(r.hi.x - 6.0 * k, r.hi.y) }, 1.0 * k, accent, q)
+    } else { clear() };
+    let g = sample_icon_atlas(icon_atlas, 28 + clamp(glyph, 0, 4), vec2(r.lo.x + 11.0 * k, rect_middle(r).y), k, ink, q);
+    return over(over(base, ind), g);
+}
+
+fn eval_text_inline(atlas: Grid<Float as unorm8>, labels: Rows<Int>, slot: Int, len: Int, org: Vec2, ch: Float, t0: IVec4, t1: IVec4, col: Vec4, q: Vec2) -> Vec4 {
+    let adv = ttf_advance(ch);
+    let rel = q - org;
+    if rel.x < 0.0 || rel.y < 0.0 || rel.y >= ch || rel.x >= float(len) * adv { return clear(); }
+    let idx = int(floor(rel.x / adv));
+    if idx < 0 || idx >= len { return clear(); }
+    let code = if slot < 0 { up_unpack_char(t0, t1, idx) } else { at(labels, slot * 8 + idx) };
+    if code <= 32 { return clear(); }
+    let uv = vec2((rel.x - float(idx) * adv) / adv, rel.y / ch);
+    let cov = ttf_glyph_uv(atlas, code, uv, ch);
+    return if cov > 0.002 { faded(col, cov) } else { clear() };
+}
+
+fn eval_text_wrap(
+    atlas: Grid<Float as unorm8>,
+    proto_log: Rows<ProtoLogRow>,
+    proto_tx: Rows<Int>,
+    reply: Rows<Int>,
+    box_r: Rect,
+    arg0: Int,
+    arg1: Int,
+    pp: Vec4,
+    c0: Vec4, c1: Vec4, c2: Vec4, c3: Vec4,
+    q: Vec2
+) -> Vec4 {
+    let scroll_y = pp.x;
+    let ch = pp.y;
+    let line_h = pp.z;
+    let adv = ttf_advance(ch);
+    let cols = max(8, int(floor(max(1.0, rect_size(box_r).x) / adv)));
+    let rel_x = q.x - box_r.lo.x;
+    let rel_y = q.y - box_r.lo.y + scroll_y;
+    if rel_x < 0.0 || rel_y < 0.0 { return clear(); }
+    let row = int(floor(rel_y / line_h));
+    let col = int(floor(rel_x / adv));
+    if col < 0 || col >= cols { return clear(); }
+    let ly = rel_y - float(row) * line_h;
+    if ly >= ch { return clear(); }
+    let ci = row * cols + col;
+    let code = if arg0 < 0 {
+        if ci < 0 || ci >= arg1 { 0 }
+        else if arg0 == -1 { if ci < size(reply) { at(reply, ci) } else { 0 } }
+        else { if ci < size(proto_tx) { at(proto_tx, ci) } else { 0 } }
+    } else {
+        if ci < 0 || ci >= 96 || arg0 >= size(proto_log) { 0 }
+        else if arg1 == 0 { at(proto_log, arg0).req[clamp(ci, 0, 95)] }
+        else { at(proto_log, arg0).rep[clamp(ci, 0, 95)] }
+    };
+    if code <= 32 { return clear(); }
+    let uv = vec2((rel_x - float(col) * adv) / adv, ly / ch);
+    let cov = ttf_glyph_uv(atlas, code, uv, ch);
+    if cov <= 0.002 { return clear(); }
+    let col_px = if code == 123 || code == 125 || code == 91 || code == 93 || code == 44 || code == 58 {
+        vec4(c1.rgb, 0.92)
+    } else if code == 34 {
+        vec4(c2.rgb, 0.95)
+    } else if (code >= 48 && code <= 57) || code == 45 || code == 46 {
+        c3
+    } else {
+        vec4(c0.rgb, 0.94)
+    };
+    return faded(col_px, cov);
+}
+
+fn eval_color_swatch(sw: Rect, rgba: Vec4, bd: Vec4, k: Float, is_rgba: Int, q: Vec2) -> Vec4 {
+    let rgb = saturate(rgba.rgb);
+    let mid_x = rect_middle(sw).x;
+    let frgb = if is_rgba == 0 || q.x < mid_x { rgb } else { let ck = cw_checker_luma(q, k); mix(vec3(ck, ck, ck), rgb, saturate(rgba.w)) };
+    let seam = if is_rgba != 0 && abs(q.x - mid_x) < 0.55 { vec4(0.0, 0.0, 0.0, 0.45) } else { clear() };
+    return over(over(vec4(frgb, 1.0), seam), outline(sw, 0.0, 1.0, bd, q));
+}
+
+fn eval_color_wheel(card: Rect, rgba: Vec4, hsv_s: Vec4, pp: Vec4, flags: Int, azone: Int, th: ThemePalette, q: Vec2) -> Vec4 {
+    let k = pp.x;
+    let hh = pp.y;
+    let s = hsv_s.w;
+    let is_rgba = (flags % 2) != 0;
+    let active = (flags / 2) != 0;
+    let rgb = saturate(rgba.rgb);
+    let alpha = if is_rgba { saturate(rgba.w) } else { 1.0 };
+    let hsv = hsv_s.xyz;
+    let sep = if abs(q.y - (card.lo.y + hh)) < 0.55 && q.x >= card.lo.x + 6.0 * k && q.x <= card.hi.x - 6.0 * k {
+        vec4(th.border_rgb, 0.24)
+    } else { clear() };
+    let c = cw_wheel_center(card, s);
+    let rad = cw_wheel_radii(card, s);
+    let sv = cw_sv_rect(card, s);
+    let d = q - c;
+    let dist = length(d);
+    let ring_px = if dist >= rad.x - 2.5 * k && dist <= rad.y + 2.5 * k {
+        let h_px = fract(atan2(d.y, d.x) / 6.28318530718 + 1.0);
+        let cov = cover(dist - rad.y) * cover(rad.x - dist);
+        let er = max(cover(abs(dist - rad.y) - 0.55), cover(abs(dist - rad.x) - 0.55));
+        over(vec4(cw_hsv_to_rgb(vec3(h_px, 1.0, 1.0)), cov), vec4(th.border_rgb, 0.36 * er))
+    } else { clear() };
+    let h_ang = hsv.x * 6.28318530718;
+    let h_ret = cw_draw_reticle(c + vec2(cos(h_ang), sin(h_ang)) * (0.5 * (rad.x + rad.y)), if active && azone == 0 { 5.4 * k } else { 4.3 * k }, cw_hsv_to_rgb(vec3(hsv.x, 1.0, 1.0)), true, k, q);
+    let sv_px = if contains(sv, q) {
+        let sz = max(vec2(1.0, 1.0), rect_size(sv));
+        let sq = cw_hsv_to_rgb(vec3(hsv.x, saturate((q.x - sv.lo.x) / sz.x), saturate(1.0 - (q.y - sv.lo.y) / sz.y)));
+        over(vec4(sq, 1.0), outline(sv, 0.0, 1.0, vec4(th.border_rgb, 0.58), q))
+    } else { clear() };
+    let sv_ret = cw_draw_reticle(vec2(mix(sv.lo.x, sv.hi.x, saturate(hsv.y)), mix(sv.hi.y, sv.lo.y, saturate(hsv.z))), if active && azone == 1 { 5.4 * k } else { 4.2 * k }, rgb, true, k, q);
+    let a_px = if is_rgba {
+        let ar = cw_alpha_rect(card, s);
+        if q.y < ar.lo.y - 6.0 * k || q.y > ar.hi.y + 6.0 * k { clear() } else {
+            let bar = if contains(ar, q) {
+                let t = saturate((q.x - ar.lo.x) / max(1.0, ar.hi.x - ar.lo.x));
+                let ck = cw_checker_luma(q, k);
+                over(vec4(mix(vec3(ck, ck, ck), rgb, t), 1.0), outline(ar, 0.0, 1.0, vec4(th.border_rgb, 0.52), q))
+            } else { clear() };
+            let ax = clamp(mix(ar.lo.x, ar.hi.x, alpha), ar.lo.x + 2.0 * k, ar.hi.x - 2.0 * k);
+            over(bar, cw_draw_reticle(vec2(ax, rect_middle(ar).y), if active && azone == 2 { 5.0 * k } else { 3.9 * k }, rgb, false, k, q))
+        }
+    } else { clear() };
+    return over(over(sep, over(over(ring_px, sv_px), over(h_ret, sv_ret))), a_px);
+}
+
+fn eval_color_sliders(atlas: Grid<Float as unorm8>, card: Rect, rgba: Vec4, hsv_s: Vec4, pp: Vec4, flags: Int, azone: Int, th: ThemePalette, q: Vec2) -> Vec4 {
+    let k = pp.x;
+    let hh = pp.y;
+    let s = hsv_s.w;
+    let is_rgba = (flags % 2) != 0;
+    let active = (flags / 2) != 0;
+    let rgb = saturate(rgba.rgb);
+    let alpha = if is_rgba { saturate(rgba.w) } else { 1.0 };
+    let sep = if abs(q.y - (card.lo.y + hh)) < 0.55 && q.x >= card.lo.x + 6.0 * k && q.x <= card.hi.x - 6.0 * k {
+        vec4(th.border_rgb, 0.24)
+    } else { clear() };
+    let count_c = if is_rgba { 4 } else { 3 };
+    let ci = clamp(int(floor((q.y - (card.lo.y + 29.0 * k)) / (17.0 * k))), 0, 3);
+    if ci >= count_c { return sep; }
+    let tr = cw_slider_rect(card, ci, s);
+    if q.y < tr.lo.y - 5.0 * k || q.y > tr.hi.y + 5.0 * k { return sep; }
+    let cv = if ci == 0 { rgb.x } else if ci == 1 { rgb.y } else if ci == 2 { rgb.z } else { alpha };
+    let bar_px = if contains(tr, q) {
+        let t = saturate((q.x - tr.lo.x) / max(1.0, tr.hi.x - tr.lo.x));
+        let grgb = if ci == 0 { vec3(t, rgb.y, rgb.z) }
+            else if ci == 1 { vec3(rgb.x, t, rgb.z) }
+            else if ci == 2 { vec3(rgb.x, rgb.y, t) }
+            else { let ck = cw_checker_luma(q, k); mix(vec3(ck, ck, ck), rgb, t) };
+        over(vec4(grgb, 1.0), outline(tr, 0.0, 1.0, vec4(th.border_rgb, 0.48), q))
+    } else { clear() };
+    let kx = clamp(mix(tr.lo.x, tr.hi.x, saturate(cv)), tr.lo.x + 2.0 * k, tr.hi.x - 2.0 * k);
+    let knob = cw_draw_reticle(vec2(kx, rect_middle(tr).y), if active && azone == (10 + ci) { 4.8 * k } else { 3.6 * k }, rgb, false, k, q);
+    let ch = 9.2 * k;
+    let cc = if ci == 0 { 82 } else if ci == 1 { 71 } else if ci == 2 { 66 } else { 65 };
+    let ctint = if ci == 0 { vec4(1.0, 0.42, 0.46, 1.0) } else if ci == 1 { vec4(0.36, 0.94, 0.58, 1.0) } else if ci == 2 { vec4(0.42, 0.72, 1.0, 1.0) } else { th.ink };
+    let luv = vec2((q.x - (card.lo.x + 8.0 * k)) / ttf_advance(ch), (q.y - (tr.lo.y - 0.5 * k)) / ch);
+    let lcov = ttf_glyph_uv(atlas, cc, luv, ch);
+    let lbl = if lcov > 0.002 { faded(ctint, lcov) } else { clear() };
+    return over(over(sep, over(lbl, bar_px)), knob);
+}
+
+fn eval_deck(atlas: Grid<Float as unorm8>, icon_atlas: Grid<Float as unorm8>, swatches: Rows<SwatchRow>, deck: Rect, pp: Vec4, param_idx: Int, widget: Int, th: ThemePalette, q: Vec2) -> Vec4 {
+    let cnt = int(round(pp.x));
+    let dval = pp.y;
+    let pmin = pp.z;
+    let s = pp.w;
+    let k = ui_scale(s);
+    let slot = deck_hit_slot(deck, cnt, q);
+    let cell = deck_cell_rect(deck, cnt, slot, s);
+    if widget == 1 {
+        let sw_idx = find_swatch_row(swatches, size(swatches), 0, param_idx, slot);
+        let col = if sw_idx >= 0 { let sw = at(swatches, sw_idx); vec4(sw.r, sw.g, sw.b, 1.0) } else { vec4(0.35, 0.35, 0.42, 1.0) };
+        let is_cur = int(round(dval)) == slot;
+        return over(fill(cell, 3.5 * k, col, q), outline(cell, 3.5 * k, if is_cur { 1.8 * k } else { 0.8 }, if is_cur { th.ink } else { vec4(0.0, 0.0, 0.0, 0.35) }, q));
+    }
+    if widget == 2 {
+        let sw_idx = find_swatch_row(swatches, size(swatches), 1, param_idx, slot);
+        let icon_k = if sw_idx >= 0 { at(swatches, sw_idx).icon } else { slot + 1 };
+        let is_cur = int(round(dval)) == slot;
+        let bg = fill(cell, 4.0 * k, if is_cur { vec4(th.accent.rgb, 0.28) } else { vec4(th.track_rgb, 0.82) }, q);
+        let bd = outline(cell, 4.0 * k, 1.0, if is_cur { th.accent } else { vec4(th.border_rgb, 0.22) }, q);
+        return over(over(bg, bd), draw_tool_glyph_atlas(icon_atlas, rect_middle(cell), icon_k, if is_cur { th.ink } else { th.dim }, k, q));
+    }
+    let is_cur = int(round(dval - pmin)) == slot;
+    let bg = fill(cell, 4.0 * k, if is_cur { th.accent } else { vec4(th.track_rgb, 0.86) }, q);
+    let bd = outline(cell, 4.0 * k, 1.0, if is_cur { th.accent } else { vec4(th.border_rgb, 0.22) }, q);
+    let ch = 9.5 * k;
+    let nv = int(round(pmin)) + slot;
+    let code = 48 + clamp(abs(nv) % 10, 0, 9);
+    let org = vec2(rect_middle(cell).x - ttf_advance(ch) * 0.5, rect_middle(cell).y - ch * 0.5);
+    let uv = vec2((q.x - org.x) / ttf_advance(ch), (q.y - org.y) / ch);
+    let cov = ttf_glyph_uv(atlas, code, uv, ch);
+    return over(over(bg, bd), if cov > 0.002 { faded(if is_cur { th.on_accent } else { th.dim }, cov) } else { clear() });
+}
+
+fn eval_pie(pp: Vec4, hov: Int, act_mask: Int, u: UiState, th: ThemePalette, q: Vec2) -> Vec4 {
+    let c = pp.xy;
+    let s = pp.z;
+    let breath = pp.w;
+    let k = ui_scale(s);
+    let r_in = pie_inner_r(s);
+    let r_out = pie_outer_r(s);
+    let d = q - c;
+    let dist = length(d);
+    if dist > r_out + 22.0 * k { return clear(); }
+    let warn = vec3(1.0, 0.30, 0.38);
+    let has_sel = (act_mask / 8) % 2 != 0;
+    let sh_d = max(0.0, dist - r_out);
+    let sh = if dist > r_out { vec4(0.0, 0.0, 0.0, exp(-(sh_d * sh_d) / max(1.0, 140.0 * k * k)) * 0.56) } else { clear() };
+    let rim_grad = mix(th.accent.rgb, th.accent2.rgb, 0.5 + 0.5 * sin(atan2(d.y, d.x) + 1.5707963));
+    if dist <= r_in + 2.0 * k {
+        let dot_col = if hov == 4 && has_sel { vec4(warn, 1.0) } else if hov >= 0 { th.accent } else if has_sel { th.accent2 } else { th.dim };
+        let ray = if hov >= 0 { let ha = pie_wedge_angle(hov); let hd = vec2(cos(ha), sin(ha)); segment(c + hd * (4.5 * k), c + hd * (r_in - 2.0 * k), 1.35 * k, dot_col, q) } else { clear() };
+        return over(over(disc(c, r_in - 0.5 * k, vec4(th.hdr_rgb, 0.94), q), ring(c, r_in - 0.5 * k, 1.05 * k, vec4(if has_sel { th.accent2.rgb } else { rim_grad }, 0.72), q)), over(ray, disc(c, 2.8 * k, dot_col, q)));
+    }
+    if dist > r_out { return sh; }
+    let cur = pie_hit_sector(c, s, q);
+    let is_hov = cur >= 0 && cur == hov;
+    let sec_dis = (cur == 1 || cur == 4) && !has_sel;
+    let sec_act = (cur == 1 && (act_mask % 2) != 0) || (cur == 2 && (act_mask / 2) % 2 != 0) || (cur == 3 && (act_mask / 4) % 2 != 0);
+    let rt = saturate((dist - r_in) / max(1.0, r_out - r_in));
+    let brgb = mix(th.card_rgb * 0.92, th.card_rgb * 1.10, rt);
+    let ba = mix(0.86, 0.94, u.glass_opacity);
+    let fc = if is_hov && !sec_dis {
+        let tint = if cur == 4 { warn } else if sec_act { th.accent2.rgb } else { th.accent.rgb };
+        vec4(mix(brgb, tint, mix(0.14, 0.30, rt)), min(0.97, ba + 0.05))
+    } else if sec_act { vec4(mix(brgb, th.accent2.rgb, mix(0.08, 0.16, rt)), ba) } else { vec4(brgb, ba) };
+    let shf = atan2(d.y, d.x) + 1.5707963 + 0.3926991;
+    let wa = shf - floor(shf / 6.2831853) * 6.2831853;
+    let sa = wa - floor(wa / 0.78539816) * 0.78539816;
+    let div = faded(vec4(th.border_rgb, mix(0.28, 0.12, rt)), cover(min(sa, 0.78539816 - sa) * dist - 0.55));
+    let o_rim = if is_hov && !sec_dis {
+        faded(vec4(if cur == 4 { warn } else if sec_act { th.accent2.rgb } else { mix(th.accent.rgb, th.ink.rgb, 0.25) }, 0.98), cover(abs(dist - r_out + 0.7 * k) - 1.5 * k))
+    } else { faded(vec4(rim_grad, mix(0.32, 0.58, breath)), cover(abs(dist - r_out + 0.7 * k) - 0.75 * k)) };
+    let i_rim = faded(vec4(rim_grad, if is_hov && !sec_dis { 0.80 } else { 0.30 }), cover(abs(dist - r_in - 0.5 * k) - 0.65 * k));
+    return over(over(fc, div), over(o_rim, i_rim));
+}
+
+fn eval_probe(world: Image, box_r: Rect, vp: Rect, pp: Vec4, th: ThemePalette, q: Vec2) -> Vec4 {
+    let ptr = pp.xy;
+    let k = ui_scale(pp.z);
+    let gs = 110.0 * k;
+    let gx0 = box_r.lo.x + floor((rect_size(box_r).x - gs) * 0.5);
+    let gy0 = box_r.lo.y + 8.0 * k;
+    let grid_r = Rect { lo: vec2(gx0, gy0), hi: vec2(gx0 + gs, gy0 + gs) };
+    if contains(grid_r, q) {
+        let cs = gs / 11.0;
+        let rel = q - grid_r.lo;
+        let ci = clamp(int(floor(rel.x / cs)), 0, 10);
+        let cj = clamp(int(floor(rel.y / cs)), 0, 10);
+        let fx = rel.x - float(ci) * cs;
+        let fy = rel.y - float(cj) * cs;
+        let col = probe_world_pixel(world, vp, floor(ptr) + vec2(float(ci - 5) + 0.5, float(cj - 5) + 0.5)).rgb;
+        let on_ctr = ci == 5 && cj == 5 && (fx < 1.3 * k || fy < 1.3 * k || fx > cs - 1.3 * k || fy > cs - 1.3 * k);
+        let cell = if on_ctr { if dot(col, vec3(0.299, 0.587, 0.114)) > 0.55 { vec4(0.02, 0.02, 0.04, 1.0) } else { vec4(1.0, 1.0, 1.0, 1.0) } }
+            else if fx < 0.6 || fy < 0.6 { vec4(col * 0.75, 1.0) } else { vec4(col, 1.0) };
+        return over(cell, outline(grid_r, 0.0, 1.0, vec4(th.border_rgb, 0.45), q));
+    }
+    let sw_r = Rect { lo: vec2(gx0, gy0 + gs + 7.0 * k), hi: vec2(gx0 + 18.0 * k, gy0 + gs + 25.0 * k) };
+    if contains(sw_r, q) {
+        let crgb = probe_world_pixel(world, vp, floor(ptr) + vec2(0.5, 0.5)).rgb;
+        return over(fill(sw_r, 0.0, vec4(crgb, 1.0), q), outline(sw_r, 0.0, 1.0, vec4(th.ink.rgb, 0.60), q));
+    }
+    return clear();
+}
+
+/// Final Single-Pass Tile UI Compositor (`studio.view@1` -> `Image`).
+kernel studio.view@1 {
+    requires { field.read; field.write; input.read; }
+    input world: Image;
+    input glass_bg: Grid<Vec4 as unorm8>;
+    input neb_layer: Grid<Vec4 as unorm8>;
+    input thumbs: Image;
+    input font_atlas: Grid<Float as unorm8>;
+    input icon_atlas: Grid<Float as unorm8>;
+    input type_atlas: Grid<Vec4 as unorm8>;
+    input tile_bins: Grid<UiTileBin>;
+    input prims: Rows<UiPrim>;
+    input labels: Rows<Int>;
+    input swatches: Rows<SwatchRow>;
+    input proto_log: Rows<ProtoLogRow>;
+    input proto_tx: Rows<Int>;
+    input reply: Rows<Int>;
+    input workspace: Rows<UiWorkspace>;
+    input ui: Rows<UiState>;
+    output result: Image;
+    compute {
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let k = ui_scale(s);
+        let q = coord() + 0.5;
+        let u = at(ui, 0);
+        let ws = at(workspace, 0);
+        let bg = sample_world_fitted(world, ws.world_viewport, q);
+
+        let tsz = size(tile_bins);
+        let tc = icoord() / 32;
+        let bin = at(tile_bins, ivec2(clamp(tc.x, 0, max(0, int(tsz.x) - 1)), clamp(tc.y, 0, max(0, int(tsz.y) - 1))));
+        let in_apron = !u.drawer_collapsed && near_rect(ws.drawer, q, 48.0 * k);
+        if bin.n <= 0 && !in_apron {
+            return vec4(bg, 1.0);
+        }
+
+        let th = get_theme(u.theme_id);
+        let glass = if in_apron {
+            draw_glass_drawer(glass_bg, win, ws.drawer, u.dock_edge, u.split_viewport, th, u.glass_opacity, k, q)
+        } else { clear() };
+        let neb_px = if !u.drawer_collapsed && u.split_collapsed != 1 && u.pane_a_tab == 0 && contains(ws.pane_a_content, q) {
+            at(neb_layer, coord())
+        } else { clear() };
+        let base_rgb = onto(onto(bg, glass), neb_px);
+        if bin.n <= 0 {
+            return vec4(base_rgb, 1.0);
+        }
+
+        var ui_px = clear();
+        loop bin.n {
+            let idx = ut_get(bin, index());
+            let p = at(prims, idx);
+            if ui_pt_in4(p.clip, q) && ui_pt_in4(p.rect, q) {
+                let col = match p.body {
+                    UiPrimBody.Empty => clear(),
+                    UiPrimBody.Rect { r, fill: fc, sh_off, bd, p: pp } => {
+                        let rr = ui_v2r(r);
+                        let sh = if pp.z > 0.1 { shadow(rr, pp.x, sh_off.xy, pp.z, pp.w, q) } else { clear() };
+                        over(sh, eval_rect_basic(rr, fc, bd, pp.x, pp.y, q))
+                    },
+                    UiPrimBody.RectFeathered { dr, fill: fc, p: pp, dock } => vec4(fc.rgb, fc.a * drawer_world_edge_mask(ui_v2r(dr), dock, false, pp.x, q)),
+                    UiPrimBody.Slider { track, track_col, fill_col, knob_col, ring_col, p: pp } => eval_slider(ui_v2r(track), track_col, fill_col, knob_col, ring_col, pp, q),
+                    UiPrimBody.Sharp { bg_top, bg_bot, gc0, gc1, gc2, p: pp, rail_rgb, h0, h1 } => eval_sharp(ui_v2r(p.rect), bg_top, bg_bot, gc0, gc1, gc2, pp, rail_rgb, h0, h1, q),
+                    UiPrimBody.Disc { col: dc, p: pp } => disc(pp.xy, pp.z, dc, q),
+                    UiPrimBody.RingDisc { ring_col, disc_col, p: pp, center } => over(ring(center.xy, pp.x, pp.y, ring_col, q), disc(center.xy, pp.z, disc_col, q)),
+                    UiPrimBody.Segment { col: sc, p: pp, ends } => eval_segment(ends.xy, ends.zw, pp.x, pp.y, sc, q),
+                    UiPrimBody.Chevron { col: cc, p: pp, dir } => ui_draw_soft_chevron(pp.xy, pp.z, pp.w, dir, cc, q),
+                    UiPrimBody.IconGlyph { col: ic, p: pp, slot } => sample_icon_atlas(icon_atlas, slot, pp.xy, pp.z, ic, q),
+                    UiPrimBody.IconBtn { r, ink, bg: bbg, bd, p: pp, strip, slot, badge } => eval_icon_btn(icon_atlas, ui_v2r(r), ink, bbg, bd, pp, strip, slot, badge, q),
+                    UiPrimBody.TabItem { r, ink, bg: bbg, accent, p: pp, glyph, active } => eval_tab_item(icon_atlas, ui_v2r(r), ink, bbg, accent, pp.x, glyph, active, q),
+                    UiPrimBody.TextInline { col: tc2, p: pp, t0, t1, slot, len } => eval_text_inline(font_atlas, labels, slot, len, pp.xy, pp.z, t0, t1, tc2, q),
+                    UiPrimBody.Preview { bd, out_kind, thumb_slot } => draw_type_preview_kind(type_atlas, out_kind, thumb_slot, thumbs, ui_v2r(p.rect), bd, q),
+                    UiPrimBody.Sash { span, p: pp, state, flags } => ui_draw_feathered_sash(ui_v2r(span), pp.x, (flags % 2) != 0, (flags / 2) != 0, th.sash_base, th.sash_inner, th.accent.rgb, th.accent2.rgb, th.ink.rgb, pp.y, (state % 2) != 0, (state / 2) != 0, pp.z, q),
+                    UiPrimBody.Scrollbar { track, p: pp, state, horiz } => {
+                        let hov = (state % 2) != 0;
+                        let drag = (state / 2) != 0;
+                        if horiz != 0 {
+                            ui_draw_scrollbar_h_right(ui_v2r(track), pp.x, pp.y, pp.z, true, hov, drag, th.border_rgb, th.accent.rgb, th.accent2.rgb, th.ink.rgb, pp.w, q)
+                        } else {
+                            ui_draw_scrollbar_v(ui_v2r(track), pp.x, pp.y, pp.z, true, hov, drag, th.border_rgb, th.accent.rgb, th.accent2.rgb, th.ink.rgb, pp.w, q)
+                        }
+                    },
+                    UiPrimBody.ColorSwatch { rgba, bd, p: pp, is_rgba } => eval_color_swatch(ui_v2r(p.rect), rgba, bd, pp.x, is_rgba, q),
+                    UiPrimBody.ColorWheel { card, rgba, hsv_s, p: pp, flags, zone } => eval_color_wheel(ui_v2r(card), rgba, hsv_s, pp, flags, zone, th, q),
+                    UiPrimBody.ColorSliders { card, rgba, hsv_s, p: pp, flags, zone } => eval_color_sliders(font_atlas, ui_v2r(card), rgba, hsv_s, pp, flags, zone, th, q),
+                    UiPrimBody.Custom { v0, v1, v2, v3, v4, p: pp, iv0, iv1, a0, a1 } => match iv1.x {
+                        1 => eval_theme_orb(ui_v2r(v0), v1, v2, v3, v4, pp, iv0, a0, q),
+                        2 => eval_opacity_ctl(ui_v2r(v0), v1, v2, pp, a0, a1, th, q),
+                        3 => eval_text_wrap(font_atlas, proto_log, proto_tx, reply, ui_v2r(p.rect), a0, a1, pp, v0, v1, v2, v3, q),
+                        4 => eval_deck(font_atlas, icon_atlas, swatches, ui_v2r(p.rect), pp, a0, a1, th, q),
+                        5 => eval_pie(pp, a0, a1, u, th, q),
+                        6 => eval_probe(world, ui_v2r(p.rect), ui_v2r(v0), pp, th, q),
+                        _ => clear()
+                    }
+                };
+                ui_px = over(ui_px, col);
+            }
+        }
+        return vec4(onto(base_rgb, ui_px), 1.0);
+    }
+}

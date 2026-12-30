@@ -36,19 +36,23 @@ O(1) Picking & State Machine (kernels/state_pick.ent + kernels/state_helpers.ent
 O(N+E) GPU Physics & Scatter-Raster (kernels/nebula_layout.ent + kernels/nebula_raster.ent)
   │  64x64 Barnes-Hut spatial hash  ·  parallel Bezier edges  ·  half-res 32-bit atomic pick buffer
   ▼
-O(1)-Per-Pixel GPU Master Compositor (kernels/view.ent + kernels/cards_view.ent + kernels/nebula_view.ent)
+Pure-JIT `Rows<UiPrim>` Command Stream (kernels/emit_{chrome,pane_a,pane_b,cards,proto,overlay}.ent)
+  │  all UI authoring runs on JIT (`domain = 64`, `0 ms` WebGPU compile) -> 512 prims -> 32x32 `Grid<UiTileBin>`
+  ▼
+Single-Pass GPU Tile UI Compositor (kernels/view_tile.ent + optional awake-gated kernels/view_nebula.ent)
 ```
 
 ### Module Map
 
 | Layer | Files | Responsibility |
 | --- | --- | --- |
-| **Reusable UI-ECS Package** | [`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg) | `UiWidget`, `UiCard`, `UiDockSpec -> UiWorkspace`, unified V/H scrollbar solvers, sharp box / feathered sash / chevron / gradient scrollbar SDFs |
+| **Reusable UI-ECS Package** | [`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg) | `UiWidget`, `UiCard`, `UiDockSpec -> UiWorkspace`, `UiPrim` + `UiTileBin` 32x32 tile-binner (`draw.ent`), unified V/H scrollbar solvers, sharp box / feathered sash / chevron / gradient scrollbar SDFs |
 | **Data & Workspace** | `kernels/types.ent`, `kernels/layout.ent`, `kernels/graph_meta.ent` | Pure Host ABI schemas, `UiState`, Studio workspace adapter, pure-`.ent` auto-grouping & 7-type classification |
 | **UI-ECS Emitters** | `kernels/ui_ecs.ent`, `kernels/ui_cards_ecs.ent` | 51 Chrome & scrollbar entities (`Rows<UiWidget>`) & 64 tab-multiplexed dynamic card/row/port/chip/timeline entities (`Rows<UiCard>`) |
+| **Pure-JIT Prim Emitters** | `kernels/emit_chrome.ent`, `kernels/emit_pane_a.ent`, `kernels/emit_pane_b.ent`, `kernels/emit_cards.ent`, `kernels/emit_proto.ent`, `kernels/emit_overlay.ent` | `domain = 64` JIT-resident `Rows<UiPrim>` emitters (`0 ms` WebGPU compile) for Chrome, `NODES`, `PARAMS`, `INSPECT`, `PROTO`, Pie Menu, `+ Add Node`, and Pixel Probe |
 | **Interaction & Protocol** | `kernels/state.ent`, `kernels/state_pick.ent`, `kernels/state_helpers.ent`, `kernels/command.ent` | O(1) GPU Z-buffer picking, laser wire-cutter, scroll/search/numeric sub-solvers, stage routing, Creation Protocol command emission |
-| **10K+ Node Nebula** | `kernels/nebula_layout.ent`, `kernels/nebula_raster.ent`, `kernels/nebula_view.ent`, `kernels/nebula_overlays.ent`, `kernels/galaxy.ent` | 5 layouts (`DAG`, `UPFLOW`, `NEBULA`, `RADIAL`, `GRID`), spatial-hash physics, scatter-rasterizer, Galaxy LOD, `+ Add Node` picker, Group Focus Spotlight |
-| **Compositor & Widgets** | `kernels/view.ent`, `kernels/cards_view.ent`, `kernels/proto_view.ent`, `kernels/color_wheel.ent`, `kernels/workbench.ent`, `kernels/type_preview.ent`, `kernels/pie_menu.ent`, `kernels/glass.ent`, `kernels/icons.ent`, `kernels/theme.ent`, `kernels/font.ent` | Master GPU compositor, frosted backdrop blur, live `PROTO` Creation Protocol Console & Wire Inspector, HSV/RGBA Color Wheel & live-gradient sliders, `@palette`/`@toolbox`/`Enum` decks, universal data-type previews, radial Pie Menu, 16× supersampled TrueType atlas |
+| **10K+ Node Nebula** | `kernels/nebula_layout.ent`, `kernels/nebula_raster.ent`, `kernels/nebula_view.ent`, `kernels/view_nebula.ent`, `kernels/galaxy.ent` | 5 layouts (`DAG`, `UPFLOW`, `NEBULA`, `RADIAL`, `GRID`), spatial-hash physics, scatter-rasterizer, awake-gated `neb_layer`, Galaxy LOD |
+| **Tile Compositor & Atlases** | `kernels/view_tile.ent`, `kernels/icon_atlas.ent`, `kernels/type_preview.ent`, `kernels/color_wheel.ent`, `kernels/workbench.ent`, `kernels/pie_menu.ent`, `kernels/glass.ent`, `kernels/theme.ent`, `kernels/font.ent` | Single-pass 32x32 GPU tile compositor (`studio.view@1`), frosted backdrop blur, Frame-0 baked icon/type/16× TrueType atlases, HSV/RGBA Color Wheel & live-gradient sliders, `@palette`/`@toolbox`/`Enum` decks, radial Pie Menu |
 
 ---
 
