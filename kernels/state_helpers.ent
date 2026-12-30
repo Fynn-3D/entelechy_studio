@@ -9,13 +9,9 @@ use "types.ent";
 use "layout.ent";
 use "pie_menu.ent";
 
-fn snap_node_param_value(np: NodeParamRow, t: Float) -> Float {
-    let raw = mix(np.min, np.max, saturate(t));
-    return if np.kind == 1 { round(raw) } else { round(raw * 1000.0) * 0.001 };
-}
-
 fn snap_param_value(p: ParamRow, t: Float) -> Float {
-    let raw = mix(p.min, p.max, saturate(t));
+    let rng = param_ui_range(p);
+    let raw = mix(rng.x, rng.y, saturate(t));
     return if p.kind == 1 { round(raw) } else { round(raw * 1000.0) * 0.001 };
 }
 
@@ -118,7 +114,6 @@ struct NumEditStep {
 fn step_num_edit(
     prev_u: UiState,
     params: Rows<ParamRow>,
-    nparams: Rows<NodeParamRow>,
     p_count: Int,
     np_count: Int,
     dbl_edit_param: Bool,
@@ -139,16 +134,19 @@ fn step_num_edit(
     let commit = prev_u.num_edit_kind != 0 && press_enter && !cancel;
     let parsed = if commit { parse_num12(prev_u.num_edit_buf, prev_u.num_edit_len) } else { vec2(0.0, 0.0) };
     let valid = commit && parsed.x > 0.5;
+    let np_end = min(size(params), p_count + np_count);
     let c_param = valid && prev_u.num_edit_kind == 1 && prev_u.num_edit_idx >= 0 && prev_u.num_edit_idx < p_count;
-    let c_np = valid && prev_u.num_edit_kind == 2 && prev_u.num_edit_idx >= 0 && prev_u.num_edit_idx < np_count;
+    let c_np = valid && prev_u.num_edit_kind == 2 && prev_u.num_edit_idx >= p_count && prev_u.num_edit_idx < np_end;
     let p_val = if c_param {
         let r = at(params, prev_u.num_edit_idx);
-        let c = clamp(parsed.y, r.min, r.max);
+        let rng = param_ui_range(r);
+        let c = clamp(parsed.y, rng.x, rng.y);
         if r.kind == 1 { round(c) } else { c }
     } else { 0.0 };
     let np_val = if c_np {
-        let r = at(nparams, prev_u.num_edit_idx);
-        let c = clamp(parsed.y, r.min, r.max);
+        let r = at(params, prev_u.num_edit_idx);
+        let rng = param_ui_range(r);
+        let c = clamp(parsed.y, rng.x, rng.y);
         if r.kind == 1 { round(c) } else { c }
     } else { 0.0 };
 

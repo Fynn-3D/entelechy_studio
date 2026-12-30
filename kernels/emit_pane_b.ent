@@ -22,7 +22,6 @@ kernel studio.emit_pane_b@1 {
     input nodes: Rows<NodeRow>;
     input timings: Rows<TimingRow>;
     input ports: Rows<PortRow>;
-    input nparams: Rows<NodeParamRow>;
     input proto_log: Rows<ProtoLogRow>;
     input proto_tx: Rows<Int>;
     input reply: Rows<Int>;
@@ -156,16 +155,17 @@ kernel studio.emit_pane_b@1 {
 
         // Slots 18..129: Up to 16 Local Node Params (`cards[0..15]` x 7)
         if slot >= 18 && slot <= 129 {
-            let np_count = max(0, min(st.node_param_count, size(nparams)));
+            let p_count = max(0, min(st.param_count, size(params)));
+            let np_end = min(size(params), p_count + max(0, st.node_param_count));
             let ci = (slot - 18) / 7;
             let sub = (slot - 18) % 7;
             let nc = at(cards, ci);
             if !nc.valid || !nc.visible { return up_empty(); }
             let np_idx = nc.target_idx;
-            if np_idx < 0 || np_idx >= np_count { return up_empty(); }
+            if np_idx < p_count || np_idx >= np_end { return up_empty(); }
             let is_c = (nc.flags % 2) != 0;
             let single_c = (nc.flags / 4) % 2 != 0;
-            return emit_node_param_sub(sub, at(nparams, np_idx), np_idx, is_c, single_c, uc_v2r(nc.rect), body_clip, u, th, s);
+            return emit_node_param_sub(sub, at(params, np_idx), np_idx, is_c, single_c, uc_v2r(nc.rect), body_clip, u, th, s);
         }
 
         // Slots 130..189: Up to 12 Input Ports (`cards[20..31]` x 5: card, dot, name, type_name, unwire X)

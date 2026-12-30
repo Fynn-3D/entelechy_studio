@@ -16,26 +16,6 @@ fn cw_lower(ch: Int) -> Int {
     return if ch >= 65 && ch <= 90 { ch + 32 } else { ch };
 }
 
-fn cw_contains16(s: [Int; 16], pat: [Int; 6], plen: Int) -> Bool {
-    let hit = loop 16 with ok = 0 {
-        if ok != 0 {
-            1
-        } else {
-            let st = index();
-            if st + plen > 16 || s[st] == 0 {
-                0
-            } else {
-                let bad = loop 6 with b = 0 {
-                    let j = index();
-                    if j >= plen { b } else if cw_lower(s[clamp(st + j, 0, 15)]) != pat[j] { b + 1 } else { b }
-                };
-                if bad == 0 { 1 } else { 0 }
-            }
-        }
-    };
-    return hit != 0;
-}
-
 fn cw_contains24(s: [Int; 24], pat: [Int; 6], plen: Int) -> Bool {
     let hit = loop 24 with ok = 0 {
         if ok != 0 {
@@ -69,18 +49,6 @@ fn is_color_param_row(p: ParamRow) -> Bool {
         || cw_contains24(p.name, [97, 108, 98, 101, 100, 111], 6)     // "albedo"
         || cw_contains24(p.name, [102, 105, 108, 108, 0, 0], 4)       // "fill"
         || cw_contains24(p.name, [105, 110, 107, 0, 0, 0], 3);        // "ink"
-}
-
-fn is_color_node_param_row(np: NodeParamRow) -> Bool {
-    if np.widget == 3 { return true; }
-    if np.kind != 4 && np.kind != 5 { return false; }
-    return cw_contains16(np.name, [99, 111, 108, 111, 114, 0], 5)     // "color"
-        || cw_contains16(np.name, [99, 111, 108, 111, 117, 114], 6)   // "colour"
-        || cw_contains16(np.name, [116, 105, 110, 116, 0, 0], 4)      // "tint"
-        || cw_contains16(np.name, [114, 103, 98, 97, 0, 0], 4)        // "rgba"
-        || cw_contains16(np.name, [97, 108, 98, 101, 100, 111], 6)    // "albedo"
-        || cw_contains16(np.name, [102, 105, 108, 108, 0, 0], 4)      // "fill"
-        || cw_contains16(np.name, [105, 110, 107, 0, 0, 0], 3);       // "ink"
 }
 
 /// Exact HSV (`h in [0,1), s in [0,1], v in [0,1]`) to linear/sRGB `[0,1]^3`.

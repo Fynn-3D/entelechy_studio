@@ -138,7 +138,7 @@ kernel studio.emit_overlay@1 {
                 let ty = rect_middle(cr).y - ch_c * 0.5;
                 if cc.target_idx == 0 { return up_text_slot(vec2(cr.lo.x + 5.0 * k, ty), ch_c, 46, 3, m4, if act { th.ink } else { th.dim }); }
                 if cc.aux_idx >= 0 && cc.aux_idx < k_count {
-                    return up_text_packed(vec2(cr.lo.x + 4.0 * k, ty), ch_c, 5, up_pack_arr12(at(kernels, cc.aux_idx).category), ivec4(0, 0, 0, 0), m4, if act { th.ink } else { th.dim });
+                    return up_text_packed(vec2(cr.lo.x + 4.0 * k, ty), ch_c, 5, up_pack_arr12(kernel_display_cat(at(kernels, cc.aux_idx))), ivec4(0, 0, 0, 0), m4, if act { th.ink } else { th.dim });
                 }
                 return up_empty();
             }

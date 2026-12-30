@@ -71,7 +71,6 @@ kernel studio.state_step@1 {
     input edges: Rows<EdgeRow>;
     input ports: Rows<PortRow>;
     input kernels: Rows<KernelRow>;
-    input nparams: Rows<NodeParamRow>;
     input swatches: Rows<SwatchRow>;
     input proto_log: Rows<ProtoLogRow>;
     input poses: Rows<NodePose>;
@@ -125,7 +124,8 @@ kernel studio.state_step@1 {
         let e_count = max(0, min(st.edge_count, size(edges)));
         let port_count = max(0, min(min(st.port_count, size(ports)), max_nebula_ports()));
         let k_count = max(0, min(st.kernel_count, size(kernels)));
-        let np_count = max(0, min(st.node_param_count, size(nparams)));
+        let np_count = max(0, min(st.node_param_count, max(0, size(params) - p_count)));
+        let np_end = p_count + np_count;
         let sw_count = max(0, min(st.swatch_count, size(swatches)));
         let g_count = if n_count > 0 { clamp(at(nodes, 0).group_count, 0, 32) } else { 0 };
 
@@ -271,7 +271,7 @@ kernel studio.state_step@1 {
             max(0.0, at(cards, 0).total_h - rect_size(pb_area).y)
         } else if next_selected >= 0 && next_selected < n_count {
             let sel_ex = inspect_thumb_extra_h(at(nodes, next_selected), UiState { ..prev_u, thumbs_enabled: next_thumbs_enabled }, s);
-            max(0.0, 132.0 * k + sel_ex + total_node_params_height(nparams, np_count, next_selected, prev_u, s) + 12.0 * 26.0 * k - rect_size(pb_area).y)
+            max(0.0, 132.0 * k + sel_ex + total_node_params_height(params, p_count, np_count, next_selected, prev_u, s) + 12.0 * 26.0 * k - rect_size(pb_area).y)
         } else { 0.0 };
 
         let rx_vh_s = max(16.0 * k, rect_size(proto_rx_rect(pb_area, s)).y - 20.0 * k);
@@ -381,9 +381,10 @@ kernel studio.state_step@1 {
         let pc_next_rgba = if pc_idx >= 0 { cw_eval_drag_rgba(pc_card, pc_zone, pc_next_hsv, pc_base_rgba, pc_row.kind == 5, k_shift && keep_p_color, s, q) } else { prev_u.drag_rgba };
         let p_edit_color = click_p_color || (keep_p_color && length(pc_next_rgba - prev_u.drag_rgba) > 0.004);
 
+        let cp_rng = param_ui_range(cp);
         let cp_deck_total = if cp.widget == 1 { max(1, count_swatches_for_param(swatches, sw_count, 0, hi)) }
             else if cp.widget == 2 { max(1, count_swatches_for_param(swatches, sw_count, 1, hi)) }
-            else { max(2, int(round(cp.max - cp.min)) + 1) };
+            else { max(2, int(round(cp_rng.y - cp_rng.x)) + 1) };
         let cp_deck_slot = if cp_is_deck { deck_hit_slot(param_deck_rect(cp_card, s), cp_deck_total, q) } else { -1 };
         let click_deck = cp_is_deck && cp_deck_slot >= 0;
         let click_bool = click_param && cp.valid && cp.kind == 2;
@@ -396,18 +397,18 @@ kernel studio.state_step@1 {
         let slider_idx = if click_slider { hi } else if keep_slider { prev_u.drag_index } else { -1 };
         let slider_p = if click_slider { cp } else { dp };
         let slider_tr = param_slider_rect(if slider_idx >= 0 { uc_find_rect(cards, 0, 32, slider_idx, pb_area) } else { pb_area }, s);
-        let raw_slider_val = if click_deck { cp.min + float(cp_deck_slot) }
+        let raw_slider_val = if click_deck { cp_rng.x + float(cp_deck_slot) }
             else if slider_idx >= 0 { snap_param_value(slider_p, (q.x - slider_tr.lo.x) / max(1.0, slider_tr.hi.x - slider_tr.lo.x)) }
             else { prev_u.drag_value };
         let slider_val = if keep_slider && k_shift && slider_p.kind == 0 { round(mix(prev_u.drag_value, raw_slider_val, 0.14) * 1000.0) * 0.001 } else { raw_slider_val };
         let slider_moved = keep_slider && abs(slider_val - prev_u.drag_value) > 0.0005;
 
-        // `INSPECT` node-local params & HSV+RGBA color wheel (reading exact ECS `cards[0..19]`)
-        let click_np = ui_clicked && hk == 58 && hi >= 0 && hi < np_count;
-        let cnp = if click_np { at(nparams, hi) } else { at(nparams, 0) };
+        // `INSPECT` node-local params & HSV+RGBA color wheel (unified in `params[p_count..np_end]`, ECS `cards[0..19]`)
+        let click_np = ui_clicked && hk == 58 && hi >= p_count && hi < np_end;
+        let cnp = if click_np { at(params, hi) } else { at(params, 0) };
         let cnp_card = if click_np { uc_find_rect(cards, 0, 20, hi, pb_area) } else { pb_area };
         let np_single_c = (at(cards, 0).flags / 4) % 2 != 0;
-        let cnp_is_color = click_np && cnp.valid && is_color_node_param_row(cnp);
+        let cnp_is_color = click_np && cnp.valid && is_color_param_row(cnp);
         let cnp_open = cnp_is_color && cw_is_open(prev_u, 2, hi, np_single_c);
         let cnp_hit_mode = cnp_open && contains(cw_mode_btn_rect(cnp_card, s), q);
         let cnp_hit_hdr = cnp_is_color && !cnp_hit_mode && q.y < cnp_card.lo.y + cw_header_h(cnp_open, s);
@@ -416,19 +417,19 @@ kernel studio.state_step@1 {
         let dbl_edit_np = is_dbl_click && click_np && cnp.valid && !cnp_is_color && (cnp.kind == 0 || cnp.kind == 1);
         let cnp_is_scalar = click_np && cnp.valid && !cnp_is_color && !dbl_edit_np && (cnp.kind == 0 || cnp.kind == 1);
 
-        let ne = step_num_edit(prev_u, params, nparams, p_count, np_count, dbl_edit_param, dbl_edit_np, hi, ui_clicked, open_pie_rmb || open_pie_tab, press_esc_key, press_enter_key, press_bs_key, ty0, ty1, ty2);
+        let ne = step_num_edit(prev_u, params, p_count, np_count, dbl_edit_param, dbl_edit_np, hi, ui_clicked, open_pie_rmb || open_pie_tab, press_esc_key, press_enter_key, press_bs_key, ty0, ty1, ty2);
         let click_np_color_slider = cnp_open && cnp_zone >= 0;
         let click_np_slider = cnp_is_scalar || click_np_color_slider;
 
-        let cont_np = !clicked && down && prev_u.drag_mode == 9 && prev_u.drag_index >= 0 && prev_u.drag_index < np_count;
-        let dnp = if cont_np { at(nparams, prev_u.drag_index) } else { at(nparams, 0) };
+        let cont_np = !clicked && down && prev_u.drag_mode == 9 && prev_u.drag_index >= p_count && prev_u.drag_index < np_end;
+        let dnp = if cont_np { at(params, prev_u.drag_index) } else { at(params, 0) };
         let keep_np = cont_np && dnp.valid;
         let np_active_idx = if click_np_slider { hi } else if keep_np { prev_u.drag_index } else { -1 };
         let np_active = if click_np_slider { cnp } else { dnp };
         let np_active_chan = if click_np_slider { cnp_zone } else { prev_u.drag_chan };
-        let np_is_rgb = np_active_idx >= 0 && is_color_node_param_row(np_active);
+        let np_is_rgb = np_active_idx >= 0 && is_color_param_row(np_active);
         let np_t = saturate((q.x - (pb_area.lo.x + 10.0 * k)) / max(1.0, (pb_area.hi.x - 10.0 * k) - (pb_area.lo.x + 10.0 * k)));
-        let np_scalar_val = if np_active_idx >= 0 && !np_is_rgb { snap_node_param_value(np_active, np_t) } else { prev_u.drag_value };
+        let np_scalar_val = if np_active_idx >= 0 && !np_is_rgb { snap_param_value(np_active, np_t) } else { prev_u.drag_value };
         let np_card_live = if np_is_rgb { uc_find_rect(cards, 0, 20, np_active_idx, pb_area) } else { pb_area };
         let np_owner = if np_is_rgb { 20000 + np_active_idx } else { -1 };
         let np_base_rgba = if click_np_color_slider { vec4(cnp.x, cnp.y, cnp.z, if cnp.kind == 5 { cnp.w } else { 1.0 }) } else { prev_u.drag_rgba };
@@ -538,9 +539,9 @@ kernel studio.state_step@1 {
         let np_edit_scalar = cnp_is_bool || cnp_is_scalar || (np_moved && !np_is_rgb);
         let np_edit_rgb = click_np_color_slider || (np_moved && np_is_rgb);
         let np_target = if click_np { hi } else { prev_u.drag_index };
-        let np_trow = if np_target >= 0 && np_target < np_count { at(nparams, np_target) } else { at(nparams, 0) };
+        let np_trow = if np_target >= p_count && np_target < np_end { at(params, np_target) } else { at(params, 0) };
         let ne_p_row = if ne.commit_param { at(params, prev_u.num_edit_idx) } else { at(params, 0) };
-        let ne_np_row = if ne.commit_np { at(nparams, prev_u.num_edit_idx) } else { at(nparams, 0) };
+        let ne_np_row = if ne.commit_np { at(params, prev_u.num_edit_idx) } else { at(params, 0) };
         let np_uses_scene_param = np_edit_scalar && np_trow.valid && np_trow.scene_param >= 0 && np_trow.scene_param < p_count;
         let np_color_uses_scene_param = np_edit_rgb && np_trow.valid && np_trow.scene_param >= 0 && np_trow.scene_param < p_count;
         let ne_np_uses_scene_param = ne.commit_np && ne_np_row.valid && ne_np_row.scene_param >= 0 && ne_np_row.scene_param < p_count;

@@ -11,8 +11,7 @@
     "out_type": "Rows<Camera>",
     "is_stateful": true,
     "is_output": false,
-    "thumb_slot": -1,
-    "ms": 0.04
+    "thumb_slot": -1
   },
   {
     "index": 1,
@@ -26,8 +25,7 @@
     "out_type": "Rows<Body>",
     "is_stateful": true,
     "is_output": false,
-    "thumb_slot": -1,
-    "ms": 0.35
+    "thumb_slot": -1
   },
   {
     "index": 2,
@@ -41,8 +39,7 @@
     "out_type": "Image",
     "is_stateful": false,
     "is_output": false,
-    "thumb_slot": 0,
-    "ms": 0.52
+    "thumb_slot": 0
   },
   {
     "index": 3,
@@ -56,8 +53,7 @@
     "out_type": "Image",
     "is_stateful": false,
     "is_output": false,
-    "thumb_slot": 1,
-    "ms": 0.61
+    "thumb_slot": 1
   },
   {
     "index": 4,
@@ -71,8 +67,7 @@
     "out_type": "Image",
     "is_stateful": false,
     "is_output": false,
-    "thumb_slot": 2,
-    "ms": 0.18
+    "thumb_slot": 2
   },
   {
     "index": 5,
@@ -86,7 +81,6 @@
     "out_type": "Image",
     "is_stateful": false,
     "is_output": true,
-    "thumb_slot": 3,
-    "ms": 0.10
+    "thumb_slot": 3
   }
 ]

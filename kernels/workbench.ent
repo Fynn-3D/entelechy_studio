@@ -28,13 +28,14 @@ fn distinct_kernel_cat(kernels: Rows<KernelRow>, k_count: Int, target_slot: Int)
     let found = loop lim with slots = ivec4(-1, -1, -1, -1) {
         let ki = index();
         let kr = at(kernels, ki);
-        if !kr.valid || kr.category[0] == 0 {
+        let kc = kernel_display_cat(kr);
+        if !kr.valid || kc[0] == 0 {
             slots
         } else {
-            let dup0 = slots.x >= 0 && cat12_eq(at(kernels, slots.x).category, kr.category);
-            let dup1 = slots.y >= 0 && cat12_eq(at(kernels, slots.y).category, kr.category);
-            let dup2 = slots.z >= 0 && cat12_eq(at(kernels, slots.z).category, kr.category);
-            let dup3 = slots.w >= 0 && cat12_eq(at(kernels, slots.w).category, kr.category);
+            let dup0 = slots.x >= 0 && cat12_eq(kernel_display_cat(at(kernels, slots.x)), kc);
+            let dup1 = slots.y >= 0 && cat12_eq(kernel_display_cat(at(kernels, slots.y)), kc);
+            let dup2 = slots.z >= 0 && cat12_eq(kernel_display_cat(at(kernels, slots.z)), kc);
+            let dup3 = slots.w >= 0 && cat12_eq(kernel_display_cat(at(kernels, slots.w)), kc);
             if dup0 || dup1 || dup2 || dup3 {
                 slots
             } else if slots.x < 0 {
@@ -57,11 +58,12 @@ fn distinct_kernel_cat(kernels: Rows<KernelRow>, k_count: Int, target_slot: Int)
             } else {
                 let ki = index();
                 let kr = at(kernels, ki);
-                if kr.valid && kr.category[0] != 0
-                    && !cat12_eq(at(kernels, found.x).category, kr.category)
-                    && !cat12_eq(at(kernels, found.y).category, kr.category)
-                    && !cat12_eq(at(kernels, found.z).category, kr.category)
-                    && !cat12_eq(at(kernels, found.w).category, kr.category)
+                let kc = kernel_display_cat(kr);
+                if kr.valid && kc[0] != 0
+                    && !cat12_eq(kernel_display_cat(at(kernels, found.x)), kc)
+                    && !cat12_eq(kernel_display_cat(at(kernels, found.y)), kc)
+                    && !cat12_eq(kernel_display_cat(at(kernels, found.z)), kc)
+                    && !cat12_eq(kernel_display_cat(at(kernels, found.w)), kc)
                 { ki } else { -1 }
             }
         }
@@ -74,7 +76,7 @@ fn distinct_kernel_cat(kernels: Rows<KernelRow>, k_count: Int, target_slot: Int)
         4 => found.w,
         _ => s4
     };
-    return if chosen >= 0 { at(kernels, chosen).category } else { empty };
+    return if chosen >= 0 { kernel_display_cat(at(kernels, chosen)) } else { empty };
 }
 
 /// Case-insensitive substring match of `q[0..qlen]` inside `hay[0..24]`.
@@ -116,7 +118,7 @@ fn kernel_matches_filter(
     if !kr.valid { return false; }
     if u.add_cat > 0 {
         let want = distinct_kernel_cat(kernels, k_count, u.add_cat);
-        if want[0] == 0 || !cat12_eq(kr.category, want) { return false; }
+        if want[0] == 0 || !cat12_eq(kernel_display_cat(kr), want) { return false; }
     }
     return contains_query24(kr.id, u.add_query, u.add_qlen);
 }
@@ -237,19 +239,19 @@ fn total_params_height(params: Rows<ParamRow>, p_count: Int, u: UiState, s: Floa
     };
 }
 
-/// Counts how many RGB/RGBA color `NodeParamRow`s belong to `node_idx`.
-fn count_node_color_params_of(nparams: Rows<NodeParamRow>, np_count: Int, node_idx: Int) -> Int {
-    let lim = min(max(0, np_count), 256);
+/// Counts how many RGB/RGBA color node-local `ParamRow`s belong to `node_idx`.
+fn count_node_color_params_of(params: Rows<ParamRow>, p_count: Int, np_count: Int, node_idx: Int) -> Int {
+    let lim = min(max(0, np_count), min(256, max(0, size(params) - p_count)));
     if node_idx < 0 || lim <= 0 { return 0; }
     return loop lim with cnt = 0 {
-        let np = at(nparams, index());
-        if np.valid && np.node == node_idx && is_color_node_param_row(np) { cnt + 1 } else { cnt }
+        let np = at(params, p_count + index());
+        if np.valid && np.node == node_idx && is_color_param_row(np) { cnt + 1 } else { cnt }
     };
 }
 
-fn node_param_card_height(np: NodeParamRow, np_idx: Int, single_color: Bool, u: UiState, s: Float) -> Float {
+fn node_param_card_height(np: ParamRow, np_idx: Int, single_color: Bool, u: UiState, s: Float) -> Float {
     let k = ui_scale(s);
-    if is_color_node_param_row(np) {
+    if is_color_param_row(np) {
         let open = cw_is_open(u, 2, np_idx, single_color);
         return cw_card_height(np.kind == 5, open, u.color_sliders_mode, s);
     }
@@ -257,25 +259,25 @@ fn node_param_card_height(np: NodeParamRow, np_idx: Int, single_color: Bool, u: 
     return 44.0 * k;
 }
 
-/// Counts how many `NodeParamRow`s belong to `node_idx`.
-fn count_node_params_of(nparams: Rows<NodeParamRow>, np_count: Int, node_idx: Int) -> Int {
-    let lim = min(max(0, np_count), 256);
+/// Counts how many node-local `ParamRow`s belong to `node_idx`.
+fn count_node_params_of(params: Rows<ParamRow>, p_count: Int, np_count: Int, node_idx: Int) -> Int {
+    let lim = min(max(0, np_count), min(256, max(0, size(params) - p_count)));
     if node_idx < 0 || lim <= 0 { return 0; }
     return loop lim with cnt = 0 {
-        let np = at(nparams, index());
+        let np = at(params, p_count + index());
         if np.valid && np.node == node_idx { cnt + 1 } else { cnt }
     };
 }
 
 /// Total vertical pixel height of all node-local param cards for `node_idx` (to place Input Ports cleanly below).
-fn total_node_params_height(nparams: Rows<NodeParamRow>, np_count: Int, node_idx: Int, u: UiState, s: Float) -> Float {
-    let lim = min(max(0, np_count), 256);
+fn total_node_params_height(params: Rows<ParamRow>, p_count: Int, np_count: Int, node_idx: Int, u: UiState, s: Float) -> Float {
+    let lim = min(max(0, np_count), min(256, max(0, size(params) - p_count)));
     let k = ui_scale(s);
     if node_idx < 0 || lim <= 0 { return 0.0; }
-    let single_c = count_node_color_params_of(nparams, lim, node_idx) == 1;
+    let single_c = count_node_color_params_of(params, p_count, lim, node_idx) == 1;
     return loop lim with h = 0.0 {
-        let idx = index();
-        let np = at(nparams, idx);
+        let idx = p_count + index();
+        let np = at(params, idx);
         if np.valid && np.node == node_idx { h + node_param_card_height(np, idx, single_c, u, s) + 5.0 * k } else { h }
     };
 }

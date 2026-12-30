@@ -240,7 +240,6 @@ kernel studio.command@1 {
     input nodes: Rows<RawNodeRow>;
     input ports: Rows<PortRow>;
     input kernels: Rows<KernelRow>;
-    input nparams: Rows<NodeParamRow>;
     input tpl_id: Rows<Int>;
     input tpl_pause: Rows<Int>;
     input tpl_reset: Rows<Int>;
@@ -469,17 +468,18 @@ kernel studio.command@1 {
 
             // Emit `@domain(...)` if declared, else valid fallback domain for 0-input generators.
             let has_dom = kr.domain_expr[0] != 0;
+            let out_img = kernel_out_is_image(kr);
             let l_dom = if has_dom {
                 9 + str_len32(kr.domain_expr) + 2
             } else if kr.inputs == 0 {
-                if kr.out_is_image { size(tpl_dom_img) } else { size(tpl_dom_row) }
+                if out_img { size(tpl_dom_img) } else { size(tpl_dom_row) }
             } else {
                 0
             };
             if c5 < l_dom {
                 return if has_dom {
                     domain_clause_char(kr.domain_expr, c5)
-                } else if kr.out_is_image {
+                } else if out_img {
                     at(tpl_dom_img, c5)
                 } else {
                     at(tpl_dom_row, c5)
@@ -495,8 +495,8 @@ kernel studio.command@1 {
         // 14 / 15: compose node-local parameter edit ->
         //   `,"op":"compose","edits":[{"node":"<id>","member":"<pname>","text":"<pname> = <val|vec3>;"}]}`
         if u.cmd_kind == 14 || u.cmd_kind == 15 {
-            if u.cmd_param < 0 || u.cmd_param >= size(nparams) { return 0; }
-            let np = at(nparams, u.cmd_param);
+            if u.cmd_param < 0 || u.cmd_param >= size(params) { return 0; }
+            let np = at(params, u.cmd_param);
             if !np.valid || np.node < 0 || np.node >= size(nodes) { return 0; }
             let nd = at(nodes, np.node);
 
@@ -509,14 +509,14 @@ kernel studio.command@1 {
             let l_ma = size(tpl_mem_a);
             if c2 < l_ma { return at(tpl_mem_a, c2); }
             let c3 = c2 - l_ma;
-            let l_pn = str_len16(np.name);
-            if c3 < l_pn { return np.name[clamp(c3, 0, 15)]; }
+            let l_pn = str_len24(np.name);
+            if c3 < l_pn { return np.name[clamp(c3, 0, 23)]; }
             let c4 = c3 - l_pn;
             let l_mt = size(tpl_mem_t);
             if c4 < l_mt { return at(tpl_mem_t, c4); }
             let c5 = c4 - l_mt;
             // `<pname> = <value>`
-            if c5 < l_pn { return np.name[clamp(c5, 0, 15)]; }
+            if c5 < l_pn { return np.name[clamp(c5, 0, 23)]; }
             let c6 = c5 - l_pn;
             if c6 == 0 { return 32; } // ' '
             if c6 == 1 { return 61; } // '='

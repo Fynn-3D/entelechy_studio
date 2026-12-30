@@ -42,7 +42,6 @@ input params: Rows<ParamRow> = "__world__/params.json";
 input timings: Rows<TimingRow> = "__world__/timings.json";
 input ports: Rows<PortRow> = "__world__/ports.json";
 input kernels: Rows<KernelRow> = "__world__/kernels.json";
-input nparams: Rows<NodeParamRow> = "__world__/node_params.json";
 input swatches: Rows<SwatchRow> = "__world__/swatches.json";
 input proto_log: Rows<ProtoLogRow> = "__world__/proto_log.json";
 input thumbs: Image = "__world__/thumbs.png";
@@ -84,7 +83,6 @@ node ui_cards_pre: studio.ui_cards_emit@1 {
     nodes <- nodes.result;
     ports <- ports;
     kernels <- kernels;
-    nparams <- nparams;
     reply <- empty_proto.result;
     proto_log <- proto_log;
     domain = 64;
@@ -107,7 +105,6 @@ node ui_state: studio.state_step@1 {
     edges <- edges.result;
     ports <- ports;
     kernels <- kernels;
-    nparams <- nparams;
     swatches <- swatches;
     proto_log <- proto_log;
     poses <~ nebula.result from neb_init.result;
@@ -228,7 +225,6 @@ node ui_cards: studio.ui_cards_emit@1 {
     nodes <- nodes.result;
     ports <- ports;
     kernels <- kernels;
-    nparams <- nparams;
     reply <- empty_proto.result;
     proto_log <- proto_log;
     domain = 64;
@@ -274,7 +270,6 @@ node prims_b0: studio.emit_pane_b@1 {
     nodes <- nodes.result;
     timings <- timings;
     ports <- ports;
-    nparams <- nparams;
     proto_log <- proto_log;
     proto_tx <- empty_proto.result;
     reply <- empty_proto.result;
@@ -293,7 +288,6 @@ node prims_b1: studio.emit_pane_b@1 {
     nodes <- nodes.result;
     timings <- timings;
     ports <- ports;
-    nparams <- nparams;
     proto_log <- proto_log;
     proto_tx <- empty_proto.result;
     reply <- empty_proto.result;
@@ -312,7 +306,6 @@ node prims_b2: studio.emit_pane_b@1 {
     nodes <- nodes.result;
     timings <- timings;
     ports <- ports;
-    nparams <- nparams;
     proto_log <- proto_log;
     proto_tx <- empty_proto.result;
     reply <- empty_proto.result;

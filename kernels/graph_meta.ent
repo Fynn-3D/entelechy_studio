@@ -283,7 +283,7 @@ kernel studio.enrich_nodes@1 {
                 is_stateful: rn.is_stateful,
                 is_output: rn.is_output,
                 thumb_slot: rn.thumb_slot,
-                ms: rn.ms
+                ms: 0.0
             };
         }
 
@@ -332,7 +332,7 @@ kernel studio.enrich_nodes@1 {
             is_stateful: rn.is_stateful,
             is_output: rn.is_output,
             thumb_slot: rn.thumb_slot,
-            ms: rn.ms
+            ms: 0.0
         };
     }
 }

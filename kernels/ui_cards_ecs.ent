@@ -17,13 +17,14 @@ fn uc_distinct_cat_kernel_idx(kernels: Rows<KernelRow>, k_count: Int, target_slo
     let found = loop lim with slots = ivec4(-1, -1, -1, -1) {
         let ki = index();
         let kr = at(kernels, ki);
-        if !kr.valid || kr.category[0] == 0 {
+        let kc = kernel_display_cat(kr);
+        if !kr.valid || kc[0] == 0 {
             slots
         } else {
-            let dup0 = slots.x >= 0 && cat12_eq(at(kernels, slots.x).category, kr.category);
-            let dup1 = slots.y >= 0 && cat12_eq(at(kernels, slots.y).category, kr.category);
-            let dup2 = slots.z >= 0 && cat12_eq(at(kernels, slots.z).category, kr.category);
-            let dup3 = slots.w >= 0 && cat12_eq(at(kernels, slots.w).category, kr.category);
+            let dup0 = slots.x >= 0 && cat12_eq(kernel_display_cat(at(kernels, slots.x)), kc);
+            let dup1 = slots.y >= 0 && cat12_eq(kernel_display_cat(at(kernels, slots.y)), kc);
+            let dup2 = slots.z >= 0 && cat12_eq(kernel_display_cat(at(kernels, slots.z)), kc);
+            let dup3 = slots.w >= 0 && cat12_eq(kernel_display_cat(at(kernels, slots.w)), kc);
             if dup0 || dup1 || dup2 || dup3 {
                 slots
             } else if slots.x < 0 {
@@ -46,11 +47,12 @@ fn uc_distinct_cat_kernel_idx(kernels: Rows<KernelRow>, k_count: Int, target_slo
             } else {
                 let ki = index();
                 let kr = at(kernels, ki);
-                if kr.valid && kr.category[0] != 0
-                    && !cat12_eq(at(kernels, found.x).category, kr.category)
-                    && !cat12_eq(at(kernels, found.y).category, kr.category)
-                    && !cat12_eq(at(kernels, found.z).category, kr.category)
-                    && !cat12_eq(at(kernels, found.w).category, kr.category)
+                let kc = kernel_display_cat(kr);
+                if kr.valid && kc[0] != 0
+                    && !cat12_eq(kernel_display_cat(at(kernels, found.x)), kc)
+                    && !cat12_eq(kernel_display_cat(at(kernels, found.y)), kc)
+                    && !cat12_eq(kernel_display_cat(at(kernels, found.z)), kc)
+                    && !cat12_eq(kernel_display_cat(at(kernels, found.w)), kc)
                 { ki } else { -1 }
             }
         }
@@ -75,7 +77,6 @@ kernel studio.ui_cards_emit@1 {
     input nodes: Rows<NodeRow>;
     input ports: Rows<PortRow>;
     input kernels: Rows<KernelRow>;
-    input nparams: Rows<NodeParamRow>;
     input reply: Rows<Int>;
     input proto_log: Rows<ProtoLogRow>;
     output result: Rows<UiCard>;
@@ -95,7 +96,7 @@ kernel studio.ui_cards_emit@1 {
         }
         let port_count = max(0, min(min(st.port_count, size(ports)), max_nebula_ports()));
         let k_count = max(0, min(st.kernel_count, size(kernels)));
-        let np_count = max(0, min(st.node_param_count, size(nparams)));
+        let np_count = max(0, min(st.node_param_count, max(0, size(params) - p_count)));
 
         let auto_galaxy = n_count > 256 && raw_u.layout_epoch == 0 && raw_u.cam_zoom > 0.50;
         let u = UiState {
@@ -273,8 +274,8 @@ kernel studio.ui_cards_emit@1 {
             let sel = u.selected_node;
             let n = at(nodes, sel);
             let lim = min(np_count, 256);
-            let single_c = count_node_color_params_of(nparams, lim, sel) == 1;
-            let np_tot_h = total_node_params_height(nparams, lim, sel, u, s);
+            let single_c = count_node_color_params_of(params, p_count, lim, sel) == 1;
+            let np_tot_h = total_node_params_height(params, p_count, lim, sel, u, s);
             let ex_y = inspect_thumb_extra_h(n, u, s);
             let insp_tot_h = 132.0 * k + ex_y + np_tot_h + 12.0 * 26.0 * k;
             let scr = clamp(u.inspect_scroll, 0.0, max(0.0, insp_tot_h - rect_size(pb_area).y));
@@ -286,8 +287,8 @@ kernel studio.ui_cards_emit@1 {
                     if acc.z >= 0.0 {
                         acc
                     } else {
-                        let npi = index();
-                        let np = at(nparams, npi);
+                        let npi = p_count + index();
+                        let np = at(params, npi);
                         if !np.valid || np.node != sel {
                             acc
                         } else {
@@ -310,8 +311,8 @@ kernel studio.ui_cards_emit@1 {
                     };
                 }
                 let npi = int(res.z);
-                let np = at(nparams, npi);
-                let is_col = is_color_node_param_row(np);
+                let np = at(params, npi);
+                let is_col = is_color_param_row(np);
                 let is_open = is_col && cw_is_open(u, 2, npi, single_c);
                 let flags = (if is_col { 1 } else { 0 })
                     + (if is_open { 2 } else { 0 })

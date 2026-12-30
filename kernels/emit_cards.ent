@@ -170,16 +170,17 @@ fn emit_scene_param_sub(
         return up_rect(cr, clip, 0.0, th.accent, 0.0, clear());
     }
     // sub == 6: Deck (`@palette`, `@toolbox`, `@enum`) OR Slider track + knob
+    let rng = param_ui_range(p);
     if p.widget == 1 || p.widget == 2 || p.widget == 4 {
         let cnt = if p.widget == 1 { count_swatches_for_param(swatches, sw_count, 0, idx) }
             else if p.widget == 2 { count_swatches_for_param(swatches, sw_count, 1, idx) }
-            else { clamp(int(round(p.max - p.min)) + 1, 2, 8) };
+            else { clamp(int(round(rng.y - rng.x)) + 1, 2, 8) };
         if cnt > 0 {
-            return st_deck(param_deck_rect(card, s), clip, idx, p.widget, cnt, display_val, p.min, s);
+            return st_deck(param_deck_rect(card, s), clip, idx, p.widget, cnt, display_val, rng.x, s);
         }
     }
     let tr = param_slider_rect(card, s);
-    let frac = saturate((display_val - p.min) / max(0.0001, p.max - p.min));
+    let frac = saturate((display_val - rng.x) / max(0.0001, rng.y - rng.x));
     let kr = if active { 6.0 * k } else if hovered { 5.2 * k } else { 4.4 * k };
     return up_slider(tr, clip, 3.5 * k, frac, vec4(th.track_rgb, 0.90), th.accent, kr, th.ink, 1.4 * k, th.accent);
 }
@@ -187,7 +188,7 @@ fn emit_scene_param_sub(
 /// Emits sub-primitive `sub` (`0..6`) for a Node-Local Parameter card (`INSPECT` tab).
 fn emit_node_param_sub(
     sub: Int,
-    np: NodeParamRow,
+    np: ParamRow,
     np_idx: Int,
     is_color: Bool,
     single_c: Bool,
@@ -205,7 +206,7 @@ fn emit_node_param_sub(
         let rgba = if active { u.drag_rgba } else { vec4(np.x, np.y, np.z, if np.kind == 5 { np.w } else { 1.0 }) };
         let hsv = if active { u.color_hsv } else { cw_resolve_hsv(rgba.rgb, 20000 + np_idx, u) };
         return emit_color_card_sub(
-            sub, card, clip, up_pack_arr16(np.name), ivec4(0, 0, 0, 0),
+            sub, card, clip, up_pack_arr24_t0(np.name), up_pack_arr24_t1(np.name),
             rgba, hsv, np.kind == 5, open, np.scene_param >= 0, th.accent2,
             active, hovered, u, th, s
         );
@@ -228,7 +229,7 @@ fn emit_node_param_sub(
     }
     if sub == 2 {
         let nx = card.lo.x + (if np.scene_param >= 0 { 15.0 } else { 8.0 }) * k;
-        return up_text_packed(vec2(nx, ny), ch, 16, up_pack_arr16(np.name), ivec4(0, 0, 0, 0), clip, th.ink);
+        return up_text_packed(vec2(nx, ny), ch, 16, up_pack_arr24_t0(np.name), up_pack_arr24_t1(np.name), clip, th.ink);
     }
     if is_bool {
         let pill = Rect { lo: vec2(card.hi.x - 42.0 * k, card.lo.y + 7.0 * k), hi: vec2(card.hi.x - 8.0 * k, card.hi.y - 7.0 * k) };
@@ -265,7 +266,8 @@ fn emit_node_param_sub(
         let cx = card.hi.x - 67.0 * k + float(u.num_edit_len) * ttf_advance(ch) + 1.0 * k;
         return up_rect(Rect { lo: vec2(cx - 0.75 * k, ny), hi: vec2(cx + 0.75 * k, ny + ch) }, clip, 0.0, th.accent, 0.0, clear());
     }
+    let rng = param_ui_range(np);
     let tr = Rect { lo: vec2(card.lo.x + 10.0 * k, card.hi.y - 13.0 * k), hi: vec2(card.hi.x - 10.0 * k, card.hi.y - 7.0 * k) };
-    let frac = saturate((val - np.min) / max(0.0001, np.max - np.min));
+    let frac = saturate((val - rng.x) / max(0.0001, rng.y - rng.x));
     return up_slider(tr, clip, 3.0 * k, frac, vec4(th.track_rgb, 0.90), th.accent, if active { 5.2 * k } else { 3.8 * k }, th.ink, 0.0, clear());
 }
