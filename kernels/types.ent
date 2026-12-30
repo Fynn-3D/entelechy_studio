@@ -214,10 +214,14 @@ struct UiState {
     split_ratio: Float;
     split_collapsed: Int;
     pane_a_tab: Int;          // 0 = NEBULA, 1 = NODES
-    pane_b_tab: Int;          // 0 = PARAMS, 1 = INSPECT
+    pane_b_tab: Int;          // 0 = PARAMS, 1 = INSPECT, 2 = PROTO
     pane_a_scroll: Float;
     pane_b_scroll: Float;
     inspect_scroll: Float;
+    proto_scroll: Float;
+    proto_focus: Bool;
+    proto_buf: [Int; 64];
+    proto_len: Int;
 
     // Node Nebula & live Graph Editor state:
     //   layout_mode: 0 = DAG (L->R), 1 = NEBULA, 2 = RADIAL, 3 = GRID, 4 = UPFLOW (B->T)
@@ -319,7 +323,7 @@ struct UiState {
     hover_index: Int;
     hover_wid: Int;           // ECS hovered widget index in `Rows<UiWidget>` (`-1` if none)
 
-    // Creation Protocol JSON command emission (cmd_kind 0..19):
+    // Creation Protocol JSON command emission (cmd_kind 0..21):
     cmd_seq: Int;
     cmd_kind: Int;
     cmd_param: Int;

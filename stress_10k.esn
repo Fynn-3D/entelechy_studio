@@ -30,6 +30,7 @@ use "kernels/state.ent";
 use "kernels/nebula_overlays.ent";
 use "kernels/nebula_view.ent";
 use "kernels/cards_view.ent";
+use "kernels/proto_view.ent";
 use "kernels/view.ent";
 use "kernels/galaxy.ent";
 
@@ -39,7 +40,7 @@ input kernels: Rows<KernelRow> = "__world__/kernels.json";
 input nparams: Rows<NodeParamRow> = "__world__/node_params.json";
 input swatches: Rows<SwatchRow> = "__world__/swatches.json";
 input thumbs: Image = "__world__/thumbs.png";
-input labels: Rows<Int> = text "STUDIO  PARAMS  GRAPH   PAUSE   PLAY    RESET   DOCK    OVER    FPS     MS      ON      OFF     STATE   OUT     NO PARAMNO NODESF12 HIDENODES   NEBULA  DAG     RADIAL  GRID    FIT     SNAP    PURE    IN      INSPECT NO NODE KERNEL  TIMING  PORTS   LINKS   SOUL    NOIR    BLENDER MONO    ALPHA   UPFLOW  ADD NODEPREVIEW DELETE  WIRE    UNWIRE  RO CAPS UNDO    REDO    ALL     SEARCH  THUMBS  PROBE   LAYOUT  ADD     EDIT    PIE     ";
+input labels: Rows<Int> = text "STUDIO  PARAMS  GRAPH   PAUSE   PLAY    RESET   DOCK    OVER    FPS     MS      ON      OFF     STATE   OUT     NO PARAMNO NODESF12 HIDENODES   NEBULA  DAG     RADIAL  GRID    FIT     SNAP    PURE    IN      INSPECT NO NODE KERNEL  TIMING  PORTS   LINKS   SOUL    NOIR    BLENDER MONO    ALPHA   UPFLOW  ADD NODEPREVIEW DELETE  WIRE    UNWIRE  RO CAPS UNDO    REDO    ALL     SEARCH  THUMBS  PROBE   LAYOUT  ADD     EDIT    PIE     PROTO   ";
 
 // Procedural 10,000-node / 16,000-edge structured galaxy (baked once on GPU -> 0.00 ms steady-state!).
 node world_bg: studio.stress_bg@1 { domain = vec2(320, 180); }
@@ -63,6 +64,7 @@ node neb_init: studio.nebula_init@1 { nodes <- nodes.result; }
 node layers_init: studio.zero_layers@1 { nodes <- nodes.result; }
 node empty_pick: Grid<Int> { domain = max(vec2(64, 64), ceil(window() / 2)); value = -1; }
 node empty_pick_key: Rows<Int> { domain = 1; value = -1; }
+node empty_proto: Rows<Int> { domain = 1; value = 0; }
 
 node ui_cards_pre: studio.ui_cards_emit@1 {
     ui <~ ui_state.result from ui_init.result;
@@ -72,6 +74,7 @@ node ui_cards_pre: studio.ui_cards_emit@1 {
     ports <- ports;
     kernels <- kernels;
     nparams <- nparams;
+    reply <- empty_proto.result;
     domain = 64;
 }
 
@@ -186,6 +189,7 @@ node ui_cards: studio.ui_cards_emit@1 {
     ports <- ports;
     kernels <- kernels;
     nparams <- nparams;
+    reply <- empty_proto.result;
     domain = 64;
 }
 
@@ -215,6 +219,8 @@ node view: studio.view@1 {
     node_pick <- node_splat.result;
     widgets <- ui_widgets.result;
     cards <- ui_cards.result;
+    proto_tx <- empty_proto.result;
+    reply <- empty_proto.result;
     ui <- ui_state.result;
     domain = window();
 }

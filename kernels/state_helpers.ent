@@ -174,7 +174,88 @@ fn step_num_edit(
     return NumEditStep { kind: next_kind, idx: next_idx, buf: b3, len: l3, commit_param: c_param, commit_np: c_np, p_val: p_val, np_val: np_val };
 }
 
-// ---------------------------------------------------------------- Unified 6-scrollbar solver (`ui_ecs.entpkg`)
+fn proto_empty64() -> [Int; 64] {
+    return [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ];
+}
+
+fn proto_buf_set(b: [Int; 64], pos: Int, ch: Int) -> [Int; 64] {
+    return [
+        if pos == 0 { ch } else { b[0] }, if pos == 1 { ch } else { b[1] }, if pos == 2 { ch } else { b[2] }, if pos == 3 { ch } else { b[3] },
+        if pos == 4 { ch } else { b[4] }, if pos == 5 { ch } else { b[5] }, if pos == 6 { ch } else { b[6] }, if pos == 7 { ch } else { b[7] },
+        if pos == 8 { ch } else { b[8] }, if pos == 9 { ch } else { b[9] }, if pos == 10 { ch } else { b[10] }, if pos == 11 { ch } else { b[11] },
+        if pos == 12 { ch } else { b[12] }, if pos == 13 { ch } else { b[13] }, if pos == 14 { ch } else { b[14] }, if pos == 15 { ch } else { b[15] },
+        if pos == 16 { ch } else { b[16] }, if pos == 17 { ch } else { b[17] }, if pos == 18 { ch } else { b[18] }, if pos == 19 { ch } else { b[19] },
+        if pos == 20 { ch } else { b[20] }, if pos == 21 { ch } else { b[21] }, if pos == 22 { ch } else { b[22] }, if pos == 23 { ch } else { b[23] },
+        if pos == 24 { ch } else { b[24] }, if pos == 25 { ch } else { b[25] }, if pos == 26 { ch } else { b[26] }, if pos == 27 { ch } else { b[27] },
+        if pos == 28 { ch } else { b[28] }, if pos == 29 { ch } else { b[29] }, if pos == 30 { ch } else { b[30] }, if pos == 31 { ch } else { b[31] },
+        if pos == 32 { ch } else { b[32] }, if pos == 33 { ch } else { b[33] }, if pos == 34 { ch } else { b[34] }, if pos == 35 { ch } else { b[35] },
+        if pos == 36 { ch } else { b[36] }, if pos == 37 { ch } else { b[37] }, if pos == 38 { ch } else { b[38] }, if pos == 39 { ch } else { b[39] },
+        if pos == 40 { ch } else { b[40] }, if pos == 41 { ch } else { b[41] }, if pos == 42 { ch } else { b[42] }, if pos == 43 { ch } else { b[43] },
+        if pos == 44 { ch } else { b[44] }, if pos == 45 { ch } else { b[45] }, if pos == 46 { ch } else { b[46] }, if pos == 47 { ch } else { b[47] },
+        if pos == 48 { ch } else { b[48] }, if pos == 49 { ch } else { b[49] }, if pos == 50 { ch } else { b[50] }, if pos == 51 { ch } else { b[51] },
+        if pos == 52 { ch } else { b[52] }, if pos == 53 { ch } else { b[53] }, if pos == 54 { ch } else { b[54] }, if pos == 55 { ch } else { b[55] },
+        if pos == 56 { ch } else { b[56] }, if pos == 57 { ch } else { b[57] }, if pos == 58 { ch } else { b[58] }, if pos == 59 { ch } else { b[59] },
+        if pos == 60 { ch } else { b[60] }, if pos == 61 { ch } else { b[61] }, if pos == 62 { ch } else { b[62] }, if pos == 63 { ch } else { b[63] }
+    ];
+}
+
+struct ProtoInputStep {
+    focus: Bool;
+    buf: [Int; 64];
+    len: Int;
+    fire: Bool;
+}
+
+/// Live Creation Protocol console input sub-solver (typed ASCII 32..126, Backspace, Esc, Clear, Enter/SEND).
+fn step_proto_input(
+    prev_u: UiState,
+    next_pane_b_tab: Int,
+    ui_clicked: Bool,
+    hk: Int,
+    open_pie: Bool,
+    press_esc: Bool,
+    press_enter: Bool,
+    press_bs: Bool,
+    t0: Int,
+    t1: Int,
+    t2: Int
+) -> ProtoInputStep {
+    let on_tab = !prev_u.drawer_collapsed && prev_u.split_collapsed != 2 && next_pane_b_tab == 2;
+    let click_box = ui_clicked && hk == 64;
+    let click_send = ui_clicked && hk == 65;
+    let click_clr = ui_clicked && hk == 66;
+    let blur = !on_tab || open_pie || (ui_clicked && hk != 64 && hk != 65 && hk != 66) || (prev_u.proto_focus && press_esc && prev_u.proto_len == 0);
+    let next_focus = if click_box || click_clr { true } else if blur { false } else { prev_u.proto_focus };
+
+    let clear_now = click_clr || (prev_u.proto_focus && press_esc && prev_u.proto_len > 0);
+    let b0 = if clear_now { proto_empty64() }
+        else if prev_u.proto_focus && press_bs && prev_u.proto_len > 0 { proto_buf_set(prev_u.proto_buf, prev_u.proto_len - 1, 0) }
+        else { prev_u.proto_buf };
+    let l0 = if clear_now { 0 }
+        else if prev_u.proto_focus && press_bs && prev_u.proto_len > 0 { prev_u.proto_len - 1 }
+        else { prev_u.proto_len };
+
+    let accept = prev_u.proto_focus && on_tab && !clear_now && !press_enter;
+    let ok0 = accept && t0 >= 32 && t0 <= 126 && l0 < 64;
+    let b1 = if ok0 { proto_buf_set(b0, l0, t0) } else { b0 };
+    let l1 = if ok0 { l0 + 1 } else { l0 };
+    let ok1 = accept && t1 >= 32 && t1 <= 126 && l1 < 64;
+    let b2 = if ok1 { proto_buf_set(b1, l1, t1) } else { b1 };
+    let l2 = if ok1 { l1 + 1 } else { l1 };
+    let ok2 = accept && t2 >= 32 && t2 <= 126 && l2 < 64;
+    let b3 = if ok2 { proto_buf_set(b2, l2, t2) } else { b2 };
+    let l3 = if ok2 { l2 + 1 } else { l2 };
+
+    let fire = on_tab && l3 > 0 && ((prev_u.proto_focus && press_enter) || click_send);
+    return ProtoInputStep { focus: next_focus, buf: b3, len: l3, fire: fire };
+}
+
+// ---------------------------------------------------------------- Unified 7-scrollbar solver (`ui_ecs.entpkg`)
 
 struct ScrollStep {
     hdr_hs: Float;
@@ -183,6 +264,7 @@ struct ScrollStep {
     pa_s: Float;
     pb_s: Float;
     insp_s: Float;
+    proto_s: Float;
     start_val: Float;
 }
 
@@ -209,12 +291,14 @@ fn step_studio_scrolls(
     pa_max_s: Float,
     pb_max_s: Float,
     insp_max_s: Float,
+    proto_max_s: Float,
     over_hdr_strip: Bool,
     over_neb_strip: Bool,
     over_add_menu: Bool,
     over_pa_list: Bool,
     over_pb_list: Bool,
-    over_inspect: Bool
+    over_inspect: Bool,
+    over_proto: Bool
 ) -> ScrollStep {
     let k = ui_scale(s);
     let h_wheel = if abs(wx) > 0.001 { wx } else { wy };
@@ -239,6 +323,10 @@ fn step_studio_scrolls(
     let d_in = if sb_active && sb_slot == 2 {
         ui_scrollbar_drag_v(scrollbar_track_rect(ws.pane_b_area, s), prev_u.inspect_scroll, prev_u.drag_value, prev_u.drag_anchor.y, insp_max_s, rect_size(ws.pane_b_area).y, s, sb_start, q)
     } else { prev_u.inspect_scroll };
+    let rx_vh = max(16.0 * k, rect_size(proto_rx_rect(ws.pane_b_area, s)).y - 20.0 * k);
+    let d_pr = if sb_active && sb_slot == 6 {
+        ui_scrollbar_drag_v(proto_rx_scrollbar_rect(ws.pane_b_area, s), prev_u.proto_scroll, prev_u.drag_value, prev_u.drag_anchor.y, proto_max_s, rx_vh, s, sb_start, q)
+    } else { prev_u.proto_scroll };
 
     let next_hdr = if !prev_u.hdr_icons_open || hdr_max_hs <= 1.0 { 0.0 }
         else if sb_active && sb_slot == 4 { d_hdr }
@@ -256,19 +344,23 @@ fn step_studio_scrolls(
         else if sb_active && sb_slot == 0 { d_pa }
         else if over_pa_list { clamp(prev_u.pane_a_scroll - wy * 30.0 * k, 0.0, pa_max_s) }
         else { clamp(prev_u.pane_a_scroll, 0.0, pa_max_s) };
-    let next_pb = if clicked && (hk == 50 || hk == 51) { 0.0 }
+    let next_pb = if clicked && (hk == 50 || hk == 51 || hk == 62) { 0.0 }
         else if sb_active && sb_slot == 1 { d_pb }
         else if over_pb_list { clamp(prev_u.pane_b_scroll - wy * 30.0 * k, 0.0, pb_max_s) }
         else { clamp(prev_u.pane_b_scroll, 0.0, pb_max_s) };
-    let next_in = if next_selected != prev_u.selected_node || (clicked && (hk == 50 || hk == 51)) { 0.0 }
+    let next_in = if next_selected != prev_u.selected_node || (clicked && (hk == 50 || hk == 51 || hk == 62)) { 0.0 }
         else if sb_active && sb_slot == 2 { d_in }
         else if over_inspect { clamp(prev_u.inspect_scroll - wy * 28.0 * k, 0.0, insp_max_s) }
         else { clamp(prev_u.inspect_scroll, 0.0, insp_max_s) };
+    let next_pr = if clicked && (hk == 50 || hk == 51 || hk == 62) { 0.0 }
+        else if sb_active && sb_slot == 6 { d_pr }
+        else if over_proto { clamp(prev_u.proto_scroll - wy * 28.0 * k, 0.0, proto_max_s) }
+        else { clamp(prev_u.proto_scroll, 0.0, proto_max_s) };
     let start_val = if sb_start {
-        match hi { 0 => d_pa, 1 => d_pb, 2 => d_in, 3 => d_add, 4 => d_hdr, _ => d_neb }
+        match hi { 0 => d_pa, 1 => d_pb, 2 => d_in, 3 => d_add, 4 => d_hdr, 5 => d_neb, _ => d_pr }
     } else { prev_u.drag_value };
 
-    return ScrollStep { hdr_hs: next_hdr, neb_hs: next_neb, add_s: next_add, pa_s: next_pa, pb_s: next_pb, insp_s: next_in, start_val: start_val };
+    return ScrollStep { hdr_hs: next_hdr, neb_hs: next_neb, add_s: next_add, pa_s: next_pa, pb_s: next_pb, insp_s: next_in, proto_s: next_pr, start_val: start_val };
 }
 
 /// Resolves the live system cursor ID (`0..7`) from ECS widget hints, active drags & hover state.
@@ -284,6 +376,7 @@ fn resolve_studio_cursor(
     next_pie_open: Bool,
     next_num_edit_kind: Int,
     over_add_search: Bool,
+    proto_text_hover: Bool,
     next_probe_enabled: Bool,
     capture_ptr: Bool
 ) -> Int {
@@ -291,7 +384,8 @@ fn resolve_studio_cursor(
     let is_ew = (next_drag_mode == 2 && is_side_dock(next_dock_edge)) || (next_drag_mode == 3 && ws.split_horiz) || hw_cursor == 4;
     let is_ns = (next_drag_mode == 2 && !is_side_dock(next_dock_edge)) || (next_drag_mode == 3 && !ws.split_horiz) || hw_cursor == 5;
     let is_clickable = next_pie_open || hw_cursor == 1
-        || hk == 40 || hk == 45 || hk == 47 || hk == 48 || hk == 52 || hk == 56 || hk == 58 || hk == 59;
+        || hk == 40 || hk == 45 || hk == 47 || hk == 48 || hk == 52 || hk == 56 || hk == 58 || hk == 59
+        || hk == 63 || hk == 65 || hk == 66;
     let drag_wheel_cross = (next_drag_mode == 13 || (next_drag_mode == 9 && np_is_rgb)) && (next_drag_chan == 0 || next_drag_chan == 1);
     return if next_drag_mode == 6 || next_drag_mode == 7 || next_drag_mode == 4 || next_drag_mode == 12 {
         3
@@ -299,7 +393,7 @@ fn resolve_studio_cursor(
         4
     } else if is_ns {
         5
-    } else if next_num_edit_kind != 0 || over_add_search {
+    } else if next_num_edit_kind != 0 || over_add_search || proto_text_hover {
         6
     } else if drag_wheel_cross || (next_probe_enabled && !capture_ptr && !next_pie_open) || next_drag_mode == 8 || next_drag_mode == 10 || next_drag_mode == 11 || hk == 42 {
         7

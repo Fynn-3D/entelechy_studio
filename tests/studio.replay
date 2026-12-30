@@ -533,3 +533,54 @@ frame 2.272
 expect ui_state.result[0].pane_a_tab = 0
 pointer 120 598 up
 frame 2.288
+
+# Pane B Tab 2 (`PROTO` at 870, 455 — right next to `INSPECT`):
+# Switch tab -> click `STATUS` chip (780, 510) -> click `PROVE` chip (920, 530, targets selected node 3) ->
+# focus console (820, 552), type "catalog", press Enter -> emits live Creation Protocol JSON (`cmd_kind = 21`) -> Clear (`×` at 1263, 552)!
+pointer 870 455 down
+frame 2.304
+expect ui_state.result[0].pane_b_tab = 2
+pointer 870 455 up
+frame 2.320
+
+pointer 780 510 down
+frame 2.336
+expect ui_state.result[0].cmd_kind = 20
+expect ui_state.result[0].cmd_param = 0
+expect cmd.result[0] = 123
+pointer 780 510 up
+frame 2.352
+
+pointer 920 530 down
+frame 2.368
+expect ui_state.result[0].cmd_kind = 20
+expect ui_state.result[0].cmd_param = 5
+expect ui_state.result[0].cmd_aux = 3
+expect cmd.result[0] = 123
+pointer 920 530 up
+frame 2.384
+
+pointer 820 552 down
+frame 2.400
+expect ui_state.result[0].proto_focus = true
+expect route.result[6] = 6.0
+pointer 820 552 up
+frame 2.416
+type "cat"
+frame 2.432
+type "alo"
+frame 2.448
+type "g"
+frame 2.464
+expect ui_state.result[0].proto_len = 7
+key 13 down
+frame 2.480
+expect ui_state.result[0].cmd_kind = 21
+expect cmd.result[0] = 123
+key 13 up
+frame 2.496
+pointer 1263 552 down
+frame 2.512
+expect ui_state.result[0].proto_len = 0
+pointer 1263 552 up
+frame 2.528

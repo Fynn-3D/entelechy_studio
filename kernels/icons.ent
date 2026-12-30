@@ -593,6 +593,13 @@ fn draw_tab_glyph(c: Vec2, kind: Int, ink: Vec4, k: Float, q: Vec2) -> Vec4 {
         let k1 = disc(c + vec2(-1.6 * k, 2.2 * k), 1.65 * k, ink, q);
         return over(over(t0, t1), over(k0, k1));
     }
-    // 3: Mini inspect target ring
-    return over(ring(c, 3.6 * k, 1.1 * k, ink, q), disc(c, 1.4 * k, ink, q));
+    if kind == 3 {
+        // 3: Mini inspect target ring
+        return over(ring(c, 3.6 * k, 1.1 * k, ink, q), disc(c, 1.4 * k, ink, q));
+    }
+    // 4: Mini protocol terminal (`>_`)
+    let a = segment(c + vec2(-3.8 * k, -2.5 * k), c + vec2(-0.8 * k, 0.0), 1.15 * k, ink, q);
+    let b = segment(c + vec2(-3.8 * k, 2.5 * k), c + vec2(-0.8 * k, 0.0), 1.15 * k, ink, q);
+    let u = segment(c + vec2(0.5 * k, 2.6 * k), c + vec2(4.0 * k, 2.6 * k), 1.15 * k, ink, q);
+    return over(over(a, b), u);
 }

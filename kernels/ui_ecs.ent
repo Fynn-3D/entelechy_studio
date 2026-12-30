@@ -340,6 +340,27 @@ kernel studio.ui_emit@1 {
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
+        // 48: Pane B Tab 2 (`PROTO` — Live Creation Protocol Console)
+        if id == 48 {
+            return UiWidget {
+                valid: true, visible: pb_vis, enabled: true, active: u.pane_b_tab == 2,
+                rect: ui_r2v(pane_tab_rect(pb, s, 2)), clip: pb4,
+                z: 50, region: 3, kind: 2, glyph: 4, action: 62, aux: 2, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+        // 49: `PROTO` RX JSON viewer vertical gradient scrollbar (aux = 6)
+        if id == 49 {
+            let rx_r = proto_rx_rect(pb_area, s);
+            let rx_vh = max(16.0 * k, rect_size(rx_r).y - 20.0 * k);
+            let max_s = if pb_vis && u.pane_b_tab == 2 { max(0.0, at(cards, 0).total_h - rx_vh) } else { 0.0 };
+            return UiWidget {
+                valid: true, visible: pb_vis && u.pane_b_tab == 2 && max_s > 1.0, enabled: true, active: false,
+                rect: ui_r2v(proto_rx_scrollbar_rect(pb_area, s)), clip: pb4,
+                z: 62, region: 5, kind: 7, glyph: 0, action: 60, aux: 6, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: u.proto_scroll, val1: max_s, val2: rx_vh
+            };
+        }
 
         return ui_empty_widget();
     }

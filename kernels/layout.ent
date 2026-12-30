@@ -210,12 +210,16 @@ fn pane_tab_rect(pane: Rect, s: Float, tab_idx: Int) -> Rect {
     let y0 = floor((bar.lo.y + bar.hi.y - bh) * 0.5);
     let w0 = 66.0 * k;
     let w1 = 68.0 * k;
+    let w2 = 62.0 * k;
     let x0 = pane.lo.x + 8.0 * k;
     let x1 = x0 + w0 + 4.0 * k;
+    let x2 = x1 + w1 + 4.0 * k;
     return if tab_idx == 0 {
         Rect { lo: vec2(x0, y0), hi: vec2(x0 + w0, y0 + bh) }
-    } else {
+    } else if tab_idx == 1 {
         Rect { lo: vec2(x1, y0), hi: vec2(x1 + w1, y0 + bh) }
+    } else {
+        Rect { lo: vec2(x2, y0), hi: vec2(x2 + w2, y0 + bh) }
     };
 }
 
@@ -407,6 +411,68 @@ fn inspect_port_unwire_rect(row_r: Rect, s: Float) -> Rect {
     let iw = 18.0 * k;
     let y0 = floor((row_r.lo.y + row_r.hi.y - iw) * 0.5);
     return Rect { lo: vec2(row_r.hi.x - 4.0 * k - iw, y0), hi: vec2(row_r.hi.x - 4.0 * k, y0 + iw) };
+}
+
+// ---------------------------------------------------------------- Creation Protocol Console (`PROTO` tab)
+
+fn proto_header_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    return Rect { lo: area.lo, hi: vec2(area.hi.x, min(area.hi.y, area.lo.y + 30.0 * k)) };
+}
+
+/// 4x2 grid of one-click Creation Protocol op chips (`idx = 0..7`).
+fn proto_chip_rect(area: Rect, s: Float, idx: Int) -> Rect {
+    let k = ui_scale(s);
+    let col = idx % 4;
+    let row = idx / 4;
+    let gap = 4.0 * k;
+    let cw = max(24.0 * k, (rect_size(area).x - 3.0 * gap) * 0.25);
+    let ch = 20.0 * k;
+    let x0 = area.lo.x + float(col) * (cw + gap);
+    let y0 = area.lo.y + 35.0 * k + float(row) * (ch + gap);
+    return Rect { lo: vec2(x0, y0), hi: vec2(x0 + cw, y0 + ch) };
+}
+
+fn proto_input_box_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let y0 = area.lo.y + 84.0 * k;
+    let y1 = y0 + 24.0 * k;
+    return Rect { lo: vec2(area.lo.x, y0), hi: vec2(max(area.lo.x + 40.0 * k, area.hi.x - 66.0 * k), y1) };
+}
+
+fn proto_send_btn_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let y0 = area.lo.y + 84.0 * k;
+    let y1 = y0 + 24.0 * k;
+    return Rect { lo: vec2(max(area.lo.x + 44.0 * k, area.hi.x - 62.0 * k), y0), hi: vec2(max(area.lo.x + 68.0 * k, area.hi.x - 23.0 * k), y1) };
+}
+
+fn proto_clear_btn_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let y0 = area.lo.y + 84.0 * k;
+    let y1 = y0 + 24.0 * k;
+    return Rect { lo: vec2(max(area.lo.x + 71.0 * k, area.hi.x - 20.0 * k), y0), hi: vec2(area.hi.x, y1) };
+}
+
+fn proto_tx_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let y0 = area.lo.y + 114.0 * k;
+    return Rect { lo: vec2(area.lo.x, y0), hi: vec2(area.hi.x, min(area.hi.y, y0 + 46.0 * k)) };
+}
+
+fn proto_rx_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let y0 = area.lo.y + 166.0 * k;
+    return Rect { lo: vec2(area.lo.x, y0), hi: vec2(area.hi.x, max(y0 + 36.0 * k, area.hi.y)) };
+}
+
+fn proto_rx_scrollbar_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let rx = proto_rx_rect(area, s);
+    return Rect {
+        lo: vec2(area.hi.x + 2.0 * k, rx.lo.y + 18.0 * k),
+        hi: vec2(area.hi.x + 8.5 * k, max(rx.lo.y + 20.0 * k, rx.hi.y - 2.0 * k))
+    };
 }
 
 // ---------------------------------------------------------------- nebula mapping, ports & chrome masks

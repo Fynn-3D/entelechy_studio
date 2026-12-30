@@ -6,7 +6,10 @@
 //   11 = compose smart add node (auto-wires up to 6 inputs + emits `@domain`!),
 //   12 = atomic undo, 13 = atomic redo,
 //   14 = compose node-local scalar/bool param edit,
-//   15 = compose node-local Vec3 RGB color edit!
+//   15 = compose node-local Vec3/Vec4 RGBA edit,
+//   16 = toggle thumbnails, 17 = save, 18 = revert, 19 = scene RGBA edit,
+//   20 = PROTO panel quick-op chip (0=status,1=graph,2=kernels,3=document list,4=history,5=prove,6=trace,7=evaluate),
+//   21 = PROTO panel custom live console command (raw JSON or shorthand op auto-wrap)!
 use "text.entpkg";
 use "types.ent";
 
@@ -160,6 +163,75 @@ fn json_vec_char(v: Vec4, is_rgba: Bool, k: Int) -> Int {
     return 93; // ']'
 }
 
+/// Emits fixed ASCII suffix `,"op":"<op>"}` or `,"op":"document","list":true}` for PROTO quick ops 0..4,7.
+fn quick_op_simple_char(op_id: Int, k: Int) -> Int {
+    // 0: ,"op":"status"} (15)
+    if op_id == 0 {
+        let a = [44, 34, 111, 112, 34, 58, 34, 115, 116, 97, 116, 117, 115, 34, 125];
+        return if k >= 0 && k < 15 { a[clamp(k, 0, 14)] } else { 0 };
+    }
+    // 1: ,"op":"graph"} (14)
+    if op_id == 1 {
+        let a = [44, 34, 111, 112, 34, 58, 34, 103, 114, 97, 112, 104, 34, 125];
+        return if k >= 0 && k < 14 { a[clamp(k, 0, 13)] } else { 0 };
+    }
+    // 2: ,"op":"kernels"} (16)
+    if op_id == 2 {
+        let a = [44, 34, 111, 112, 34, 58, 34, 107, 101, 114, 110, 101, 108, 115, 34, 125];
+        return if k >= 0 && k < 16 { a[clamp(k, 0, 15)] } else { 0 };
+    }
+    // 3: ,"op":"document","list":true} (29)
+    if op_id == 3 {
+        let a = [44, 34, 111, 112, 34, 58, 34, 100, 111, 99, 117, 109, 101, 110, 116, 34, 44, 34, 108, 105, 115, 116, 34, 58, 116, 114, 117, 101, 125];
+        return if k >= 0 && k < 29 { a[clamp(k, 0, 28)] } else { 0 };
+    }
+    // 4: ,"op":"history"} (16)
+    if op_id == 4 {
+        let a = [44, 34, 111, 112, 34, 58, 34, 104, 105, 115, 116, 111, 114, 121, 34, 125];
+        return if k >= 0 && k < 16 { a[clamp(k, 0, 15)] } else { 0 };
+    }
+    // 7: ,"op":"evaluate"} (17)
+    let a = [44, 34, 111, 112, 34, 58, 34, 101, 118, 97, 108, 117, 97, 116, 101, 34, 125];
+    return if k >= 0 && k < 17 { a[clamp(k, 0, 16)] } else { 0 };
+}
+
+/// Emits live custom console command from `buf[0..blen]` (raw `{...}` JSON with auto-spliced `"id"`,
+/// or shorthand op word auto-wrapped into `{"id":<seq>,"op":"<word>"}`).
+fn proto_console_char(buf: [Int; 64], blen: Int, seq: Int, i: Int) -> Int {
+    if blen <= 0 { return 0; }
+    let d_seq = digit_count(seq);
+    let is_obj = buf[0] == 123; // '{'
+    if is_obj {
+        let has_id = blen >= 5 && buf[1] == 34 && buf[2] == 105 && buf[3] == 100 && buf[4] == 34; // {"id"
+        if has_id {
+            return if i >= 0 && i < blen { buf[clamp(i, 0, 63)] } else { 0 };
+        }
+        // Splice `{"id":<seq>,` right before `buf[1..blen]` so repeated clicks always fire!
+        let pre = [123, 34, 105, 100, 34, 58]; // `{"id":`
+        if i < 6 { return pre[clamp(i, 0, 5)]; }
+        let i1 = i - 6;
+        if i1 < d_seq { return digit_code(seq, i1); }
+        let i2 = i1 - d_seq;
+        if i2 == 0 { return 44; } // ','
+        let bi = i2; // starts at buf[1]
+        return if bi < blen { buf[clamp(bi, 0, 63)] } else { 0 };
+    }
+    // Shorthand op name -> `{"id":<seq>,"op":"<buf>"}`
+    let pre = [123, 34, 105, 100, 34, 58];
+    if i < 6 { return pre[clamp(i, 0, 5)]; }
+    let i1 = i - 6;
+    if i1 < d_seq { return digit_code(seq, i1); }
+    let i2 = i1 - d_seq;
+    let mid = [44, 34, 111, 112, 34, 58, 34]; // `,"op":"`
+    if i2 < 7 { return mid[clamp(i2, 0, 6)]; }
+    let i3 = i2 - 7;
+    if i3 < blen { return buf[clamp(i3, 0, 63)]; }
+    let i4 = i3 - blen;
+    if i4 == 0 { return 34; }  // '"'
+    if i4 == 1 { return 125; } // '}'
+    return 0;
+}
+
 /// Emits UTF-8 codepoints (zero-padded) for `to protocol`.
 kernel studio.command@1 {
     requires { field.read; field.write; }
@@ -198,12 +270,48 @@ kernel studio.command@1 {
         let i = element();
         if u.cmd_kind == 0 { return 0; }
 
+        // 21: PROTO custom console command (raw JSON or shorthand op auto-wrap)
+        if u.cmd_kind == 21 {
+            return proto_console_char(u.proto_buf, u.proto_len, u.cmd_seq, i);
+        }
+
         // Common JSON prefix: `{"id":<seq>`
         let n_id = size(tpl_id);
         if i < n_id { return at(tpl_id, i); }
         let d_seq = digit_count(u.cmd_seq);
         if i < n_id + d_seq { return digit_code(u.cmd_seq, i - n_id); }
         let c0 = i - (n_id + d_seq);
+
+        // 20: PROTO panel quick-op chips (0=status,1=graph,2=kernels,3=document list,4=history,5=prove,6=trace,7=evaluate)
+        if u.cmd_kind == 20 {
+            if u.cmd_param == 5 {
+                // ,"op":"prove","kernel":"<kernel>"}
+                let tidx = if u.cmd_aux >= 0 && u.cmd_aux < size(nodes) { u.cmd_aux } else if size(nodes) > 0 { 0 } else { -1 };
+                if tidx < 0 { return 0; }
+                let nd = at(nodes, tidx);
+                let pre = [44, 34, 111, 112, 34, 58, 34, 112, 114, 111, 118, 101, 34, 44, 34, 107, 101, 114, 110, 101, 108, 34, 58, 34];
+                if c0 < 24 { return pre[clamp(c0, 0, 23)]; }
+                let c1 = c0 - 24;
+                let lk = str_len24(nd.kernel);
+                if c1 < lk { return nd.kernel[clamp(c1, 0, 23)]; }
+                let c2 = c1 - lk;
+                return if c2 == 0 { 34 } else if c2 == 1 { 125 } else { 0 };
+            }
+            if u.cmd_param == 6 {
+                // ,"op":"trace","node":"<id>"}
+                let tidx = if u.cmd_aux >= 0 && u.cmd_aux < size(nodes) { u.cmd_aux } else if size(nodes) > 0 { 0 } else { -1 };
+                if tidx < 0 { return 0; }
+                let nd = at(nodes, tidx);
+                let pre = [44, 34, 111, 112, 34, 58, 34, 116, 114, 97, 99, 101, 34, 44, 34, 110, 111, 100, 101, 34, 58, 34];
+                if c0 < 22 { return pre[clamp(c0, 0, 21)]; }
+                let c1 = c0 - 22;
+                let ln = str_len20(nd.id);
+                if c1 < ln { return nd.id[clamp(c1, 0, 19)]; }
+                let c2 = c1 - ln;
+                return if c2 == 0 { 34 } else if c2 == 1 { 125 } else { 0 };
+            }
+            return quick_op_simple_char(u.cmd_param, c0);
+        }
 
         // 4: pause toggle
         if u.cmd_kind == 4 {
@@ -468,5 +576,23 @@ kernel studio.command@1 {
         if c3 < vw { return number_code(u.cmd_value, places, c3); }
         if c3 == vw { return 125; } // '}'
         return 0;
+    }
+}
+
+/// Persistent GPU latch retaining the most recent non-empty Creation Protocol JSON request
+/// for live display in the `PROTO` panel's `TX REQ ->` wire box (never read by JIT `ui_state`!).
+kernel studio.proto_tx_latch@1 {
+    requires { field.read; field.write; }
+    input prev: Rows<Int>;
+    input cmd: Rows<Int>;
+    input ui: Rows<UiState>;
+    output result: Rows<Int>;
+    compute {
+        let i = element();
+        let u = at(ui, 0);
+        if u.cmd_kind != 0 {
+            return if i < size(cmd) { at(cmd, i) } else { 0 };
+        }
+        return if i < size(prev) { at(prev, i) } else { 0 };
     }
 }

@@ -13,6 +13,7 @@ use "font.ent";
 use "ui_ecs.ent";
 use "glass.ent";
 use "cards_view.ent";
+use "proto_view.ent";
 use "nebula_view.ent";
 use "pie_menu.ent";
 
@@ -277,10 +278,13 @@ fn draw_pane_b(
     ports: Rows<PortRow>,
     nparams: Rows<NodeParamRow>,
     swatches: Rows<SwatchRow>,
+    proto_tx: Rows<Int>,
+    reply: Rows<Int>,
     u: UiState,
     th: ThemePalette,
     ws: UiWorkspace,
     s: Float,
+    breath: Float,
     q: Vec2
 ) -> Vec4 {
     let pb = ws.pane_b;
@@ -294,10 +298,12 @@ fn draw_pane_b(
 
     let tr0 = pane_tab_rect(pb, s, 0);
     let tr1 = pane_tab_rect(pb, s, 1);
+    let tr2 = pane_tab_rect(pb, s, 2);
     let tab0 = draw_tab_item(atlas, labels, tr0, 2, 1, 6, u.pane_b_tab == 0, u.hover_kind == 50, th, op, k, q);
     let tab1 = draw_tab_item(atlas, labels, tr1, 3, 26, 7, u.pane_b_tab == 1, u.hover_kind == 51, th, op, k, q);
-    let hint = draw_pane_b_status_hint(atlas, labels, widgets, ports, u, th, bar, tr1.hi.x, k, q);
-    let tabbar = over(over(over(bar_bg, bar_line), over(tab0, tab1)), hint);
+    let tab2 = draw_tab_item(atlas, labels, tr2, 4, 54, 5, u.pane_b_tab == 2, u.hover_kind == 62, th, op, k, q);
+    let hint = draw_pane_b_status_hint(atlas, labels, widgets, ports, u, th, bar, tr2.hi.x, k, q);
+    let tabbar = over(over(over(bar_bg, bar_line), over(over(tab0, tab1), tab2)), hint);
 
     let area = ws.pane_b_area;
     let pb_content = ws.pane_b_content;
@@ -324,7 +330,7 @@ fn draw_pane_b(
             } else { clear() }
         };
         over(list_px, sb_px)
-    } else {
+    } else if u.pane_b_tab == 1 {
         let w_ins = at(widgets, 43);
         let vis_in = w_ins.visible && (contains(pb_content, ptr) || (u.drag_mode == 12 && u.drag_index == 2));
         let sb_px = draw_gradient_scrollbar(ui_v2r(w_ins.rect), w_ins.val0, w_ins.val1, w_ins.val2, vis_in, u.hover_wid == 43, u.drag_mode == 12 && u.drag_index == 2, th, s, q);
@@ -332,6 +338,14 @@ fn draw_pane_b(
             draw_node_inspect_panel(atlas, thumbs, labels, widgets, cards, st, nodes, ports, nparams, u, th, area, s, q)
         } else { clear() };
         over(insp_px, sb_px)
+    } else {
+        let w_prs = at(widgets, 49);
+        let vis_pr = w_prs.visible && (contains(pb_content, ptr) || (u.drag_mode == 12 && u.drag_index == 6));
+        let sb_px = draw_gradient_scrollbar(ui_v2r(w_prs.rect), w_prs.val0, w_prs.val1, w_prs.val2, vis_pr, u.hover_wid == 49, u.drag_mode == 12 && u.drag_index == 6, th, s, q);
+        let proto_px = if contains(area, q) {
+            draw_proto_panel(atlas, cards, proto_tx, reply, st, u, th, area, s, breath, q)
+        } else { clear() };
+        over(proto_px, sb_px)
     };
     return over(body, tabbar);
 }
@@ -437,6 +451,8 @@ kernel studio.view@1 {
     input node_pick: Grid<Int>;
     input widgets: Rows<UiWidget>;
     input cards: Rows<UiCard>;
+    input proto_tx: Rows<Int>;
+    input reply: Rows<Int>;
     input ui: Rows<UiState>;
     output result: Image;
     compute {
@@ -465,7 +481,7 @@ kernel studio.view@1 {
             let shell = draw_glass_drawer(glass_bg, win, ws.drawer, u.dock_edge, u.split_viewport, th, u.glass_opacity, k, q);
             let hdr = draw_drawer_header(atlas, labels, widgets, st, u, th, ws, s, q);
             let pa = draw_pane_a(atlas, thumbs, labels, widgets, cards, st, nodes, ports, kernels, poses, edge_acc, node_pick, u, th, ws, s, now, breath, q);
-            let pb = draw_pane_b(atlas, thumbs, labels, widgets, cards, st, params, nodes, ports, nparams, swatches, u, th, ws, s, q);
+            let pb = draw_pane_b(atlas, thumbs, labels, widgets, cards, st, params, nodes, ports, nparams, swatches, proto_tx, reply, u, th, ws, s, breath, q);
             let inner_sash = draw_inner_split_chrome(ws, s, u, th, breath, q);
             let outer_sash = draw_outer_sash_chrome(ws, win, s, u, th, breath, q);
             let toast = draw_status_toast(atlas, st, ws.drawer, s, q);

@@ -1,0 +1,288 @@
+// Pure-`.ent` Live Creation Protocol Console & Wire Inspector (`PROTO` tab next to `INSPECT`):
+//   - Live Wire Header (status pip, `SEQ #`, backend, RX byte count)
+//   - 4x2 One-Click Creation Protocol Op Chips (`STATUS`, `GRAPH`, `KERNELS`, `DOC`, `HISTORY`, `PROVE`, `TRACE`, `EVAL`)
+//   - Live Interactive Console (`> op or {"op":...}`, 64-char ASCII buffer, `SEND` & `×` clear)
+//   - Live `TX REQ ->` last-sent JSON preview + O(1)-per-pixel wrapped & syntax-tinted `RX REP <-` JSON viewer
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+
+/// Renders a short inline ASCII literal array of up to 8 chars at `(org, ch)`.
+fn ttf_lit8(atlas: Grid<Float as unorm8>, chars: [Int; 8], len: Int, q: Vec2, org: Vec2, ch: Float, col: Vec4) -> Vec4 {
+    let adv = ttf_advance(ch);
+    let rel = q - org;
+    if rel.x < 0.0 || rel.y < 0.0 || rel.y >= ch || rel.x >= float(len) * adv { return clear(); }
+    let idx = int(floor(rel.x / adv));
+    let code = chars[clamp(idx, 0, 7)];
+    if code == 0 { return clear(); }
+    let uv = vec2((rel.x - float(idx) * adv) / adv, rel.y / ch);
+    let cov = ttf_glyph_uv(atlas, code, uv, ch);
+    return if cov > 0.002 { faded(col, cov) } else { clear() };
+}
+
+/// Renders one character from a `Rows<Int>` UTF-8 stream wrapped at `cols` chars per line in O(1) per pixel!
+fn ttf_rows_wrapped(
+    atlas: Grid<Float as unorm8>,
+    stream: Rows<Int>,
+    stream_len: Int,
+    box_r: Rect,
+    scroll_y: Float,
+    ch: Float,
+    line_h: Float,
+    syntax_tint: Bool,
+    th: ThemePalette,
+    q: Vec2
+) -> Vec4 {
+    if stream_len <= 0 || !contains(box_r, q) { return clear(); }
+    let adv = ttf_advance(ch);
+    let cols = max(8, int(floor(max(1.0, rect_size(box_r).x) / adv)));
+    let rel_x = q.x - box_r.lo.x;
+    let rel_y = q.y - box_r.lo.y + scroll_y;
+    if rel_x < 0.0 || rel_y < 0.0 { return clear(); }
+    let row = int(floor(rel_y / line_h));
+    let col = int(floor(rel_x / adv));
+    if col < 0 || col >= cols { return clear(); }
+    let local_y = rel_y - float(row) * line_h;
+    if local_y >= ch { return clear(); }
+    let ci = row * cols + col;
+    if ci < 0 || ci >= stream_len || ci >= size(stream) { return clear(); }
+    let code = at(stream, ci);
+    if code <= 32 { return clear(); }
+    let uv = vec2((rel_x - float(col) * adv) / adv, local_y / ch);
+    let cov = ttf_glyph_uv(atlas, code, uv, ch);
+    if cov <= 0.002 { return clear(); }
+    let ink = if !syntax_tint {
+        vec4(th.ink.rgb, 0.90)
+    } else if code == 123 || code == 125 || code == 91 || code == 93 || code == 44 || code == 58 {
+        vec4(th.dim.rgb, 0.92)
+    } else if code == 34 {
+        vec4(th.accent.rgb, 0.95)
+    } else if (code >= 48 && code <= 57) || code == 45 || code == 46 {
+        th.accent2
+    } else {
+        vec4(th.ink.rgb, 0.94)
+    };
+    return faded(ink, cov);
+}
+
+/// Checks whether a Creation Protocol JSON reply starts with an error (`"ok":false` or `"error"` within first 40 chars).
+fn proto_reply_is_error(reply: Rows<Int>, rep_len: Int) -> Bool {
+    if rep_len < 12 { return false; }
+    let lim = min(rep_len - 5, 48);
+    let hit = loop lim with found = 0 {
+        if found != 0 {
+            1
+        } else {
+            let j = index();
+            // Match `false` after `"ok":` OR `"error"`
+            let is_false = at(reply, j) == 102 && at(reply, j + 1) == 97 && at(reply, j + 2) == 108 && at(reply, j + 3) == 115 && at(reply, j + 4) == 101;
+            let is_err = at(reply, j) == 101 && at(reply, j + 1) == 114 && at(reply, j + 2) == 114 && at(reply, j + 3) == 111 && at(reply, j + 4) == 114;
+            if is_false || is_err { 1 } else { 0 }
+        }
+    };
+    return hit != 0;
+}
+
+/// Quick-op chip label renderer (`0..7`: STATUS, GRAPH, KERNELS, DOC, HISTORY, PROVE, TRACE, EVAL).
+fn draw_proto_chip_label(atlas: Grid<Float as unorm8>, op_id: Int, r: Rect, ch: Float, col: Vec4, q: Vec2) -> Vec4 {
+    let adv = ttf_advance(ch);
+    let len = match op_id { 0 => 6, 1 => 5, 2 => 7, 3 => 3, 4 => 7, 5 => 5, 6 => 5, _ => 4 };
+    let org = vec2(rect_middle(r).x - float(len) * adv * 0.5, rect_middle(r).y - ch * 0.5);
+    return match op_id {
+        0 => ttf_lit8(atlas, [83, 84, 65, 84, 85, 83, 0, 0], 6, q, org, ch, col),       // STATUS
+        1 => ttf_lit8(atlas, [71, 82, 65, 80, 72, 0, 0, 0], 5, q, org, ch, col),         // GRAPH
+        2 => ttf_lit8(atlas, [75, 69, 82, 78, 69, 76, 83, 0], 7, q, org, ch, col),       // KERNELS
+        3 => ttf_lit8(atlas, [68, 79, 67, 0, 0, 0, 0, 0], 3, q, org, ch, col),           // DOC
+        4 => ttf_lit8(atlas, [72, 73, 83, 84, 79, 82, 89, 0], 7, q, org, ch, col),       // HISTORY
+        5 => ttf_lit8(atlas, [80, 82, 79, 86, 69, 0, 0, 0], 5, q, org, ch, col),         // PROVE
+        6 => ttf_lit8(atlas, [84, 82, 65, 67, 69, 0, 0, 0], 5, q, org, ch, col),         // TRACE
+        _ => ttf_lit8(atlas, [69, 86, 65, 76, 0, 0, 0, 0], 4, q, org, ch, col)           // EVAL
+    };
+}
+
+/// Renders the live Creation Protocol Console (`PROTO` tab in Pane B, right next to `INSPECT`).
+fn draw_proto_panel(
+    atlas: Grid<Float as unorm8>,
+    cards: Rows<UiCard>,
+    proto_tx: Rows<Int>,
+    reply: Rows<Int>,
+    st: StatusRow,
+    u: UiState,
+    th: ThemePalette,
+    area: Rect,
+    s: Float,
+    breath: Float,
+    q: Vec2
+) -> Vec4 {
+    let k = ui_scale(s);
+    let op = u.glass_opacity;
+    let raw_rep = size(reply);
+    let rep_len = if raw_rep > 0 && at(reply, raw_rep - 1) == 0 { raw_rep - 1 } else { raw_rep };
+    let rep_err = proto_reply_is_error(reply, rep_len);
+
+    // 1. Live Wire Header Telemetry Card (`WIRE  OK/ERR/IDLE   SEQ #N   RX <bytes>B`)
+    let hdr_r = proto_header_rect(area, s);
+    if contains(hdr_r, q) {
+        let stat_col = if rep_len == 0 { vec4(th.dim.rgb, 0.75) }
+            else if rep_err { vec4(0.98, 0.32, 0.38, 1.0) }
+            else { th.accent2 };
+        let card_a = mix(0.58, 0.90, op);
+        let box_px = ui_draw_sharp_box(
+            hdr_r, 1.0, false,
+            vec4(th.card_rgb * 1.08, card_a), vec4(th.card_rgb * 0.90, card_a),
+            vec4(stat_col.rgb, 0.85), vec4(th.accent.rgb, 0.35), vec4(th.border_rgb, 0.14),
+            0.08, q
+        );
+        let mid_y = rect_middle(hdr_r).y;
+        let ch = 10.0 * k;
+        let ty = mid_y - ch * 0.5;
+        let pip = disc(vec2(hdr_r.lo.x + 10.0 * k, mid_y), 2.8 * k, stat_col, q);
+        let lbl = ttf_lit8(atlas, [80, 82, 79, 84, 79, 67, 79, 76], 8, q, vec2(hdr_r.lo.x + 18.0 * k, ty), ch, th.ink);
+        let st_px = if rep_len == 0 {
+            ttf_lit8(atlas, [73, 68, 76, 69, 0, 0, 0, 0], 4, q, vec2(hdr_r.lo.x + 76.0 * k, ty), ch, th.dim)
+        } else if rep_err {
+            ttf_lit8(atlas, [69, 82, 82, 0, 0, 0, 0, 0], 3, q, vec2(hdr_r.lo.x + 76.0 * k, ty), ch, stat_col)
+        } else {
+            ttf_lit8(atlas, [79, 75, 0, 0, 0, 0, 0, 0], 2, q, vec2(hdr_r.lo.x + 76.0 * k, ty), ch, stat_col)
+        };
+        let adv = ttf_advance(ch);
+        let seq_w = float(digit_count(u.cmd_seq)) * adv;
+        let rx_w = float(digit_count(rep_len)) * adv;
+        let rx_x = hdr_r.hi.x - 8.0 * k - rx_w - adv;
+        let rx_px = over(
+            ttf_int(atlas, rep_len, q, vec2(rx_x, ty), ch, th.accent2),
+            ttf_lit8(atlas, [66, 0, 0, 0, 0, 0, 0, 0], 1, q, vec2(rx_x + rx_w, ty), ch, th.dim)
+        );
+        let seq_x = rx_x - 10.0 * k - seq_w - adv;
+        let seq_px = if seq_x > hdr_r.lo.x + 104.0 * k {
+            over(
+                ttf_lit8(atlas, [35, 0, 0, 0, 0, 0, 0, 0], 1, q, vec2(seq_x, ty), ch, th.dim),
+                ttf_int(atlas, u.cmd_seq, q, vec2(seq_x + adv, ty), ch, th.ink)
+            )
+        } else { clear() };
+        return over(over(over(box_px, pip), over(lbl, st_px)), over(seq_px, rx_px));
+    }
+
+    // 2. ECS-driven 4x2 Quick-Op Chip Grid (`cards[0..7]`)
+    let chip_hit = uc_pick_slice(cards, 0, 8, q);
+    if chip_hit >= 0 {
+        let cc = at(cards, chip_hit);
+        let r = uc_v2r(cc.rect);
+        let oid = cc.target_idx;
+        let hov = u.hover_kind == 63 && u.hover_index == oid;
+        let node_ctx = (oid == 5 || oid == 6) && u.selected_node >= 0;
+        let bg = fill(r, 0.0, if hov { vec4(th.accent.rgb, 0.28) } else { theme_card_bg(th, op, false) }, q);
+        let bd = outline(r, 0.0, 1.0, if hov { th.accent } else if node_ctx { vec4(th.accent2.rgb, 0.52) } else { theme_border(th) }, q);
+        let pip = if node_ctx { disc(vec2(r.lo.x + 5.5 * k, rect_middle(r).y), 1.8 * k, th.accent2, q) } else { clear() };
+        let lbl = draw_proto_chip_label(atlas, oid, r, 9.0 * k, if hov { th.ink } else if node_ctx { th.accent2 } else { vec4(th.ink.rgb, 0.86) }, q);
+        return over(over(over(bg, bd), pip), lbl);
+    }
+
+    // 3. ECS-driven Interactive Console Input (`cards[8]`), `SEND` (`cards[9]`), `×` Clear (`cards[10]`)
+    let ctl_hit = uc_pick_slice(cards, 8, 3, q);
+    if ctl_hit >= 0 {
+        let cc = at(cards, ctl_hit);
+        let r = uc_v2r(cc.rect);
+        if ctl_hit == 8 {
+            let hov = u.hover_kind == 64;
+            let bg = fill(r, 0.0, vec4(th.track_rgb, 0.94), q);
+            let bd = outline(r, 0.0, 1.0, if u.proto_focus { th.accent } else if hov { vec4(th.accent.rgb, 0.55) } else { theme_border(th) }, q);
+            let ch = 10.0 * k;
+            let adv = ttf_advance(ch);
+            let ty = rect_middle(r).y - ch * 0.5;
+            let prompt = ttf_lit8(atlas, [62, 0, 0, 0, 0, 0, 0, 0], 1, q, vec2(r.lo.x + 6.0 * k, ty), ch, if u.proto_focus { th.accent } else { th.dim });
+            let tx0 = r.lo.x + 15.0 * k;
+            let vis_cols = max(6, int(floor(max(1.0, r.hi.x - tx0 - 6.0 * k) / adv)));
+            let scroll_c = max(0, u.proto_len - vis_cols + 1);
+            let txt = if u.proto_len > 0 {
+                let rel_x = q.x - tx0;
+                let rel_y = q.y - ty;
+                if rel_x >= 0.0 && rel_y >= 0.0 && rel_y < ch && rel_x < float(vis_cols) * adv {
+                    let ci = scroll_c + int(floor(rel_x / adv));
+                    if ci >= 0 && ci < u.proto_len {
+                        let code = u.proto_buf[clamp(ci, 0, 63)];
+                        if code > 32 {
+                            let uv = vec2((rel_x - float(ci - scroll_c) * adv) / adv, rel_y / ch);
+                            let cov = ttf_glyph_uv(atlas, code, uv, ch);
+                            if cov > 0.002 { faded(th.ink, cov) } else { clear() }
+                        } else { clear() }
+                    } else { clear() }
+                } else { clear() }
+            } else {
+                // Placeholder: `op / {}`
+                ttf_lit8(atlas, [111, 112, 32, 47, 32, 123, 125, 0], 7, q, vec2(tx0, ty), ch, vec4(th.dim.rgb, 0.65))
+            };
+            let cx = tx0 + float(u.proto_len - scroll_c) * adv + 1.0 * k;
+            let caret = if u.proto_focus && abs(q.x - cx) < 0.75 * k && q.y >= r.lo.y + 4.5 * k && q.y <= r.hi.y - 4.5 * k {
+                vec4(th.accent.rgb, 0.45 + 0.55 * breath)
+            } else { clear() };
+            return over(over(over(bg, bd), prompt), over(txt, caret));
+        }
+        if ctl_hit == 9 {
+            let hov = u.hover_kind == 65;
+            let en = u.proto_len > 0;
+            let bg = fill(r, 0.0, if en && hov { th.accent } else if en { vec4(th.accent.rgb, 0.28) } else { vec4(th.btn_rgb, 0.45) }, q);
+            let bd = outline(r, 0.0, 1.0, if en { vec4(th.accent.rgb, 0.85) } else { theme_border(th) }, q);
+            let ch = 9.5 * k;
+            let org = vec2(rect_middle(r).x - 2.0 * ttf_advance(ch), rect_middle(r).y - ch * 0.5);
+            let lbl = ttf_lit8(atlas, [83, 69, 78, 68, 0, 0, 0, 0], 4, q, org, ch, if en && hov { th.on_accent } else if en { th.ink } else { th.dim });
+            return over(over(bg, bd), lbl);
+        }
+        // 10: Clear (`×`)
+        let hov = u.hover_kind == 66;
+        let bg = fill(r, 0.0, if hov { vec4(0.95, 0.30, 0.38, 0.24) } else { vec4(th.btn_rgb, 0.45) }, q);
+        let bd = outline(r, 0.0, 1.0, if hov { vec4(0.95, 0.34, 0.42, 0.80) } else { theme_border(th) }, q);
+        let cc_pt = rect_middle(r);
+        let xr = 3.0 * k;
+        let xcol = if hov { vec4(1.0, 0.52, 0.58, 1.0) } else { th.dim };
+        let xpx = over(
+            segment(cc_pt + vec2(-xr, -xr), cc_pt + vec2(xr, xr), 1.15 * k, xcol, q),
+            segment(cc_pt + vec2(xr, -xr), cc_pt + vec2(-xr, xr), 1.15 * k, xcol, q)
+        );
+        return over(over(bg, bd), xpx);
+    }
+
+    // 4. Live `TX REQ ->` Last Emitted JSON Card
+    let tx_r = proto_tx_rect(area, s);
+    if contains(tx_r, q) {
+        let bg = fill(tx_r, 0.0, theme_card_bg(th, op, false), q);
+        let bd = outline(tx_r, 0.0, 1.0, theme_border(th), q);
+        let ch_h = 8.8 * k;
+        let hdr = ttf_lit8(atlas, [84, 88, 32, 82, 69, 81, 0, 0], 6, q, vec2(tx_r.lo.x + 7.0 * k, tx_r.lo.y + 4.0 * k), ch_h, th.accent);
+        let tx_n = min(size(proto_tx), 640);
+        let has_tx = tx_n > 0 && at(proto_tx, 0) != 0;
+        let inner = Rect { lo: vec2(tx_r.lo.x + 7.0 * k, tx_r.lo.y + 16.0 * k), hi: vec2(tx_r.hi.x - 7.0 * k, tx_r.hi.y - 4.0 * k) };
+        let body = if has_tx {
+            ttf_rows_wrapped(atlas, proto_tx, tx_n, inner, 0.0, 9.4 * k, 12.2 * k, true, th, q)
+        } else {
+            ttf_lit8(atlas, [45, 45, 0, 0, 0, 0, 0, 0], 2, q, inner.lo, 9.4 * k, th.dim)
+        };
+        return over(over(bg, bd), over(hdr, body));
+    }
+
+    // 5. Live `RX REP <-` Syntax-Highlighted Scrollable JSON Viewer
+    let rx_r = proto_rx_rect(area, s);
+    if contains(rx_r, q) {
+        let bg = fill(rx_r, 0.0, vec4(th.card_rgb * 0.86, mix(0.62, 0.94, op)), q);
+        let bd_col = if rep_err { vec4(0.98, 0.34, 0.40, 0.62) } else if rep_len > 0 { vec4(th.accent2.rgb, 0.36) } else { theme_border(th) };
+        let bd = outline(rx_r, 0.0, 1.0, bd_col, q);
+        let ch_h = 8.8 * k;
+        let hdr = ttf_lit8(atlas, [82, 88, 32, 82, 69, 80, 0, 0], 6, q, vec2(rx_r.lo.x + 7.0 * k, rx_r.lo.y + 4.5 * k), ch_h, if rep_err { vec4(0.98, 0.42, 0.48, 1.0) } else { th.accent2 });
+        let div = if abs(q.y - (rx_r.lo.y + 16.5 * k)) < 0.5 && q.x > rx_r.lo.x + 5.0 * k && q.x < rx_r.hi.x - 5.0 * k {
+            vec4(th.border_rgb, 0.16)
+        } else { clear() };
+        let inner = Rect { lo: vec2(rx_r.lo.x + 7.0 * k, rx_r.lo.y + 19.5 * k), hi: vec2(rx_r.hi.x - 7.0 * k, rx_r.hi.y - 5.0 * k) };
+        let body = if rep_len > 0 {
+            ttf_rows_wrapped(atlas, reply, rep_len, inner, u.proto_scroll, 9.8 * k, 13.0 * k, true, th, q)
+        } else {
+            ttf_lit8(atlas, [82, 69, 65, 68, 89, 0, 0, 0], 5, q, inner.lo, 9.8 * k, th.dim)
+        };
+        return over(over(over(bg, bd), over(hdr, div)), body);
+    }
+
+    return clear();
+}

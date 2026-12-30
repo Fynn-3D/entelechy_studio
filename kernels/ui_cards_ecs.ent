@@ -1,11 +1,12 @@
 // Studio Dynamic Card & List Layout Emitter (`domain = 64` -> 100% JIT-resident, 0.00 ms GPU wait!).
 // Built on `ui_ecs.entpkg` (`UiCard`, `UiWorkspace`, `uc_*`) using Pane A / Pane B tab mutual exclusivity:
-//   Pane B (`0..31`): `PARAMS` (0..31) OR `INSPECT` params (0..19) + input ports (20..31)
+//   Pane B (`0..31`): `PARAMS` (0..31) OR `INSPECT` params (0..19) + ports (20..31) OR `PROTO` chips (0..7) + console (8..10)
 //   Pane A (`32..63`): `NODES` outliner (32..63) OR `+ Add Node` chips (32..37) + kernel rows (38..63)
 use "ui.entpkg";
 use "ui_ecs.entpkg";
 use "types.ent";
 use "layout.ent";
+use "font.ent";
 use "color_wheel.ent";
 use "workbench.ent";
 
@@ -67,6 +68,7 @@ kernel studio.ui_cards_emit@1 {
     input ports: Rows<PortRow>;
     input kernels: Rows<KernelRow>;
     input nparams: Rows<NodeParamRow>;
+    input reply: Rows<Int>;
     output result: Rows<UiCard>;
     compute {
         let id = element();
@@ -150,6 +152,52 @@ kernel studio.ui_cards_emit@1 {
                     pane: 1, action: 52, aux_action: 0,
                     target_idx: pi, aux_idx: -1, flags: flags, total_h: tot_h
                 };
+            }
+
+            // `PROTO` tab (`pane_b_tab == 2`): 8 quick-op chips (0..7) + console input (8) + SEND (9) + CLR (10)
+            if u.pane_b_tab == 2 {
+                let rx_r = proto_rx_rect(pb_area, s);
+                let ch_rx = 9.8 * k;
+                let line_h = 13.0 * k;
+                let cols = max(12, int(floor(max(1.0, rect_size(rx_r).x - 16.0 * k) / ttf_advance(ch_rx))));
+                let raw_n = size(reply);
+                let rep_n = if raw_n > 0 && at(reply, raw_n - 1) == 0 { raw_n - 1 } else { raw_n };
+                let lines = max(1, (max(1, rep_n) + cols - 1) / cols);
+                let rx_tot_h = float(lines) * line_h + 10.0 * k;
+                if id < 8 {
+                    let cr = proto_chip_rect(pb_area, s, id);
+                    return UiCard {
+                        valid: true, visible: true,
+                        rect: uc_r2v(cr), aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(pb_area),
+                        pane: 7, action: 63, aux_action: 0,
+                        target_idx: id, aux_idx: rep_n, flags: 0, total_h: rx_tot_h
+                    };
+                }
+                if id == 8 {
+                    return UiCard {
+                        valid: true, visible: true,
+                        rect: uc_r2v(proto_input_box_rect(pb_area, s)), aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(pb_area),
+                        pane: 8, action: 64, aux_action: 0,
+                        target_idx: 0, aux_idx: rep_n, flags: 0, total_h: rx_tot_h
+                    };
+                }
+                if id == 9 {
+                    return UiCard {
+                        valid: true, visible: true,
+                        rect: uc_r2v(proto_send_btn_rect(pb_area, s)), aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(pb_area),
+                        pane: 8, action: 65, aux_action: 0,
+                        target_idx: 0, aux_idx: rep_n, flags: 0, total_h: rx_tot_h
+                    };
+                }
+                if id == 10 {
+                    return UiCard {
+                        valid: true, visible: true,
+                        rect: uc_r2v(proto_clear_btn_rect(pb_area, s)), aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(pb_area),
+                        pane: 8, action: 66, aux_action: 0,
+                        target_idx: 0, aux_idx: rep_n, flags: 0, total_h: rx_tot_h
+                    };
+                }
+                return uc_empty_card();
             }
 
             // `INSPECT` tab (`pane_b_tab == 1`)
