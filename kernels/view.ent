@@ -1,0 +1,480 @@
+// Master GPU Studio Compositor (`studio.view@1`):
+//   - Declarative workspace solved ONCE via `studio_workspace(win, s, u)` (`ui_ecs.entpkg`)
+//   - Reads 64-slot ECS `Rows<UiWidget>` + `Rows<UiCard>` with O(1)-per-pixel cost
+//   - Delegates panel cards to `cards_view.ent`, Node Nebula to `nebula_view.ent`, chrome to `glass.ent` + `ui_ecs.entpkg`
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "icons.ent";
+use "font.ent";
+use "ui_ecs.ent";
+use "glass.ent";
+use "cards_view.ent";
+use "nebula_view.ent";
+use "pie_menu.ent";
+
+fn draw_tab_item(
+    atlas: Grid<Float as unorm8>,
+    labels: Rows<Int>,
+    r: Rect,
+    glyph_kind: Int,
+    slot: Int,
+    len: Int,
+    active: Bool,
+    hovered: Bool,
+    th: ThemePalette,
+    op: Float,
+    k: Float,
+    q: Vec2
+) -> Vec4 {
+    if !near_rect(r, q, 1.0) { return clear(); }
+    let bg = if active { vec4(th.accent.rgb, mix(0.12, 0.18, op)) }
+        else if hovered { vec4(th.btn_hover_rgb, mix(0.45, 0.68, op)) }
+        else { vec4(th.btn_rgb, mix(0.22, 0.40, op)) };
+    let base = fill(r, 4.0 * k, bg, q);
+    let ind = if active {
+        fill(Rect { lo: vec2(r.lo.x + 6.0 * k, r.hi.y - 1.8 * k), hi: vec2(r.hi.x - 6.0 * k, r.hi.y) }, 1.0 * k, th.accent, q)
+    } else { clear() };
+    let ch = 10.5 * k;
+    let ink = if active { th.accent } else if hovered { th.ink } else { th.dim };
+    let mid_y = rect_middle(r).y;
+    let glyph = draw_tab_glyph(vec2(r.lo.x + 11.0 * k, mid_y), glyph_kind, ink, k, q);
+    let txt = ttf_slot(atlas, labels, slot, len, q, vec2(r.lo.x + 19.0 * k, mid_y - ch * 0.5), ch, ink);
+    return over(over(over(base, ind), glyph), txt);
+}
+
+fn draw_drawer_header(
+    atlas: Grid<Float as unorm8>,
+    labels: Rows<Int>,
+    widgets: Rows<UiWidget>,
+    st: StatusRow,
+    u: UiState,
+    th: ThemePalette,
+    ws: UiWorkspace,
+    s: Float,
+    q: Vec2
+) -> Vec4 {
+    let hdr = ws.header;
+    if !contains(hdr, q) { return clear(); }
+    let dr = ws.drawer;
+    let k = ui_scale(s);
+    let op = u.glass_opacity;
+    let mid_y = rect_middle(hdr).y;
+    let edge_m = drawer_world_edge_mask(dr, u.dock_edge, u.split_viewport, k, q);
+
+    let bg = fill(hdr, 0.0, vec4(th.hdr_rgb, mix(0.22, 0.50, op) * edge_m), q);
+    let line = if abs(q.y - hdr.hi.y) < 0.55 { vec4(th.border_rgb, 0.16 * edge_m) } else { clear() };
+
+    let has_err = st.status[0] != 0
+        && !(st.status[0] == 111 && st.status[1] == 107 && st.status[2] == 0)
+        && !(st.status[0] == 114 && st.status[1] == 117 && st.status[2] == 110 && st.status[3] == 110)
+        && !(st.status[0] == 112 && st.status[1] == 97 && st.status[2] == 117 && st.status[3] == 115);
+    let dot_col = if !st.loaded || has_err { vec4(0.98, 0.30, 0.34, 1.0) }
+        else if st.dirty { vec4(1.0, 0.74, 0.24, 1.0) }
+        else if st.paused { th.state_accent }
+        else { th.accent };
+    let dot = disc(vec2(hdr.lo.x + 12.0 * k, mid_y), 3.3 * k, dot_col, q);
+
+    let h_max_s = hdr_icon_max_scroll(dr, s);
+    let h_strip = hdr_icon_strip_rect(dr, s);
+    let hs = clamp(u.hdr_icon_scroll, 0.0, h_max_s);
+    let left_limit = if u.hdr_icons_open {
+        max(h_strip.lo.x - 4.0 * k, header_btn_rect_scrolled(dr, s, 12, hs).lo.x - 8.0 * k)
+    } else {
+        header_toggle_btn_rect(dr, s).lo.x - 8.0 * k
+    };
+    let avail_w = left_limit - (hdr.lo.x + 22.0 * k);
+    let ch_t = 12.0 * k;
+    let title = if avail_w > 52.0 * k {
+        let max_c = clamp(int(floor(min(avail_w, 130.0 * k) / ttf_advance(ch_t))), 4, 20);
+        ttf_arr24(atlas, st.scene, max_c, q, vec2(hdr.lo.x + 22.0 * k, mid_y - ch_t * 0.5), ch_t, th.ink)
+    } else { clear() };
+
+    let ch_tel = 10.5 * k;
+    let ty_tel = mid_y - ch_tel * 0.5;
+    let tel_x = hdr.lo.x + 114.0 * k;
+    let telemetry = if tel_x + 98.0 * k < left_limit {
+        let fps_w = float(number_width(st.fps, 0)) * ttf_advance(ch_tel);
+        let l1 = ttf_float(atlas, st.fps, 0, q, vec2(tel_x, ty_tel), ch_tel, th.ink);
+        let l2 = over(l1, ttf_slot(atlas, labels, 8, 3, q, vec2(tel_x + fps_w + 3.0 * k, ty_tel), ch_tel, th.dim));
+        let ms_x = tel_x + fps_w + 24.0 * k;
+        let ms_w = float(number_width(st.frame_ms, 1)) * ttf_advance(ch_tel);
+        let l3 = over(l2, ttf_float(atlas, st.frame_ms, 1, q, vec2(ms_x, ty_tel), ch_tel, th.accent2));
+        over(l3, ttf_slot(atlas, labels, 9, 2, q, vec2(ms_x + ms_w + 2.5 * k, ty_tel), ch_tel, th.dim))
+    } else { clear() };
+
+    let i_tog = draw_ecs_icon_widget(at(widgets, 3), u.hover_wid == 3, false, th, op, k, q);
+    let icons_px = if u.hdr_icons_open && contains(h_strip, q) {
+        let raw = loop 13 with acc = clear() {
+            let wi = 4 + index();
+            over(acc, draw_ecs_icon_widget(at(widgets, wi), u.hover_wid == wi, wi == 12 && u.drag_mode == 5, th, op, k, q))
+        };
+        let fade_l = if h_max_s > 1.0 && hs < h_max_s - 0.5 { smoothstep(0.0, 12.0 * k, q.x - h_strip.lo.x) } else { 1.0 };
+        let fade_r = if h_max_s > 1.0 && hs > 0.5 { smoothstep(0.0, 12.0 * k, h_strip.hi.x - q.x) } else { 1.0 };
+        vec4(raw.rgb, raw.a * fade_l * fade_r)
+    } else { clear() };
+    let w_hsb = at(widgets, 45);
+    let hdr_sb_vis = w_hsb.visible && (contains(h_strip, pointer()) || (u.drag_mode == 12 && u.drag_index == 4));
+    let hdr_sb = draw_gradient_scrollbar_h(
+        ui_v2r(w_hsb.rect), w_hsb.val0, w_hsb.val1, w_hsb.val2,
+        hdr_sb_vis, u.hover_wid == 45, u.drag_mode == 12 && u.drag_index == 4, th, s, q
+    );
+    return over(over(over(over(bg, line), dot), over(title, telemetry)), over(over(icons_px, hdr_sb), i_tog));
+}
+
+fn draw_pane_a(
+    atlas: Grid<Float as unorm8>,
+    thumbs: Image,
+    labels: Rows<Int>,
+    widgets: Rows<UiWidget>,
+    cards: Rows<UiCard>,
+    st: StatusRow,
+    nodes: Rows<NodeRow>,
+    ports: Rows<PortRow>,
+    kernels: Rows<KernelRow>,
+    poses: Rows<NodePose>,
+    edge_acc: Grid<IVec4>,
+    node_pick: Grid<Int>,
+    u: UiState,
+    th: ThemePalette,
+    ws: UiWorkspace,
+    s: Float,
+    now: Float,
+    breath: Float,
+    q: Vec2
+) -> Vec4 {
+    let pa = ws.pane_a;
+    if u.split_collapsed == 1 || !contains(pa, q) { return clear(); }
+    let k = ui_scale(s);
+    let op = u.glass_opacity;
+    let edge_m = drawer_world_edge_mask(ws.drawer, u.dock_edge, u.split_viewport, k, q);
+    let bar = pane_tabbar_rect(pa, s);
+    let bar_bg = fill(bar, 0.0, vec4(th.tabbar_rgb, mix(0.18, 0.42, op) * edge_m), q);
+    let bar_line = if abs(q.y - bar.hi.y) < 0.5 { vec4(th.border_rgb, 0.13 * edge_m) } else { clear() };
+
+    let tab0 = draw_tab_item(atlas, labels, pane_tab_rect(pa, s, 0), 0, 18, 6, u.pane_a_tab == 0, u.hover_kind == 30, th, op, k, q);
+    let tab1 = draw_tab_item(atlas, labels, pane_tab_rect(pa, s, 1), 1, 17, 5, u.pane_a_tab == 1, u.hover_kind == 31, th, op, k, q);
+
+    let g_count = if st.node_count > 0 && size(nodes) > 0 { clamp(at(nodes, 0).group_count, 0, 32) } else { 0 };
+    let n_strip = neb_icon_strip_rect(pa, s);
+    let n_max_s = neb_icon_max_scroll(pa, s, g_count > 0);
+    let ns = clamp(u.neb_icon_scroll, 0.0, n_max_s);
+    let neb_tog = draw_ecs_icon_widget(at(widgets, 23), u.hover_wid == 23, false, th, op, k, q);
+    let tools_icons = if u.pane_a_tab == 0 && u.neb_icons_open && contains(n_strip, q) {
+        let raw = loop 10 with acc = clear() {
+            let wi = 24 + index();
+            over(acc, draw_ecs_icon_widget(at(widgets, wi), u.hover_wid == wi, false, th, op, k, q))
+        };
+        let fade_l = if n_max_s > 1.0 && ns < n_max_s - 0.5 { smoothstep(0.0, 12.0 * k, q.x - n_strip.lo.x) } else { 1.0 };
+        let fade_r = if n_max_s > 1.0 && ns > 0.5 { smoothstep(0.0, 12.0 * k, n_strip.hi.x - q.x) } else { 1.0 };
+        vec4(raw.rgb, raw.a * fade_l * fade_r)
+    } else { clear() };
+    let w_nsb = at(widgets, 46);
+    let neb_sb_vis = w_nsb.visible && (contains(n_strip, pointer()) || (u.drag_mode == 12 && u.drag_index == 5));
+    let neb_sb = draw_gradient_scrollbar_h(
+        ui_v2r(w_nsb.rect), w_nsb.val0, w_nsb.val1, w_nsb.val2,
+        neb_sb_vis, u.hover_wid == 46, u.drag_mode == 12 && u.drag_index == 5, th, s, q
+    );
+    let tabbar = over(over(over(bar_bg, bar_line), over(tab0, tab1)), over(over(tools_icons, neb_sb), neb_tog));
+
+    let content = ws.pane_a_content;
+    if !contains(content, q) { return tabbar; }
+    let ptr = pointer();
+    let body = if u.pane_a_tab == 0 {
+        let neb_px = draw_nebula_canvas(atlas, thumbs, labels, cards, st, nodes, ports, kernels, poses, edge_acc, node_pick, u, th, ws.drawer, content, s, now, breath, q);
+        let w_asb = at(widgets, 44);
+        let add_sb = if w_asb.visible {
+            let list = ui_v2r(w_asb.clip);
+            let vis_add = contains(list, ptr) || (u.drag_mode == 12 && u.drag_index == 3);
+            draw_gradient_scrollbar(ui_v2r(w_asb.rect), w_asb.val0, w_asb.val1, w_asb.val2, vis_add, u.hover_wid == 44, u.drag_mode == 12 && u.drag_index == 3, th, s, q)
+        } else { clear() };
+        over(neb_px, add_sb)
+    } else {
+        let area = ws.pane_a_area;
+        let n_count = max(0, min(st.node_count, size(nodes)));
+        let w_psb = at(widgets, 41);
+        let vis_pa = w_psb.visible && (contains(content, ptr) || (u.drag_mode == 12 && u.drag_index == 0));
+        let sb_px = draw_gradient_scrollbar(ui_v2r(w_psb.rect), w_psb.val0, w_psb.val1, w_psb.val2, vis_pa, u.hover_wid == 41, u.drag_mode == 12 && u.drag_index == 0, th, s, q);
+        let list_px = if !contains(area, q) {
+            clear()
+        } else if n_count == 0 {
+            ttf_slot(atlas, labels, 15, 8, q, vec2(area.lo.x + 8.0 * k, area.lo.y + 10.0 * k), 12.0 * k, th.dim)
+        } else {
+            let nd_hit = uc_pick_slice(cards, 32, 32, q);
+            if nd_hit >= 0 {
+                let nc = at(cards, nd_hit);
+                let idx = nc.target_idx;
+                if idx >= 0 && idx < n_count && at(nodes, idx).valid {
+                    draw_node_row_card(atlas, thumbs, labels, st, at(nodes, idx), u, th, uc_v2r(nc.rect), idx, s, q)
+                } else { clear() }
+            } else { clear() }
+        };
+        over(list_px, sb_px)
+    };
+    return over(body, tabbar);
+}
+
+fn draw_pane_b_status_hint(
+    atlas: Grid<Float as unorm8>,
+    labels: Rows<Int>,
+    widgets: Rows<UiWidget>,
+    ports: Rows<PortRow>,
+    u: UiState,
+    th: ThemePalette,
+    bar: Rect,
+    tab1_hi_x: Float,
+    k: Float,
+    q: Vec2
+) -> Vec4 {
+    if bar.hi.x - tab1_hi_x < 88.0 * k { return clear(); }
+    let ch = 10.0 * k;
+    let mid_y = rect_middle(bar).y;
+    let ty = mid_y - ch * 0.5;
+    let hk = u.hover_kind;
+
+    if u.hover_port >= 0 && u.hover_port < size(ports) {
+        let p = at(ports, u.hover_port);
+        let px = max(tab1_hi_x + 12.0 * k, bar.hi.x - 102.0 * k);
+        let pdot = disc(vec2(px - 6.0 * k, mid_y), 2.3 * k, if p.is_output { th.accent } else { th.accent2 }, q);
+        return over(pdot, ttf_arr16(atlas, p.name, 14, q, vec2(px, ty), ch, th.ink));
+    }
+
+    let hw = if u.hover_wid >= 0 && u.hover_wid < size(widgets) { at(widgets, u.hover_wid) } else { ui_empty_widget() };
+    let has_ecs_hint = hw.valid && hw.hint_slot >= 0 && hw.hint_len > 0;
+    let hint_slot = if has_ecs_hint { hw.hint_slot }
+        else if u.drag_mode == 5 { 36 }
+        else if hk == 56 { 42 }
+        else if u.drag_mode == 8 { 41 }
+        else { theme_label_slot(u.theme_id) };
+    let hint_len = if has_ecs_hint { hw.hint_len }
+        else if u.drag_mode == 5 { 5 }
+        else if hk == 56 { 6 }
+        else if u.drag_mode == 8 { 4 }
+        else { theme_label_len(u.theme_id) };
+
+    let pct = int(round(u.glass_opacity * 100.0));
+    let pw = float(digit_count(pct)) * ttf_advance(ch);
+    let px = bar.hi.x - 10.0 * k - pw;
+    let hx = px - 7.0 * k - float(hint_len) * ttf_advance(ch);
+    let dot = disc(vec2(hx - 6.0 * k, mid_y), 2.3 * k, th.accent, q);
+    let lbl = ttf_slot(atlas, labels, hint_slot, hint_len, q, vec2(hx, ty), ch, vec4(th.ink.rgb, 0.78));
+    let num = ttf_int(atlas, pct, q, vec2(px, ty), ch, th.accent2);
+    return over(over(dot, lbl), num);
+}
+
+fn draw_pane_b(
+    atlas: Grid<Float as unorm8>,
+    thumbs: Image,
+    labels: Rows<Int>,
+    widgets: Rows<UiWidget>,
+    cards: Rows<UiCard>,
+    st: StatusRow,
+    params: Rows<ParamRow>,
+    nodes: Rows<NodeRow>,
+    ports: Rows<PortRow>,
+    nparams: Rows<NodeParamRow>,
+    swatches: Rows<SwatchRow>,
+    u: UiState,
+    th: ThemePalette,
+    ws: UiWorkspace,
+    s: Float,
+    q: Vec2
+) -> Vec4 {
+    let pb = ws.pane_b;
+    if u.split_collapsed == 2 || !contains(pb, q) { return clear(); }
+    let k = ui_scale(s);
+    let op = u.glass_opacity;
+    let edge_m = drawer_world_edge_mask(ws.drawer, u.dock_edge, u.split_viewport, k, q);
+    let bar = pane_tabbar_rect(pb, s);
+    let bar_bg = fill(bar, 0.0, vec4(th.tabbar_rgb, mix(0.18, 0.42, op) * edge_m), q);
+    let bar_line = if abs(q.y - bar.hi.y) < 0.5 { vec4(th.border_rgb, 0.13 * edge_m) } else { clear() };
+
+    let tr0 = pane_tab_rect(pb, s, 0);
+    let tr1 = pane_tab_rect(pb, s, 1);
+    let tab0 = draw_tab_item(atlas, labels, tr0, 2, 1, 6, u.pane_b_tab == 0, u.hover_kind == 50, th, op, k, q);
+    let tab1 = draw_tab_item(atlas, labels, tr1, 3, 26, 7, u.pane_b_tab == 1, u.hover_kind == 51, th, op, k, q);
+    let hint = draw_pane_b_status_hint(atlas, labels, widgets, ports, u, th, bar, tr1.hi.x, k, q);
+    let tabbar = over(over(over(bar_bg, bar_line), over(tab0, tab1)), hint);
+
+    let area = ws.pane_b_area;
+    let pb_content = ws.pane_b_content;
+    let ptr = pointer();
+    let sw_count = max(0, min(st.swatch_count, size(swatches)));
+    let body = if u.pane_b_tab == 0 {
+        let p_count = max(0, min(st.param_count, size(params)));
+        let w_pbs = at(widgets, 42);
+        let vis_pb = w_pbs.visible && (contains(pb_content, ptr) || (u.drag_mode == 12 && u.drag_index == 1));
+        let sb_px = draw_gradient_scrollbar(ui_v2r(w_pbs.rect), w_pbs.val0, w_pbs.val1, w_pbs.val2, vis_pb, u.hover_wid == 42, u.drag_mode == 12 && u.drag_index == 1, th, s, q);
+        let list_px = if !contains(area, q) {
+            clear()
+        } else if p_count == 0 {
+            ttf_slot(atlas, labels, 14, 8, q, vec2(area.lo.x + 8.0 * k, area.lo.y + 10.0 * k), 12.0 * k, th.dim)
+        } else {
+            let pm_hit = uc_pick_slice(cards, 0, 32, q);
+            if pm_hit >= 0 {
+                let pc = at(cards, pm_hit);
+                let idx = pc.target_idx;
+                if idx >= 0 && idx < p_count && at(params, idx).valid {
+                    let p_single_c = (pc.flags / 4) % 2 != 0;
+                    draw_param_card(atlas, labels, at(params, idx), swatches, sw_count, p_single_c, u, th, uc_v2r(pc.rect), idx, s, q)
+                } else { clear() }
+            } else { clear() }
+        };
+        over(list_px, sb_px)
+    } else {
+        let w_ins = at(widgets, 43);
+        let vis_in = w_ins.visible && (contains(pb_content, ptr) || (u.drag_mode == 12 && u.drag_index == 2));
+        let sb_px = draw_gradient_scrollbar(ui_v2r(w_ins.rect), w_ins.val0, w_ins.val1, w_ins.val2, vis_in, u.hover_wid == 43, u.drag_mode == 12 && u.drag_index == 2, th, s, q);
+        let insp_px = if contains(area, q) {
+            draw_node_inspect_panel(atlas, thumbs, labels, widgets, cards, st, nodes, ports, nparams, u, th, area, s, q)
+        } else { clear() };
+        over(insp_px, sb_px)
+    };
+    return over(body, tabbar);
+}
+
+// ---------------------------------------------------------------- sashes, whisper tab & status toast
+
+fn draw_inner_split_chrome(ws: UiWorkspace, s: Float, u: UiState, th: ThemePalette, breath: Float, q: Vec2) -> Vec4 {
+    let k = ui_scale(s);
+    let hovered = u.hover_kind == 22 || u.hover_kind == 20 || u.hover_kind == 21;
+    let sash = draw_feathered_sash(ws.body, ws.split_pos, ws.split_horiz, false, th, breath, hovered, u.drag_mode == 3, k, q);
+    if !hovered { return sash; }
+    let col_a = if u.hover_kind == 20 { vec4(th.accent.rgb, 0.96) } else { vec4(th.ink.rgb, 0.62) };
+    let col_b = if u.hover_kind == 21 { vec4(th.accent.rgb, 0.96) } else { vec4(th.ink.rgb, 0.62) };
+    let chevrons = if u.split_collapsed == 0 {
+        over(
+            draw_soft_chevron(rect_middle(ws.inner_collapse_a), 3.8 * k, 1.2 * k, if ws.split_horiz { 0 } else { 2 }, col_a, q),
+            draw_soft_chevron(rect_middle(ws.inner_collapse_b), 3.8 * k, 1.2 * k, if ws.split_horiz { 1 } else { 3 }, col_b, q)
+        )
+    } else if u.split_collapsed == 1 {
+        draw_soft_chevron(rect_middle(ws.inner_collapse_a), 4.2 * k, 1.3 * k, if ws.split_horiz { 1 } else { 3 }, col_a, q)
+    } else {
+        draw_soft_chevron(rect_middle(ws.inner_collapse_b), 4.2 * k, 1.3 * k, if ws.split_horiz { 0 } else { 2 }, col_b, q)
+    };
+    return over(sash, chevrons);
+}
+
+fn draw_outer_sash_chrome(ws: UiWorkspace, win: Vec2, s: Float, u: UiState, th: ThemePalette, breath: Float, q: Vec2) -> Vec4 {
+    let k = ui_scale(s);
+    let dr = ws.drawer;
+    let is_vert = is_side_dock(u.dock_edge);
+    let pos = match u.dock_edge {
+        0 => max(1.5 * k, dr.lo.x),
+        1 => min(win.x - 1.5 * k, dr.hi.x),
+        2 => max(1.5 * k, dr.lo.y),
+        _ => min(win.y - 1.5 * k, dr.hi.y)
+    };
+    let hovered = u.hover_kind == 3 || u.hover_kind == 2;
+    let sash = draw_feathered_sash(dr, pos, is_vert, true, th, breath, hovered, u.drag_mode == 2, k, q);
+    if !hovered { return sash; }
+    let dir_out = match u.dock_edge { 0 => 1, 1 => 0, 2 => 3, _ => 2 };
+    let c_col = if u.hover_kind == 2 { vec4(th.accent.rgb, 0.98) } else { vec4(th.ink.rgb, 0.72) };
+    return over(sash, draw_soft_chevron(rect_middle(ws.outer_collapse), 4.4 * k, 1.4 * k, dir_out, c_col, q));
+}
+
+fn draw_collapsed_whisper_tab(ws: UiWorkspace, win: Vec2, s: Float, u: UiState, th: ThemePalette, breath: Float, q: Vec2) -> Vec4 {
+    let k = ui_scale(s);
+    let tab = ws.collapsed_tab;
+    if !near_rect(tab, q, 28.0 * k) { return clear(); }
+    let is_vert = is_side_dock(u.dock_edge);
+    let pos = match u.dock_edge { 0 => win.x - 2.5 * k, 1 => 2.5 * k, 2 => win.y - 2.5 * k, _ => 2.5 * k };
+    if u.hover_kind != 1 { return draw_feathered_sash(tab, pos, is_vert, true, th, breath, false, false, k, q); }
+    let sash = draw_feathered_sash(tab, pos, is_vert, true, th, breath, true, false, k, q);
+    let dir_in = match u.dock_edge { 0 => 0, 1 => 1, 2 => 2, _ => 3 };
+    return over(sash, draw_soft_chevron(rect_middle(tab), 4.8 * k, 1.5 * k, dir_in, vec4(th.accent.rgb, 0.98), q));
+}
+
+fn draw_status_toast(atlas: Grid<Float as unorm8>, st: StatusRow, dr: Rect, s: Float, q: Vec2) -> Vec4 {
+    let has_err = st.status[0] != 0
+        && !(st.status[0] == 111 && st.status[1] == 107 && st.status[2] == 0)
+        && !(st.status[0] == 114 && st.status[1] == 117 && st.status[2] == 110 && st.status[3] == 110)
+        && !(st.status[0] == 112 && st.status[1] == 97 && st.status[2] == 117 && st.status[3] == 115);
+    if !has_err { return clear(); }
+    let k = ui_scale(s);
+    let toast = Rect { lo: vec2(dr.lo.x + 10.0 * k, dr.hi.y - 28.0 * k), hi: vec2(dr.hi.x - 10.0 * k, dr.hi.y - 6.0 * k) };
+    if !contains(toast, q) { return clear(); }
+    let bg = fill(toast, 5.0 * k, vec4(0.18, 0.04, 0.07, 0.92), q);
+    let bd = outline(toast, 5.0 * k, 1.0, vec4(1.0, 0.34, 0.42, 0.85), q);
+    let ch = 10.5 * k;
+    let rel = q - vec2(toast.lo.x + 8.0 * k, rect_middle(toast).y - ch * 0.5);
+    let adv = ttf_advance(ch);
+    let max_c = clamp(int(floor((rect_size(toast).x - 16.0 * k) / adv)), 4, 40);
+    let txt = if rel.x >= 0.0 && rel.y >= 0.0 && rel.y < ch && rel.x < float(max_c) * adv {
+        let idx = int(floor(rel.x / adv));
+        let ch_code = st.status[clamp(idx, 0, 39)];
+        if ch_code == 0 {
+            clear()
+        } else {
+            let uv = vec2((rel.x - float(idx) * adv) / adv, rel.y / ch);
+            let cov = ttf_glyph_uv(atlas, ch_code, uv, ch);
+            if cov > 0.002 { faded(vec4(1.0, 0.86, 0.88, 1.0), cov) } else { clear() }
+        }
+    } else { clear() };
+    return over(over(bg, bd), txt);
+}
+
+/// Main Studio GPU compositor (O(1) per pixel for 6..10,000+ nodes!).
+kernel studio.view@1 {
+    requires { field.read; field.write; input.read; time.read; }
+    input world: Image;
+    input glass_bg: Image;
+    input thumbs: Image;
+    input atlas: Grid<Float as unorm8>;
+    input labels: Rows<Int>;
+    input status: Rows<StatusRow>;
+    input params: Rows<ParamRow>;
+    input nodes: Rows<NodeRow>;
+    input ports: Rows<PortRow>;
+    input kernels: Rows<KernelRow>;
+    input nparams: Rows<NodeParamRow>;
+    input swatches: Rows<SwatchRow>;
+    input poses: Rows<NodePose>;
+    input edge_acc: Grid<IVec4>;
+    input node_pick: Grid<Int>;
+    input widgets: Rows<UiWidget>;
+    input cards: Rows<UiCard>;
+    input ui: Rows<UiState>;
+    output result: Image;
+    compute {
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let k = ui_scale(s);
+        let q = coord() + 0.5;
+        let now = time();
+        let breath = 0.5 + 0.5 * sin(now * 2.0);
+        let u = at(ui, 0);
+        let st = at(status, 0);
+        let th = get_theme(u.theme_id);
+        let ws = studio_workspace(win, s, u);
+
+        let bg = sample_world_fitted(world, ws.world_viewport, q);
+        let dock_ghost = if u.drag_mode == 4 && u.drag_preview_edge >= 0 {
+            let pr = dock_preview_rect(win, s, u.drag_preview_edge);
+            over(fill(pr, 0.0, vec4(th.accent.rgb, 0.14), q), outline(pr, 0.0, 2.0 * k, vec4(th.accent.rgb, 0.70), q))
+        } else { clear() };
+
+        let studio_px = if u.drawer_collapsed {
+            draw_collapsed_whisper_tab(ws, win, s, u, th, breath, q)
+        } else if !near_rect(ws.drawer, q, 48.0 * k) {
+            clear()
+        } else {
+            let shell = draw_glass_drawer(glass_bg, win, ws.drawer, u.dock_edge, u.split_viewport, th, u.glass_opacity, k, q);
+            let hdr = draw_drawer_header(atlas, labels, widgets, st, u, th, ws, s, q);
+            let pa = draw_pane_a(atlas, thumbs, labels, widgets, cards, st, nodes, ports, kernels, poses, edge_acc, node_pick, u, th, ws, s, now, breath, q);
+            let pb = draw_pane_b(atlas, thumbs, labels, widgets, cards, st, params, nodes, ports, nparams, swatches, u, th, ws, s, q);
+            let inner_sash = draw_inner_split_chrome(ws, s, u, th, breath, q);
+            let outer_sash = draw_outer_sash_chrome(ws, win, s, u, th, breath, q);
+            let toast = draw_status_toast(atlas, st, ws.drawer, s, q);
+            over(over(over(over(over(shell, pa), pb), hdr), over(inner_sash, outer_sash)), toast)
+        };
+
+        let probe_px = draw_pixel_probe(world, atlas, u, th, ws.world_viewport, win, s, q);
+        let pie_px = draw_pie_menu(atlas, labels, st, u, th, win, s, breath, q);
+        let final_rgb = onto(onto(onto(bg, dock_ghost), studio_px), over(probe_px, pie_px));
+        return vec4(final_rgb, 1.0);
+    }
+}

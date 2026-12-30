@@ -1,0 +1,627 @@
+// Interactive O(1)-Picking State Machine & Stage Router for Self-Hosted Studio:
+//   - Delegates O(1) GPU Z-buffer picking & ECS hit-testing to `state_pick.ent`
+//   - Delegates scrollbars, keyboard search, inline numeric entry & cursor hints to `state_helpers.ent`
+//   - Delegates declarative workspace & scrollbar drag math to `ui_ecs.entpkg`
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+use "color_wheel.ent";
+use "workbench.ent";
+use "ui_cards_ecs.ent";
+use "ui_ecs.ent";
+use "pie_menu.ent";
+use "state_pick.ent";
+use "state_helpers.ent";
+
+kernel studio.state_init@1 {
+    requires { field.write; }
+    output result: Rows<UiState>;
+    compute {
+        let empty_q = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let empty_g = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        return UiState {
+            dock_edge: 0, drawer_extent: 0.0, drawer_collapsed: false, split_viewport: false,
+            hdr_icons_open: false, neb_icons_open: false, insp_icons_open: false,
+            hdr_icon_scroll: 0.0, neb_icon_scroll: 0.0,
+            theme_id: 0, glass_opacity: 0.62,
+            split_ratio: 0.56, split_collapsed: 0, pane_a_tab: 0, pane_b_tab: 0,
+            pane_a_scroll: 0.0, pane_b_scroll: 0.0, inspect_scroll: 0.0,
+            layout_mode: 1, layout_epoch: 0, nebula_ticks: 0,
+            cam_pos: vec2(0.0, 0.0), cam_zoom: 0.78, snap_enabled: true,
+            thumbs_enabled: false, prev_st_thumbs: false, groups_inited: false, group_folded: empty_g,
+            focus_group: -1, focus_last_group: -1, focus_fade: 0.0, selected_node: -1,
+            add_menu_open: false, add_scroll: 0.0, add_cat: 0, add_query: empty_q, add_qlen: 0,
+            wire_src_port: -1, hover_port: -1,
+            pie_open: false, pie_pos: vec2(640.0, 360.0), pie_hover: -1, pie_from_tab: false,
+            rmb_down: false, rmb_start: vec2(0.0, 0.0), rmb_dragged: false, probe_enabled: false,
+            last_click_t: -10.0, last_frame_t: -10.0, prev_scene_sig: 0, last_click_hk: 0, last_click_hi: -1,
+            num_edit_kind: 0, num_edit_idx: -1, num_edit_buf: empty_q, num_edit_len: 0,
+            color_open_kind: 0, color_open_idx: -1, color_sliders_mode: false,
+            color_hsv_owner: -1, color_hsv: vec3(0.0, 0.0, 1.0),
+            sel_op: 0, sel_target: -1,
+            sel_box_lo: vec2(0.0, 0.0), sel_box_hi: vec2(0.0, 0.0),
+            box_lo: vec2(0.0, 0.0), box_hi: vec2(0.0, 0.0),
+            cut_a: vec2(0.0, 0.0), cut_b: vec2(0.0, 0.0), drag_world_delta: vec2(0.0, 0.0),
+            prev_down: false, prev_pan_down: false,
+            prev_key_a: false, prev_key_s: false, prev_key_z: false, prev_key_y: false,
+            prev_key_f: false, prev_key_g: false, prev_key_t: false, prev_key_p: false,
+            prev_key_tab: false, prev_key_enter: false, prev_key_del: false, prev_key_bs: false, prev_key_esc: false,
+            drag_mode: 0, drag_moved: false, drag_index: -1, drag_chan: 0,
+            drag_value: 0.0, drag_rgba: vec4(0.0, 0.0, 0.0, 1.0),
+            drag_anchor: vec2(0.0, 0.0), drag_orig: vec2(0.0, 0.0), drag_preview_edge: -1,
+            hover_kind: 0, hover_index: -1, hover_wid: -1,
+            cmd_seq: 0, cmd_kind: 0, cmd_param: -1, cmd_aux: -1,
+            cmd_value: 0.0, cmd_rgba: vec4(0.0, 0.0, 0.0, 1.0),
+            capture_ptr: false, capture_kbd: false, cursor_id: 0
+        };
+    }
+}
+
+kernel studio.state_step@1 {
+    requires { field.read; field.write; input.read; time.read; }
+    input previous: Rows<UiState>;
+    input widgets: Rows<UiWidget>;
+    input cards: Rows<UiCard>;
+    input status: Rows<StatusRow>;
+    input params: Rows<ParamRow>;
+    input nodes: Rows<NodeRow>;
+    input edges: Rows<EdgeRow>;
+    input ports: Rows<PortRow>;
+    input kernels: Rows<KernelRow>;
+    input nparams: Rows<NodeParamRow>;
+    input swatches: Rows<SwatchRow>;
+    input poses: Rows<NodePose>;
+    input prev_pick_key: Rows<Int>;
+    output result: Rows<UiState>;
+    compute {
+        let prev = at(previous, 0);
+        let st = at(status, 0);
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let k = ui_scale(s);
+        let q = pointer();
+        let down = pointer_down();
+        let clicked = down && !prev.prev_down;
+        let released = !down && prev.prev_down;
+        let now = time();
+        let mmb_down = button(2);
+        let rmb_down = button(1);
+        let rmb_pressed = rmb_down && !prev.rmb_down;
+        let rmb_released = !rmb_down && prev.rmb_down;
+        let next_rmb_start = if rmb_pressed { q } else { prev.rmb_start };
+        let next_rmb_dragged = if rmb_pressed { false } else if rmb_down { prev.rmb_dragged || length(q - prev.rmb_start) > 6.0 * k } else { false };
+        let rmb_tap = rmb_released && !prev.rmb_dragged;
+        let pan_btn = mmb_down || (rmb_down && next_rmb_dragged);
+        let pan_clicked = pan_btn && !prev.prev_pan_down;
+
+        let mod_ctrl = key(17) || key(91);
+        let k_a = key(65); let k_s = key(83); let k_z = key(90); let k_y = key(89);
+        let k_f = key(70); let k_g = key(71); let k_t = key(84); let k_p = key(80);
+        let k_tab = key(9); let k_enter = key(13); let k_del = key(46); let k_bs = key(8); let k_esc = key(27);
+        let k_shift = key(16); let k_alt = key(18);
+        let typing_busy = prev.add_menu_open || prev.num_edit_kind != 0;
+        let press_sel_all = !typing_busy && mod_ctrl && k_a && !prev.prev_key_a;
+        let press_save_key = !typing_busy && mod_ctrl && !k_shift && k_s && !prev.prev_key_s;
+        let press_undo_key = !typing_busy && mod_ctrl && !k_shift && k_z && !prev.prev_key_z;
+        let press_redo_key = !typing_busy && mod_ctrl && ((k_y && !prev.prev_key_y) || (k_shift && k_z && !prev.prev_key_z));
+        let press_fit_key = !mod_ctrl && !typing_busy && !prev.pie_open && k_f && !prev.prev_key_f;
+        let press_grp_key = !mod_ctrl && !typing_busy && !prev.pie_open && k_g && !prev.prev_key_g;
+        let press_thumbs_key = !mod_ctrl && !typing_busy && !prev.pie_open && k_t && !prev.prev_key_t;
+        let press_probe_key = !mod_ctrl && !typing_busy && !prev.pie_open && k_p && !prev.prev_key_p;
+        let press_tab_key = !mod_ctrl && !typing_busy && k_tab && !prev.prev_key_tab;
+        let release_tab_key = prev.prev_key_tab && !k_tab;
+        let press_enter_key = k_enter && !prev.prev_key_enter;
+        let press_del_key = !mod_ctrl && !typing_busy && !prev.pie_open && k_del && !prev.prev_key_del && prev.selected_node >= 0;
+        let press_bs_key = k_bs && !prev.prev_key_bs;
+        let press_esc_key = k_esc && !prev.prev_key_esc;
+        let ty0 = typed(0); let ty1 = typed(1); let ty2 = typed(2);
+
+        let p_count = max(0, min(st.param_count, size(params)));
+        let n_count = max(0, min(min(st.node_count, size(nodes)), max_nebula_nodes()));
+        let e_count = max(0, min(st.edge_count, size(edges)));
+        let port_count = max(0, min(min(st.port_count, size(ports)), max_nebula_ports()));
+        let k_count = max(0, min(st.kernel_count, size(kernels)));
+        let np_count = max(0, min(st.node_param_count, size(nparams)));
+        let sw_count = max(0, min(st.swatch_count, size(swatches)));
+        let g_count = if n_count > 0 { clamp(at(nodes, 0).group_count, 0, 32) } else { 0 };
+
+        let scene_sig = loop 24 with h = (st.node_count * 31 + g_count * 7 + 1) % 1000003 { (h * 31 + st.scene[index()]) % 1000003 };
+        let scene_switched = prev.prev_scene_sig != 0 && scene_sig != prev.prev_scene_sig;
+        let shell_resumed = prev.last_frame_t >= 0.0 && (now - prev.last_frame_t) > 0.18;
+        let base_groups_inited = if scene_switched { false } else { prev.groups_inited };
+        let init_auto_fold = !base_groups_inited && n_count >= 36 && g_count >= 2;
+        let next_groups_inited = base_groups_inited || n_count > 0;
+        let base_group_folded = if init_auto_fold { group_flags_all(1) } else if scene_switched { group_flags_all(0) } else { prev.group_folded };
+
+        let auto_galaxy = n_count > 256 && (prev.layout_epoch == 0 || scene_switched) && prev.cam_zoom > 0.50;
+        let prev_u = UiState {
+            ..prev,
+            drawer_collapsed: if (shell_resumed || scene_switched) && prev.drawer_collapsed { false } else { prev.drawer_collapsed },
+            cam_pos: if scene_switched { vec2(0.0, 0.0) } else { prev.cam_pos },
+            cam_zoom: if auto_galaxy { 0.085 } else if scene_switched { 0.78 } else { prev.cam_zoom },
+            selected_node: if scene_switched { -1 } else { prev.selected_node },
+            focus_group: if scene_switched { -1 } else { prev.focus_group },
+            focus_last_group: if scene_switched { -1 } else { prev.focus_last_group },
+            focus_fade: if scene_switched { 0.0 } else { prev.focus_fade },
+            color_open_kind: if scene_switched { 0 } else { prev.color_open_kind },
+            color_open_idx: if scene_switched { -1 } else { prev.color_open_idx },
+            color_hsv_owner: if scene_switched { -1 } else { prev.color_hsv_owner },
+            groups_inited: next_groups_inited,
+            group_folded: base_group_folded,
+            drawer_extent: if auto_galaxy && prev.drawer_extent < 1.0 { floor(win.x) } else { prev.drawer_extent },
+            split_collapsed: if auto_galaxy && p_count == 0 { 2 } else { prev.split_collapsed }
+        };
+
+        let ws = studio_workspace(win, s, prev_u);
+        let neb_canvas = ws.pane_a_content;
+        let pa_area = ws.pane_a_area;
+        let pb_area = ws.pane_b_area;
+        let hdr_max_hs = hdr_icon_max_scroll(ws.drawer, s);
+        let neb_max_hs = neb_icon_max_scroll(ws.pane_a, s, g_count > 0);
+        let cur_hdr_hs = clamp(prev_u.hdr_icon_scroll, 0.0, hdr_max_hs);
+        let op_rect = header_btn_rect_scrolled(ws.drawer, s, 4, cur_hdr_hs);
+        let add_menu = add_menu_rect(neb_canvas, s);
+        let add_list = add_menu_list_rect(add_menu, s);
+
+        let hit = hit_test_studio(q, ws, prev_u, widgets, cards, nodes, poses, ports, at(prev_pick_key, 0), n_count, port_count);
+        let raw_hk = hit.x; let raw_hi = hit.y; let raw_wid = hit.z;
+
+        // Radial Pie Menu arbitration
+        let cur_pie_c = clamp_pie_center(prev_u.pie_pos, win, s);
+        let cur_pie_sec = if prev_u.pie_open { pie_hit_sector(cur_pie_c, s, q) } else { -1 };
+        let open_pie_rmb = rmb_tap && !prev_u.add_menu_open && prev_u.num_edit_kind == 0 && (raw_hk == 43 || raw_hk == 44 || raw_hk == 0);
+        let open_pie_tab = press_tab_key && !prev_u.pie_open;
+        let pie_exec_click = prev_u.pie_open && clicked && cur_pie_sec >= 0;
+        let pie_exec_flick = prev_u.pie_open && prev_u.pie_from_tab && release_tab_key && cur_pie_sec >= 0;
+        let pie_exec = if pie_exec_click || pie_exec_flick { cur_pie_sec } else { -1 };
+        let pie_dismiss = prev_u.pie_open && !open_pie_rmb && (pie_exec >= 0 || (press_tab_key && prev_u.pie_open) || press_esc_key || (clicked && cur_pie_sec < 0));
+        let next_pie_open = if open_pie_rmb || open_pie_tab { true } else if pie_dismiss { false } else { prev_u.pie_open };
+        let next_pie_pos = if open_pie_rmb || open_pie_tab { clamp_pie_center(q, win, s) } else { prev_u.pie_pos };
+        let next_pie_from_tab = if open_pie_tab { true } else if open_pie_rmb || !next_pie_open || release_tab_key { false } else { prev_u.pie_from_tab };
+        let next_pie_hover = if next_pie_open { pie_hit_sector(next_pie_pos, s, q) } else { -1 };
+
+        let pie_swallowed = prev_u.pie_open && clicked;
+        let hk = if prev_u.pie_open { 0 } else { raw_hk };
+        let hi = if prev_u.pie_open { -1 } else { raw_hi };
+        let h_wid = if prev_u.pie_open { -1 } else { raw_wid };
+        let ui_clicked = clicked && !pie_swallowed;
+
+        let wy = wheel().y;
+        let wx = wheel().x;
+        let over_hdr_strip = !prev_u.drawer_collapsed && prev_u.hdr_icons_open && hdr_max_hs > 1.0 && contains(hdr_icon_strip_rect(ws.drawer, s), q);
+        let over_neb_strip = !prev_u.drawer_collapsed && prev_u.split_collapsed != 1 && prev_u.pane_a_tab == 0 && prev_u.neb_icons_open && neb_max_hs > 1.0 && contains(neb_icon_strip_rect(ws.pane_a, s), q);
+        let over_add_menu = !prev_u.drawer_collapsed && prev_u.split_collapsed != 1 && prev_u.pane_a_tab == 0 && prev_u.add_menu_open && !next_pie_open && contains(add_menu, q);
+        let over_neb_canvas = !prev_u.drawer_collapsed && prev_u.split_collapsed != 1 && prev_u.pane_a_tab == 0 && !over_add_menu && !next_pie_open && contains(neb_canvas, q);
+        let over_pa_list = !prev_u.drawer_collapsed && prev_u.split_collapsed != 1 && prev_u.pane_a_tab == 1 && !next_pie_open && contains(ws.pane_a, q);
+        let over_pb_list = !prev_u.drawer_collapsed && prev_u.split_collapsed != 2 && prev_u.pane_b_tab == 0 && !next_pie_open && contains(ws.pane_b, q);
+        let over_inspect = !prev_u.drawer_collapsed && prev_u.split_collapsed != 2 && prev_u.pane_b_tab == 1 && !next_pie_open && contains(ws.pane_b, q);
+
+        // `+ Add Node` search & category state
+        let open_toggled = (ui_clicked && hk == 39) || pie_exec == 0;
+        let pick_kernel = ui_clicked && hk == 40 && hi >= 0 && hi < k_count;
+        let cat_clicked = ui_clicked && hk == 47 && hi >= 0 && hi < 6;
+        let next_add_cat = if open_toggled { 0 } else if cat_clicked { hi } else { prev_u.add_cat };
+        let aq = step_add_query(prev_u, open_toggled, pick_kernel, cat_clicked, press_esc_key, press_bs_key, ty0, ty1, ty2);
+        let close_by_esc = prev_u.add_menu_open && press_esc_key && prev_u.add_qlen == 0;
+        let next_add_open = if pie_exec == 0 { true }
+            else if ui_clicked && hk == 39 { !prev_u.add_menu_open }
+            else if pick_kernel || close_by_esc { false }
+            else if ui_clicked && hk != 41 && hk != 47 && !(hk == 60 && hi == 3) { false }
+            else { prev_u.add_menu_open };
+
+        let clamped_sel = if prev_u.selected_node >= n_count { -1 } else { prev_u.selected_node };
+        let rmb_sel_node = open_pie_rmb && raw_hk == 43 && raw_hi >= 0 && raw_hi < n_count;
+        let pie_del_node = pie_exec == 4 && clamped_sel >= 0;
+
+        // Marquee box-select & Ctrl+Left-Drag laser wire-cutter
+        let start_cutter = ui_clicked && mod_ctrl && (hk == 44 || hk == 43);
+        let start_marquee = ui_clicked && !mod_ctrl && !key(32) && hk == 44;
+        let keep_marquee = !clicked && down && prev_u.drag_mode == 10;
+        let end_marquee = released && prev_u.drag_mode == 10;
+        let next_box_lo = if start_marquee { q } else { prev_u.box_lo };
+        let next_box_hi = if start_marquee || keep_marquee || end_marquee { q } else { prev_u.box_hi };
+        let marquee_dragged = (keep_marquee || end_marquee) && length(next_box_hi - next_box_lo) >= 5.0;
+        let m_w_lo = screen_to_neb(neb_canvas, prev_u, min(next_box_lo, next_box_hi));
+        let m_w_hi = screen_to_neb(neb_canvas, prev_u, max(next_box_lo, next_box_hi));
+        let box_first_node = if end_marquee && marquee_dragged { first_node_in_box(nodes, poses, prev_u, n_count, m_w_lo, m_w_hi) } else { -1 };
+
+        let clear_sel_esc = !prev_u.pie_open && !prev_u.add_menu_open && prev_u.num_edit_kind == 0 && press_esc_key;
+        let click_node = ui_clicked && !mod_ctrl && !key(32) && hk == 43 && hi >= 0 && hi < n_count;
+        let click_node_already_sel = click_node && at(poses, hi).selected;
+        let next_selected = if rmb_sel_node { raw_hi }
+            else if click_node || (ui_clicked && (hk == 45 || hk == 59)) { hi }
+            else if end_marquee && marquee_dragged { if box_first_node >= 0 { box_first_node } else { -1 } }
+            else if (ui_clicked && !k_shift && (hk == 44 || hk == 55)) || (end_marquee && !marquee_dragged && !k_shift) || clear_sel_esc || press_del_key || pie_del_node { -1 }
+            else { clamped_sel };
+
+        let next_sel_op = if press_sel_all { 6 }
+            else if (keep_marquee || end_marquee) && marquee_dragged { if k_shift { 5 } else { 4 } }
+            else if (end_marquee && !marquee_dragged && !k_shift) || clear_sel_esc || press_del_key || pie_del_node || (ui_clicked && hk == 55) { 3 }
+            else if click_node && k_shift { 2 }
+            else if (click_node && !click_node_already_sel) || (rmb_sel_node && !at(poses, raw_hi).selected) || (ui_clicked && (hk == 45 || hk == 59)) { 1 }
+            else { 0 };
+        let next_sel_target = if click_node && k_shift { hi } else { -1 };
+
+        let toggle_thumbs = (ui_clicked && hk == 29) || press_thumbs_key || pie_exec == 2;
+        let next_thumbs_enabled = if toggle_thumbs { !prev_u.thumbs_enabled }
+            else if prev_u.cmd_kind != 16 && st.thumbs_enabled != prev_u.prev_st_thumbs { st.thumbs_enabled }
+            else { prev_u.thumbs_enabled };
+        let next_hdr_icons_open = if clicked && hk == 5 { !prev_u.hdr_icons_open } else { prev_u.hdr_icons_open };
+        let next_neb_icons_open = if clicked && hk == 27 { !prev_u.neb_icons_open } else { prev_u.neb_icons_open };
+        let next_insp_icons_open = if clicked && hk == 61 { !prev_u.insp_icons_open } else { prev_u.insp_icons_open };
+        let next_probe_enabled = if press_probe_key || pie_exec == 3 { !prev_u.probe_enabled } else { prev_u.probe_enabled };
+
+        // Unified 6-scrollbar step via `step_studio_scrolls` (reading precomputed `total_h` from 64-slot `cards`)
+        let add_max_scroll = if next_add_open {
+            if aq.changed || open_toggled {
+                let filter_u = UiState { ..prev_u, add_cat: next_add_cat, add_query: aq.buf, add_qlen: aq.len };
+                max(0.0, float(count_matching_kernels(kernels, k_count, filter_u)) * add_menu_row_pitch(s) - rect_size(add_list).y)
+            } else { max(0.0, at(cards, 38).total_h - rect_size(add_list).y) }
+        } else { 0.0 };
+        let pa_max_scroll = if prev_u.pane_a_tab == 1 { max(0.0, at(cards, 32).total_h - rect_size(pa_area).y) } else { 0.0 };
+        let pb_max_scroll = if prev_u.pane_b_tab == 0 { max(0.0, at(cards, 0).total_h - rect_size(pb_area).y) } else { 0.0 };
+        let insp_max_scroll = if prev_u.pane_b_tab == 1 && next_selected == prev_u.selected_node && next_thumbs_enabled == prev_u.thumbs_enabled {
+            max(0.0, at(cards, 0).total_h - rect_size(pb_area).y)
+        } else if next_selected >= 0 && next_selected < n_count {
+            let sel_ex = inspect_thumb_extra_h(at(nodes, next_selected), UiState { ..prev_u, thumbs_enabled: next_thumbs_enabled }, s);
+            max(0.0, 132.0 * k + sel_ex + total_node_params_height(nparams, np_count, next_selected, prev_u, s) + 12.0 * 26.0 * k - rect_size(pb_area).y)
+        } else { 0.0 };
+
+        let sb_start = ui_clicked && hk == 60 && hi >= 0 && hi <= 5;
+        let sb_keep = !clicked && down && prev_u.drag_mode == 12 && prev_u.drag_index >= 0 && prev_u.drag_index <= 5;
+        let sb_slot = if sb_start { hi } else if sb_keep { prev_u.drag_index } else { -1 };
+        let sc = step_studio_scrolls(
+            prev_u, ws, add_list, s, q, wx, wy, clicked, hk, hi, sb_start, sb_start || sb_keep, sb_slot,
+            open_toggled, aq.changed, next_selected, hdr_max_hs, neb_max_hs, add_max_scroll, pa_max_scroll, pb_max_scroll, insp_max_scroll,
+            over_hdr_strip, over_neb_strip, over_add_menu, over_pa_list, over_pb_list, over_inspect
+        );
+
+        let zoom_factor = if over_neb_canvas && prev_u.drag_mode != 6 && abs(wy) > 0.001 { clamp(1.0 + wy * 0.18, 0.68, 1.45) } else { 1.0 };
+        let zoomed_cam_zoom = clamp(prev_u.cam_zoom * zoom_factor, 0.03, 2.4);
+        let zoomed_cam_pos = if over_neb_canvas && abs(zoomed_cam_zoom - prev_u.cam_zoom) > 0.0001 {
+            screen_to_neb(neb_canvas, prev_u, q) - (q - rect_middle(neb_canvas)) / zoomed_cam_zoom
+        } else { prev_u.cam_pos };
+
+        let next_theme_id = if clicked && hk == 13 { (prev_u.theme_id + 1) % 4 } else { prev_u.theme_id };
+        let click_op_drop = clicked && hk == 14 && q.x < op_rect.lo.x + 15.0 * k;
+        let click_op_bar = clicked && hk == 14 && q.x >= op_rect.lo.x + 15.0 * k;
+        let drag_op_bar = !clicked && down && prev_u.drag_mode == 5;
+        let op_t = saturate((q.x - (op_rect.lo.x + 16.0 * k)) / max(1.0, (op_rect.hi.x - 5.5 * k) - (op_rect.lo.x + 16.0 * k)));
+        let next_glass_opacity = if click_op_drop { next_opacity_preset(prev_u.glass_opacity) }
+            else if click_op_bar || drag_op_bar { round(mix(0.22, 0.96, op_t) * 100.0) * 0.01 }
+            else { prev_u.glass_opacity };
+
+        let icon_edge = if clicked && hk == 15 { 1 } else if clicked && hk == 16 { 0 } else if clicked && hk == 17 { 2 } else if clicked && hk == 18 { 3 } else { -1 };
+        let dropped_edge = if released && prev_u.drag_mode == 4 && prev_u.drag_preview_edge >= 0 { prev_u.drag_preview_edge } else { -1 };
+        let next_dock_edge = if icon_edge >= 0 { icon_edge } else if dropped_edge >= 0 { dropped_edge } else { prev_u.dock_edge };
+        let edge_axis_changed = is_side_dock(next_dock_edge) != is_side_dock(prev_u.dock_edge);
+
+        let is_dbl_click = ui_clicked && (now - prev_u.last_click_t) > 0.001 && (now - prev_u.last_click_t) <= 0.38
+            && hk == prev_u.last_click_hk && hi == prev_u.last_click_hi && hi >= 0;
+        let dbl_jump_node = is_dbl_click && hk == 45 && hi >= 0 && hi < n_count;
+        let jump_node_row = if dbl_jump_node { at(nodes, hi) } else { at(nodes, 0) };
+        let jump_unfold_grp = if dbl_jump_node && node_is_collapsed_member(jump_node_row, hi, prev_u) { jump_node_row.group } else { -1 };
+
+        let next_split_viewport = if clicked && hk == 12 { !prev_u.split_viewport } else { prev_u.split_viewport };
+        let next_pane_a_tab = if dbl_jump_node || (clicked && hk == 30) { 0 } else if clicked && hk == 31 { 1 } else { prev_u.pane_a_tab };
+        let next_pane_b_tab = if clicked && hk == 50 { 0 } else if clicked && hk == 51 { 1 } else { prev_u.pane_b_tab };
+
+        let layout_clicked = (ui_clicked && hk >= 32 && hk <= 36) || pie_exec == 7;
+        let fit_clicked = (ui_clicked && hk == 37) || press_fit_key || pie_exec == 6;
+        let cycled_layout = match prev_u.layout_mode { 0 => 4, 4 => 1, 1 => 2, 2 => 3, _ => 0 };
+        let next_layout_mode = if pie_exec == 7 { cycled_layout } else if ui_clicked && hk == 32 { 0 } else if ui_clicked && hk == 33 { 4 } else if ui_clicked && hk == 34 { 1 } else if ui_clicked && hk == 35 { 2 } else if ui_clicked && hk == 36 { 3 } else { prev_u.layout_mode };
+        let next_layout_epoch = if layout_clicked || fit_clicked || auto_galaxy || scene_switched { prev_u.layout_epoch + 1 } else { prev_u.layout_epoch };
+        let next_snap = if ui_clicked && hk == 38 { !prev_u.snap_enabled } else { prev_u.snap_enabled };
+
+        // Group folding & Group Focus Spotlight
+        let dbl_expand_group = is_dbl_click && hk == 43 && hi >= 0 && hi < n_count && node_is_collapsed_lead(at(nodes, hi), hi, prev_u);
+        let badge_toggle_group = ui_clicked && hk == 48 && hi >= 0 && hi < g_count;
+        let sel_grp_id = if clamped_sel >= 0 && clamped_sel < n_count { at(nodes, clamped_sel).group } else { -1 };
+        let key_toggle_one_group = press_grp_key && !k_shift && sel_grp_id >= 0 && sel_grp_id < g_count;
+        let toggle_all_groups = g_count > 0 && ((ui_clicked && hk == 28) || (press_grp_key && (k_shift || sel_grp_id < 0)));
+        let one_grp_target = if jump_unfold_grp >= 0 { jump_unfold_grp } else if badge_toggle_group { hi } else if dbl_expand_group { at(nodes, hi).group } else if key_toggle_one_group { sel_grp_id } else { -1 };
+        let next_group_folded = if toggle_all_groups { group_flags_all(if any_group_folded(prev_u, g_count) { 0 } else { 1 }) }
+            else if one_grp_target >= 0 && one_grp_target < 32 { group_flags_toggle(prev_u.group_folded, one_grp_target) }
+            else { prev_u.group_folded };
+        let group_unfolded_now = (toggle_all_groups && any_group_folded(prev_u, g_count)) || (one_grp_target >= 0 && is_group_folded(prev_u, one_grp_target));
+        let single_unfolded_grp = if one_grp_target >= 0 && is_group_folded(prev_u, one_grp_target) { one_grp_target } else { -1 };
+        let single_folded_grp = if one_grp_target >= 0 && !is_group_folded(prev_u, one_grp_target) { one_grp_target } else { -1 };
+        let exit_focus_tap = (ui_clicked && hk == 49) || (end_marquee && !marquee_dragged && !k_shift) || clear_sel_esc || toggle_all_groups || (dbl_jump_node && jump_node_row.group < 0) || (single_folded_grp >= 0 && single_folded_grp == prev_u.focus_group);
+        let next_focus_group = if single_unfolded_grp >= 0 { single_unfolded_grp }
+            else if dbl_jump_node && jump_node_row.group >= 0 && prev_u.focus_group >= 0 { jump_node_row.group }
+            else if exit_focus_tap || prev_u.focus_group >= g_count { -1 }
+            else { prev_u.focus_group };
+        let next_focus_last_group = if next_focus_group >= 0 { next_focus_group } else { prev_u.focus_last_group };
+        let next_focus_fade = if next_focus_group >= 0 { min(1.0, prev_u.focus_fade + 0.14) } else { max(0.0, prev_u.focus_fade - 0.16) };
+
+        // Scene `PARAMS` slider / deck / HSV+RGBA color wheel (reading exact ECS `cards[0..31]`)
+        let click_param = ui_clicked && hk == 52 && hi >= 0 && hi < p_count;
+        let cp = if click_param { at(params, hi) } else { at(params, 0) };
+        let p_single_c = (at(cards, 0).flags / 4) % 2 != 0;
+        let cp_is_color = click_param && cp.valid && is_color_param_row(cp);
+        let cp_is_deck = click_param && cp.valid && !cp_is_color && (cp.widget == 1 || cp.widget == 2 || cp.widget == 4);
+        let cp_card = if click_param { uc_find_rect(cards, 0, 32, hi, pb_area) } else { pb_area };
+        let cp_open = cp_is_color && cw_is_open(prev_u, 1, hi, p_single_c);
+        let cp_hit_mode = cp_open && contains(cw_mode_btn_rect(cp_card, s), q);
+        let cp_hit_hdr = cp_is_color && !cp_hit_mode && q.y < cp_card.lo.y + cw_header_h(cp_open, s);
+        let cp_zone = if cp_open && !cp_hit_mode && !cp_hit_hdr { cw_hit_body_zone(cp_card, cp.kind == 5, prev_u.color_sliders_mode, s, q) } else { -1 };
+        let click_p_color = cp_open && cp_zone >= 0;
+
+        let cont_p_color = !clicked && down && prev_u.drag_mode == 13 && prev_u.drag_index >= 0 && prev_u.drag_index < p_count;
+        let dpc = if cont_p_color { at(params, prev_u.drag_index) } else { at(params, 0) };
+        let keep_p_color = cont_p_color && dpc.valid && is_color_param_row(dpc);
+        let pc_idx = if click_p_color { hi } else if keep_p_color { prev_u.drag_index } else { -1 };
+        let pc_row = if click_p_color { cp } else { dpc };
+        let pc_zone = if click_p_color { cp_zone } else { prev_u.drag_chan };
+        let pc_card = if pc_idx >= 0 { uc_find_rect(cards, 0, 32, pc_idx, pb_area) } else { pb_area };
+        let pc_owner = if pc_idx >= 0 { 10000 + pc_idx } else { -1 };
+        let pc_base_rgba = if click_p_color { vec4(cp.x, cp.y, cp.z, if cp.kind == 5 { cp.w } else { 1.0 }) } else { prev_u.drag_rgba };
+        let pc_base_hsv = if click_p_color { cw_resolve_hsv(pc_base_rgba.rgb, pc_owner, prev_u) } else { prev_u.color_hsv };
+        let pc_next_hsv = if pc_idx >= 0 { cw_eval_drag_hsv(pc_card, pc_zone, pc_base_hsv, pc_base_rgba, k_shift && keep_p_color, s, q) } else { prev_u.color_hsv };
+        let pc_next_rgba = if pc_idx >= 0 { cw_eval_drag_rgba(pc_card, pc_zone, pc_next_hsv, pc_base_rgba, pc_row.kind == 5, k_shift && keep_p_color, s, q) } else { prev_u.drag_rgba };
+        let p_edit_color = click_p_color || (keep_p_color && length(pc_next_rgba - prev_u.drag_rgba) > 0.004);
+
+        let cp_deck_total = if cp.widget == 1 { max(1, count_swatches_for_param(swatches, sw_count, 0, hi)) }
+            else if cp.widget == 2 { max(1, count_swatches_for_param(swatches, sw_count, 1, hi)) }
+            else { max(2, int(round(cp.max - cp.min)) + 1) };
+        let cp_deck_slot = if cp_is_deck { deck_hit_slot(param_deck_rect(cp_card, s), cp_deck_total, q) } else { -1 };
+        let click_deck = cp_is_deck && cp_deck_slot >= 0;
+        let click_bool = click_param && cp.valid && cp.kind == 2;
+        let dbl_edit_param = is_dbl_click && click_param && cp.valid && !cp_is_deck && !cp_is_color && (cp.kind == 0 || cp.kind == 1);
+        let click_slider = click_param && cp.valid && !cp_is_deck && !cp_is_color && !dbl_edit_param && (cp.kind == 0 || cp.kind == 1);
+
+        let cont_slider = !clicked && down && prev_u.drag_mode == 1 && prev_u.drag_index >= 0 && prev_u.drag_index < p_count;
+        let dp = if cont_slider { at(params, prev_u.drag_index) } else { at(params, 0) };
+        let keep_slider = cont_slider && dp.valid && (dp.kind == 0 || dp.kind == 1);
+        let slider_idx = if click_slider { hi } else if keep_slider { prev_u.drag_index } else { -1 };
+        let slider_p = if click_slider { cp } else { dp };
+        let slider_tr = param_slider_rect(if slider_idx >= 0 { uc_find_rect(cards, 0, 32, slider_idx, pb_area) } else { pb_area }, s);
+        let raw_slider_val = if click_deck { cp.min + float(cp_deck_slot) }
+            else if slider_idx >= 0 { snap_param_value(slider_p, (q.x - slider_tr.lo.x) / max(1.0, slider_tr.hi.x - slider_tr.lo.x)) }
+            else { prev_u.drag_value };
+        let slider_val = if keep_slider && k_shift && slider_p.kind == 0 { round(mix(prev_u.drag_value, raw_slider_val, 0.14) * 1000.0) * 0.001 } else { raw_slider_val };
+        let slider_moved = keep_slider && abs(slider_val - prev_u.drag_value) > 0.0005;
+
+        // `INSPECT` node-local params & HSV+RGBA color wheel (reading exact ECS `cards[0..19]`)
+        let click_np = ui_clicked && hk == 58 && hi >= 0 && hi < np_count;
+        let cnp = if click_np { at(nparams, hi) } else { at(nparams, 0) };
+        let cnp_card = if click_np { uc_find_rect(cards, 0, 20, hi, pb_area) } else { pb_area };
+        let np_single_c = (at(cards, 0).flags / 4) % 2 != 0;
+        let cnp_is_color = click_np && cnp.valid && is_color_node_param_row(cnp);
+        let cnp_open = cnp_is_color && cw_is_open(prev_u, 2, hi, np_single_c);
+        let cnp_hit_mode = cnp_open && contains(cw_mode_btn_rect(cnp_card, s), q);
+        let cnp_hit_hdr = cnp_is_color && !cnp_hit_mode && q.y < cnp_card.lo.y + cw_header_h(cnp_open, s);
+        let cnp_zone = if cnp_open && !cnp_hit_mode && !cnp_hit_hdr { cw_hit_body_zone(cnp_card, cnp.kind == 5, prev_u.color_sliders_mode, s, q) } else { -1 };
+        let cnp_is_bool = click_np && cnp.valid && cnp.kind == 2;
+        let dbl_edit_np = is_dbl_click && click_np && cnp.valid && !cnp_is_color && (cnp.kind == 0 || cnp.kind == 1);
+        let cnp_is_scalar = click_np && cnp.valid && !cnp_is_color && !dbl_edit_np && (cnp.kind == 0 || cnp.kind == 1);
+
+        let ne = step_num_edit(prev_u, params, nparams, p_count, np_count, dbl_edit_param, dbl_edit_np, hi, ui_clicked, open_pie_rmb || open_pie_tab, press_esc_key, press_enter_key, press_bs_key, ty0, ty1, ty2);
+        let click_np_color_slider = cnp_open && cnp_zone >= 0;
+        let click_np_slider = cnp_is_scalar || click_np_color_slider;
+
+        let cont_np = !clicked && down && prev_u.drag_mode == 9 && prev_u.drag_index >= 0 && prev_u.drag_index < np_count;
+        let dnp = if cont_np { at(nparams, prev_u.drag_index) } else { at(nparams, 0) };
+        let keep_np = cont_np && dnp.valid;
+        let np_active_idx = if click_np_slider { hi } else if keep_np { prev_u.drag_index } else { -1 };
+        let np_active = if click_np_slider { cnp } else { dnp };
+        let np_active_chan = if click_np_slider { cnp_zone } else { prev_u.drag_chan };
+        let np_is_rgb = np_active_idx >= 0 && is_color_node_param_row(np_active);
+        let np_t = saturate((q.x - (pb_area.lo.x + 10.0 * k)) / max(1.0, (pb_area.hi.x - 10.0 * k) - (pb_area.lo.x + 10.0 * k)));
+        let np_scalar_val = if np_active_idx >= 0 && !np_is_rgb { snap_node_param_value(np_active, np_t) } else { prev_u.drag_value };
+        let np_card_live = if np_is_rgb { uc_find_rect(cards, 0, 20, np_active_idx, pb_area) } else { pb_area };
+        let np_owner = if np_is_rgb { 20000 + np_active_idx } else { -1 };
+        let np_base_rgba = if click_np_color_slider { vec4(cnp.x, cnp.y, cnp.z, if cnp.kind == 5 { cnp.w } else { 1.0 }) } else { prev_u.drag_rgba };
+        let np_base_hsv = if click_np_color_slider { cw_resolve_hsv(np_base_rgba.rgb, np_owner, prev_u) } else { prev_u.color_hsv };
+        let np_next_hsv = if np_is_rgb { cw_eval_drag_hsv(np_card_live, np_active_chan, np_base_hsv, np_base_rgba, k_shift && keep_np, s, q) } else { prev_u.color_hsv };
+        let np_rgba_val = if np_is_rgb { cw_eval_drag_rgba(np_card_live, np_active_chan, np_next_hsv, np_base_rgba, np_active.kind == 5, k_shift && keep_np, s, q) } else { prev_u.drag_rgba };
+        let np_moved = keep_np && (if np_is_rgb { length(np_rgba_val - prev_u.drag_rgba) > 0.004 } else { abs(np_scalar_val - prev_u.drag_value) > 0.0005 });
+
+        let next_color_sliders_mode = if cp_hit_mode || cnp_hit_mode { !prev_u.color_sliders_mode } else { prev_u.color_sliders_mode };
+        let next_color_open_kind = if next_selected != prev_u.selected_node { 0 } else if cp_hit_hdr { if cp_open { -1 } else { 1 } } else if cnp_hit_hdr { if cnp_open { -1 } else { 2 } } else { prev_u.color_open_kind };
+        let next_color_open_idx = if next_selected != prev_u.selected_node { -1 } else if cp_hit_hdr { if cp_open { -1 } else { hi } } else if cnp_hit_hdr { if cnp_open { -1 } else { hi } } else { prev_u.color_open_idx };
+        let next_color_hsv_owner = if pc_idx >= 0 { pc_owner } else if np_is_rgb { np_owner } else { prev_u.color_hsv_owner };
+        let next_color_hsv = if pc_idx >= 0 { pc_next_hsv } else if np_is_rgb { np_next_hsv } else { prev_u.color_hsv };
+
+        // Wiring, port detach & Laser Wire-Cutter
+        let wire_drop_check = released && prev_u.drag_mode == 8 && prev_u.wire_src_port >= 0 && prev_u.wire_src_port < port_count && hk == 42 && hi >= 0 && hi < port_count && hi != prev_u.wire_src_port;
+        let ws_p = if wire_drop_check { at(ports, prev_u.wire_src_port) } else { at(ports, 0) };
+        let wd_p = if wire_drop_check { at(ports, hi) } else { at(ports, 0) };
+        let wire_completed = wire_drop_check && ws_p.valid && wd_p.valid && (ws_p.is_output != wd_p.is_output) && (ws_p.node != wd_p.node);
+        let wire_in_port = if wire_completed { if ws_p.is_output { hi } else { prev_u.wire_src_port } } else { -1 };
+        let wire_out_port = if wire_completed { if ws_p.is_output { prev_u.wire_src_port } else { hi } } else { -1 };
+
+        let drag_src_p = if prev_u.wire_src_port >= 0 && prev_u.wire_src_port < port_count { at(ports, prev_u.wire_src_port) } else { at(ports, 0) };
+        let drag_detach_port = released && prev_u.drag_mode == 8 && prev_u.wire_src_port >= 0 && prev_u.wire_src_port < port_count
+            && !wire_completed && drag_src_p.valid && !drag_src_p.is_output && drag_src_p.wired_from >= 0 && length(q - prev_u.drag_anchor) > 12.0;
+        let tap_port_idx = if ui_clicked && k_alt && hk == 42 && hi >= 0 && hi < port_count { hi }
+            else if rmb_tap && !prev_u.pie_open && raw_hk == 42 && raw_hi >= 0 && raw_hi < port_count { raw_hi }
+            else { -1 };
+        let tap_p = if tap_port_idx >= 0 { at(ports, tap_port_idx) } else { at(ports, 0) };
+        let click_port_unwire = tap_port_idx >= 0 && tap_p.valid && !tap_p.is_output && tap_p.wired_from >= 0;
+
+        let keep_cutter = !clicked && down && prev_u.drag_mode == 11;
+        let end_cutter = released && prev_u.drag_mode == 11 && length(q - prev_u.cut_a) > 8.0;
+        let next_cut_a = if start_cutter { q } else { prev_u.cut_a };
+        let next_cut_b = if start_cutter || keep_cutter || end_cutter { q } else { prev_u.cut_b };
+        let cutter_port = if end_cutter { find_cut_input_port(neb_canvas, prev_u, edges, nodes, poses, ports, n_count, e_count, port_count, prev_u.cut_a, q) } else { -1 };
+
+        // Drag mode arbitration
+        let start_mmb_pan = pan_clicked && over_neb_canvas;
+        let start_space_pan = ui_clicked && key(32) && over_neb_canvas;
+        let pan_started = start_mmb_pan || start_space_pan;
+        let keep_pan = prev_u.drag_mode == 6 && (pan_btn || (down && key(32)));
+        let next_drag_mode = if start_mmb_pan || keep_pan { 6 }
+            else if !down { 0 }
+            else if ui_clicked {
+                if start_space_pan { 6 } else if sb_start { 12 } else if start_cutter { 11 } else if start_marquee { 10 }
+                else if click_p_color { 13 } else if click_slider { 1 } else if click_np_slider { 9 }
+                else if hk == 3 { 2 } else if hk == 22 { 3 } else if hk == 19 { 4 } else if click_op_bar { 5 }
+                else if click_node && !k_shift { 7 } else if hk == 42 && !k_alt && hi >= 0 && hi < port_count { 8 } else { 0 }
+            }
+            else if (prev_u.drag_mode == 1 && !keep_slider) || (prev_u.drag_mode == 9 && !keep_np) || (prev_u.drag_mode == 13 && !keep_p_color) { 0 }
+            else { prev_u.drag_mode };
+
+        let next_wire_src = if next_drag_mode == 8 { if ui_clicked { hi } else { prev_u.wire_src_port } } else { -1 };
+        let next_drag_index = if !down || next_drag_mode == 6 || next_drag_mode == 10 || next_drag_mode == 11 { -1 }
+            else if ui_clicked { if sb_start || click_p_color || click_slider || click_np_slider || (click_node && !k_shift) { hi } else { -1 } }
+            else { prev_u.drag_index };
+        let next_drag_chan = if next_drag_mode == 9 { np_active_chan } else if next_drag_mode == 13 { pc_zone } else { 0 };
+        let next_drag_anchor = if pan_started { q } else if ui_clicked { if next_drag_mode == 7 { screen_to_neb(neb_canvas, prev_u, q) } else { q } } else { prev_u.drag_anchor };
+        let next_drag_world_delta = if next_drag_mode == 7 { screen_to_neb(neb_canvas, prev_u, q) - next_drag_anchor } else { vec2(0.0, 0.0) };
+        let next_drag_moved = if next_drag_mode != 7 || ui_clicked { false } else { prev_u.drag_moved || (length(next_drag_world_delta) * prev_u.cam_zoom > 4.0) };
+        let next_drag_orig = if pan_started { zoomed_cam_pos } else { prev_u.drag_orig };
+
+        let raw_ext = floor(match prev_u.dock_edge { 0 => win.x - q.x, 1 => q.x, 2 => win.y - q.y, _ => q.y });
+        let lim_ext = floor(if is_side_dock(next_dock_edge) { win.x } else { win.y });
+        let reopen_clicked = clicked && hk == 1;
+        let collapse_clicked = clicked && hk == 2;
+        let drag_collapsed = next_drag_mode == 2 && !reopen_clicked && raw_ext < 56.0 * k;
+        let next_drawer_collapsed = if reopen_clicked { false } else if collapse_clicked { true } else if next_drag_mode == 2 { drag_collapsed } else { prev_u.drawer_collapsed };
+        let next_drawer_extent = if edge_axis_changed { default_drawer_extent(win, s, next_dock_edge) }
+            else if next_drag_mode == 2 && !drag_collapsed && !reopen_clicked { clamp(raw_ext, floor(180.0 * k), max(1.0, lim_ext)) }
+            else { prev_u.drawer_extent };
+
+        let drag_delta = q - next_drag_anchor;
+        let next_preview_edge = if next_drag_mode == 4 && length(drag_delta) > 16.0 * k { nearest_dock_edge(q, win) } else { -1 };
+        let raw_ratio = if ws.split_horiz { (q.x - ws.body.lo.x) / max(1.0, rect_size(ws.body).x) } else { (q.y - ws.body.lo.y) / max(1.0, rect_size(ws.body).y) };
+        let next_split_collapsed = if clicked && hk == 20 { if prev_u.split_collapsed == 1 { 0 } else { 1 } }
+            else if clicked && hk == 21 { if prev_u.split_collapsed == 2 { 0 } else { 2 } }
+            else if next_drag_mode == 3 { if raw_ratio < 0.09 { 1 } else if raw_ratio > 0.91 { 2 } else { 0 } }
+            else { prev_u.split_collapsed };
+        let next_split_ratio = if next_drag_mode == 3 && raw_ratio >= 0.09 && raw_ratio <= 0.91 { clamp(raw_ratio, 0.16, 0.84) } else { prev_u.split_ratio };
+
+        let fit_u = UiState { ..prev_u, group_folded: next_group_folded, focus_group: next_focus_group, focus_fade: if next_focus_group >= 0 { 1.0 } else { 0.0 } };
+        let fit_view = if fit_clicked || layout_clicked || init_auto_fold { compute_neb_fit(neb_canvas, nodes, poses, fit_u, n_count) } else { vec3(0.0, 0.0, zoomed_cam_zoom) };
+        let jump_pos = if dbl_jump_node {
+            let lead = if jump_unfold_grp >= 0 && jump_node_row.group_lead >= 0 && jump_node_row.group_lead < n_count { jump_node_row.group_lead } else { hi };
+            at(poses, lead).pos
+        } else { vec2(0.0, 0.0) };
+        let next_cam_pos = if dbl_jump_node { jump_pos } else if fit_clicked || init_auto_fold { fit_view.xy } else if layout_clicked { vec2(0.0, 0.0) } else if next_drag_mode == 6 { next_drag_orig - drag_delta / max(0.02, zoomed_cam_zoom) } else { zoomed_cam_pos };
+        let next_cam_zoom = if dbl_jump_node { clamp(max(zoomed_cam_zoom, 0.78), 0.55, 1.4) } else if fit_clicked || init_auto_fold { fit_view.z } else if layout_clicked { if n_count > 160 { clamp(fit_view.z, 0.04, 0.12) } else { clamp(fit_view.z, 0.55, 0.90) } } else { zoomed_cam_zoom };
+
+        // Creation Protocol command emission
+        let click_save = ((ui_clicked && hk == 6) || press_save_key) && st.editable;
+        let click_revert = ui_clicked && hk == 7 && st.editable && st.dirty;
+        let click_undo = (ui_clicked && hk == 8) || press_undo_key;
+        let click_redo = (ui_clicked && hk == 9) || press_redo_key;
+        let click_reset_node = (ui_clicked && hk == 53 && hi >= 0 && hi < n_count) || (pie_exec == 5 && clamped_sel >= 0 && clamped_sel < n_count);
+        let reset_node_target = if ui_clicked && hk == 53 { hi } else { clamped_sel };
+        let click_reset_all = (ui_clicked && hk == 11) || (pie_exec == 5 && clamped_sel < 0);
+        let click_preview_node = (ui_clicked && (hk == 54 || hk == 59) && hi >= 0 && hi < n_count) || (pie_exec == 1 && clamped_sel >= 0 && clamped_sel < n_count);
+        let preview_target = if ui_clicked && (hk == 54 || hk == 59) { hi } else { clamped_sel };
+        let click_delete_node = (ui_clicked && hk == 55 && hi >= 0 && hi < n_count) || ((press_del_key || pie_del_node) && clamped_sel >= 0 && clamped_sel < n_count);
+        let del_target = if ui_clicked && hk == 55 { hi } else { clamped_sel };
+        let click_unwire_port = (ui_clicked && hk == 56 && hi >= 0 && hi < port_count) || drag_detach_port || click_port_unwire || cutter_port >= 0;
+        let unwire_target = if ui_clicked && hk == 56 { hi } else if drag_detach_port { prev_u.wire_src_port } else if click_port_unwire { tap_port_idx } else { cutter_port };
+
+        let np_edit_scalar = cnp_is_bool || cnp_is_scalar || (np_moved && !np_is_rgb);
+        let np_edit_rgb = click_np_color_slider || (np_moved && np_is_rgb);
+        let np_target = if click_np { hi } else { prev_u.drag_index };
+        let np_trow = if np_target >= 0 && np_target < np_count { at(nparams, np_target) } else { at(nparams, 0) };
+        let ne_p_row = if ne.commit_param { at(params, prev_u.num_edit_idx) } else { at(params, 0) };
+        let ne_np_row = if ne.commit_np { at(nparams, prev_u.num_edit_idx) } else { at(nparams, 0) };
+        let np_uses_scene_param = np_edit_scalar && np_trow.valid && np_trow.scene_param >= 0 && np_trow.scene_param < p_count;
+        let np_color_uses_scene_param = np_edit_rgb && np_trow.valid && np_trow.scene_param >= 0 && np_trow.scene_param < p_count;
+        let ne_np_uses_scene_param = ne.commit_np && ne_np_row.valid && ne_np_row.scene_param >= 0 && ne_np_row.scene_param < p_count;
+
+        let cmd_kind = if click_save { 17 } else if click_revert { 18 } else if click_undo { 12 } else if click_redo { 13 }
+            else if toggle_thumbs { 16 } else if ui_clicked && hk == 10 { 4 } else if click_reset_all { 5 }
+            else if click_reset_node { 6 } else if click_delete_node { 7 } else if wire_completed { 8 }
+            else if click_unwire_port { 9 } else if click_preview_node { 10 } else if pick_kernel { 11 }
+            else if ne.commit_param { if ne_p_row.kind == 1 { 2 } else { 1 } }
+            else if ne_np_uses_scene_param { if ne_np_row.kind == 1 { 2 } else { 1 } }
+            else if ne.commit_np { 14 }
+            else if p_edit_color || np_color_uses_scene_param { 19 }
+            else if np_edit_rgb { 15 }
+            else if np_uses_scene_param { if np_trow.kind == 2 { 3 } else if np_trow.kind == 1 { 2 } else { 1 } }
+            else if np_edit_scalar { 14 }
+            else if click_deck || click_slider { if cp.kind == 1 { 2 } else { 1 } }
+            else if click_bool { 3 }
+            else if slider_moved { if dp.kind == 1 { 2 } else { 1 } }
+            else { 0 };
+        let cmd_param = if click_reset_node { reset_node_target } else if click_preview_node { preview_target }
+            else if click_unwire_port { unwire_target } else if pick_kernel { hi } else if click_delete_node { del_target }
+            else if wire_completed { wire_in_port } else if ne.commit_param { prev_u.num_edit_idx }
+            else if ne_np_uses_scene_param { ne_np_row.scene_param } else if ne.commit_np { prev_u.num_edit_idx }
+            else if p_edit_color { pc_idx } else if np_color_uses_scene_param || np_uses_scene_param { np_trow.scene_param }
+            else if np_edit_scalar || np_edit_rgb { np_target } else if click_deck || click_bool || click_slider { hi }
+            else if slider_moved { prev_u.drag_index } else { -1 };
+        let cmd_value = if toggle_thumbs { if next_thumbs_enabled { 1.0 } else { 0.0 } }
+            else if ne.commit_param { ne.p_val } else if ne.commit_np { ne.np_val }
+            else if cnp_is_bool { if cnp.value > 0.5 { 0.0 } else { 1.0 } } else if np_edit_scalar { np_scalar_val }
+            else if click_bool { if cp.value > 0.5 { 0.0 } else { 1.0 } } else if click_deck || click_slider || slider_moved { slider_val } else { 0.0 };
+
+        let next_nebula_ticks = if layout_clicked || auto_galaxy || init_auto_fold || scene_switched { 0 }
+            else if group_unfolded_now { min(prev_u.nebula_ticks, 125) } else { min(300, prev_u.nebula_ticks + 1) };
+
+        let next_u = UiState {
+            dock_edge: next_dock_edge, drawer_extent: next_drawer_extent, drawer_collapsed: next_drawer_collapsed,
+            split_viewport: next_split_viewport, hdr_icons_open: next_hdr_icons_open, neb_icons_open: next_neb_icons_open,
+            insp_icons_open: next_insp_icons_open, hdr_icon_scroll: sc.hdr_hs, neb_icon_scroll: sc.neb_hs,
+            theme_id: next_theme_id, glass_opacity: next_glass_opacity,
+            split_ratio: next_split_ratio, split_collapsed: next_split_collapsed,
+            pane_a_tab: next_pane_a_tab, pane_b_tab: next_pane_b_tab,
+            pane_a_scroll: sc.pa_s, pane_b_scroll: sc.pb_s, inspect_scroll: sc.insp_s,
+            layout_mode: next_layout_mode, layout_epoch: next_layout_epoch, nebula_ticks: next_nebula_ticks,
+            cam_pos: next_cam_pos, cam_zoom: next_cam_zoom, snap_enabled: next_snap,
+            thumbs_enabled: next_thumbs_enabled, prev_st_thumbs: st.thumbs_enabled,
+            groups_inited: next_groups_inited, group_folded: next_group_folded,
+            focus_group: next_focus_group, focus_last_group: next_focus_last_group, focus_fade: next_focus_fade,
+            selected_node: next_selected, add_menu_open: next_add_open, add_scroll: sc.add_s,
+            add_cat: next_add_cat, add_query: aq.buf, add_qlen: aq.len,
+            wire_src_port: next_wire_src, hover_port: if hk == 42 { hi } else { -1 },
+            pie_open: next_pie_open, pie_pos: next_pie_pos, pie_hover: next_pie_hover, pie_from_tab: next_pie_from_tab,
+            rmb_down: rmb_down, rmb_start: next_rmb_start, rmb_dragged: next_rmb_dragged, probe_enabled: next_probe_enabled,
+            last_click_t: if ui_clicked { now } else { prev_u.last_click_t }, last_frame_t: now, prev_scene_sig: scene_sig,
+            last_click_hk: if ui_clicked { hk } else { prev_u.last_click_hk },
+            last_click_hi: if ui_clicked { hi } else { prev_u.last_click_hi },
+            num_edit_kind: ne.kind, num_edit_idx: ne.idx, num_edit_buf: ne.buf, num_edit_len: ne.len,
+            color_open_kind: next_color_open_kind, color_open_idx: next_color_open_idx,
+            color_sliders_mode: next_color_sliders_mode, color_hsv_owner: next_color_hsv_owner, color_hsv: next_color_hsv,
+            sel_op: next_sel_op, sel_target: next_sel_target, sel_box_lo: m_w_lo, sel_box_hi: m_w_hi,
+            box_lo: next_box_lo, box_hi: next_box_hi, cut_a: next_cut_a, cut_b: next_cut_b, drag_world_delta: next_drag_world_delta,
+            prev_down: down, prev_pan_down: pan_btn,
+            prev_key_a: k_a, prev_key_s: k_s, prev_key_z: k_z, prev_key_y: k_y, prev_key_f: k_f, prev_key_g: k_g,
+            prev_key_t: k_t, prev_key_p: k_p, prev_key_tab: k_tab, prev_key_enter: k_enter, prev_key_del: k_del, prev_key_bs: k_bs, prev_key_esc: k_esc,
+            drag_mode: next_drag_mode, drag_moved: next_drag_moved, drag_index: next_drag_index, drag_chan: next_drag_chan,
+            drag_value: if sb_start { sc.start_val } else if click_slider || slider_moved { slider_val } else if np_edit_scalar { np_scalar_val } else { prev_u.drag_value },
+            drag_rgba: if pc_idx >= 0 { pc_next_rgba } else if np_is_rgb { np_rgba_val } else { prev_u.drag_rgba },
+            drag_anchor: next_drag_anchor, drag_orig: next_drag_orig, drag_preview_edge: next_preview_edge,
+            hover_kind: hk, hover_index: hi, hover_wid: h_wid,
+            cmd_seq: if cmd_kind != 0 { prev_u.cmd_seq + 1 } else { prev_u.cmd_seq },
+            cmd_kind: cmd_kind, cmd_param: cmd_param, cmd_aux: if wire_completed { wire_out_port } else { -1 },
+            cmd_value: cmd_value, cmd_rgba: if p_edit_color { pc_next_rgba } else if np_edit_rgb { np_rgba_val } else { prev_u.cmd_rgba },
+            capture_ptr: false, capture_kbd: false, cursor_id: 0
+        };
+        let capture_ptr = in_studio_ui(q, win, s, next_u) || next_drag_mode != 0 || pan_btn || next_add_open || next_pie_open;
+        let capture_kbd = next_add_open || ne.kind != 0 || next_pie_open || capture_ptr;
+        let cursor_id = resolve_studio_cursor(
+            widgets, ws, h_wid, hk, next_dock_edge, next_drag_mode, next_drag_chan, np_is_rgb,
+            next_pie_open, ne.kind, next_add_open && contains(add_menu_search_rect(add_menu, s), q), next_probe_enabled, capture_ptr
+        );
+        return UiState { ..next_u, capture_ptr: capture_ptr, capture_kbd: capture_kbd, cursor_id: cursor_id };
+    }
+}
+
+kernel studio.route@1 {
+    requires { field.read; field.write; input.read; }
+    input ui: Rows<UiState>;
+    output result: Rows<Float>;
+    compute {
+        let u = at(ui, 0);
+        let win = max(window(), vec2(320.0, 180.0));
+        let vp = world_viewport_rect(win, scale(), u);
+        let i = element();
+        return match i {
+            0 => if u.capture_ptr { 1.0 } else { 0.0 },
+            1 => if u.capture_kbd { 1.0 } else { 0.0 },
+            2 => floor(vp.lo.x),
+            3 => floor(vp.lo.y),
+            4 => max(1.0, floor(vp.hi.x - vp.lo.x)),
+            5 => max(1.0, floor(vp.hi.y - vp.lo.y)),
+            _ => float(u.cursor_id)
+        };
+    }
+}

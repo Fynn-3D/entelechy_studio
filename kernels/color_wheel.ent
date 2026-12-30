@@ -1,0 +1,611 @@
+// GPU-Native Analytic HSV/RGBA Color Wheel & Live-Gradient RGBA Channel Picker!
+// Pure `.ent` SDF rendering (0.00 ms static overhead, zero textures, razor-sharp AA):
+//   - Compact collapsible swatch header (split opaque/RGBA checkerboard + `#RRGGBB` hex + mode toggle)
+//   - 360-degree continuous HSV Hue Ring + inscribed 90-degree S/V Square with dual-contrast reticles
+//   - Checkerboard Alpha Bar automatically shown for `Vec4` (`kind == 5`) and hidden for `Vec3` (`kind == 4`)
+//   - One-click switch between HSV Wheel mode (`◉`) and live-gradient `R/G/B(/A)` Sliders mode (`≡`)
+//   - Hue/Saturation lock during dragging so dragging into pure black/white never snaps Hue back to Red!
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "text.entpkg";
+use "types.ent";
+use "theme.ent";
+use "font.ent";
+
+fn cw_lower(ch: Int) -> Int {
+    return if ch >= 65 && ch <= 90 { ch + 32 } else { ch };
+}
+
+fn cw_contains16(s: [Int; 16], pat: [Int; 6], plen: Int) -> Bool {
+    let hit = loop 16 with ok = 0 {
+        if ok != 0 {
+            1
+        } else {
+            let st = index();
+            if st + plen > 16 || s[st] == 0 {
+                0
+            } else {
+                let bad = loop 6 with b = 0 {
+                    let j = index();
+                    if j >= plen { b } else if cw_lower(s[clamp(st + j, 0, 15)]) != pat[j] { b + 1 } else { b }
+                };
+                if bad == 0 { 1 } else { 0 }
+            }
+        }
+    };
+    return hit != 0;
+}
+
+fn cw_contains24(s: [Int; 24], pat: [Int; 6], plen: Int) -> Bool {
+    let hit = loop 24 with ok = 0 {
+        if ok != 0 {
+            1
+        } else {
+            let st = index();
+            if st + plen > 24 || s[st] == 0 {
+                0
+            } else {
+                let bad = loop 6 with b = 0 {
+                    let j = index();
+                    if j >= plen { b } else if cw_lower(s[clamp(st + j, 0, 23)]) != pat[j] { b + 1 } else { b }
+                };
+                if bad == 0 { 1 } else { 0 }
+            }
+        }
+    };
+    return hit != 0;
+}
+
+/// Pure `.ent` color-widget heuristic (ZERO Rust heuristics!):
+/// matches `@color` (`widget == 3`) OR any `Vec3`/`Vec4` whose name contains
+/// `color`, `colour`, `tint`, `rgba`, `albedo`, `fill`, or `ink`.
+fn is_color_param_row(p: ParamRow) -> Bool {
+    if p.widget == 3 { return true; }
+    if p.kind != 4 && p.kind != 5 { return false; }
+    return cw_contains24(p.name, [99, 111, 108, 111, 114, 0], 5)      // "color"
+        || cw_contains24(p.name, [99, 111, 108, 111, 117, 114], 6)    // "colour"
+        || cw_contains24(p.name, [116, 105, 110, 116, 0, 0], 4)       // "tint"
+        || cw_contains24(p.name, [114, 103, 98, 97, 0, 0], 4)         // "rgba"
+        || cw_contains24(p.name, [97, 108, 98, 101, 100, 111], 6)     // "albedo"
+        || cw_contains24(p.name, [102, 105, 108, 108, 0, 0], 4)       // "fill"
+        || cw_contains24(p.name, [105, 110, 107, 0, 0, 0], 3);        // "ink"
+}
+
+fn is_color_node_param_row(np: NodeParamRow) -> Bool {
+    if np.widget == 3 { return true; }
+    if np.kind != 4 && np.kind != 5 { return false; }
+    return cw_contains16(np.name, [99, 111, 108, 111, 114, 0], 5)     // "color"
+        || cw_contains16(np.name, [99, 111, 108, 111, 117, 114], 6)   // "colour"
+        || cw_contains16(np.name, [116, 105, 110, 116, 0, 0], 4)      // "tint"
+        || cw_contains16(np.name, [114, 103, 98, 97, 0, 0], 4)        // "rgba"
+        || cw_contains16(np.name, [97, 108, 98, 101, 100, 111], 6)    // "albedo"
+        || cw_contains16(np.name, [102, 105, 108, 108, 0, 0], 4)      // "fill"
+        || cw_contains16(np.name, [105, 110, 107, 0, 0, 0], 3);       // "ink"
+}
+
+/// Exact HSV (`h in [0,1), s in [0,1], v in [0,1]`) to linear/sRGB `[0,1]^3`.
+fn cw_hsv_to_rgb(hsv: Vec3) -> Vec3 {
+    let h = fract(hsv.x + 1.0);
+    let s = saturate(hsv.y);
+    let v = saturate(hsv.z);
+    let k = vec3(1.0, 2.0 / 3.0, 1.0 / 3.0);
+    let p = abs(fract(vec3(h, h, h) + k) * 6.0 - vec3(3.0, 3.0, 3.0));
+    let rgb = clamp(p - vec3(1.0, 1.0, 1.0), 0.0, 1.0);
+    return v * mix(vec3(1.0, 1.0, 1.0), rgb, s);
+}
+
+/// Exact RGB `[0,1]^3` to HSV (`h in [0,1), s in [0,1], v in [0,1]`).
+fn cw_rgb_to_hsv(c: Vec3) -> Vec3 {
+    let r = saturate(c.x);
+    let g = saturate(c.y);
+    let b = saturate(c.z);
+    let cmax = max(r, max(g, b));
+    let cmin = min(r, min(g, b));
+    let d = cmax - cmin;
+    let s = if cmax > 0.0001 { d / cmax } else { 0.0 };
+    let h_raw = if d < 0.0001 {
+        0.0
+    } else if cmax == r {
+        ((g - b) / d) / 6.0
+    } else if cmax == g {
+        ((b - r) / d + 2.0) / 6.0
+    } else {
+        ((r - g) / d + 4.0) / 6.0
+    };
+    return vec3(fract(h_raw + 1.0), s, cmax);
+}
+
+/// Resolves display/edit HSV while preserving cached Hue & Saturation through pure black/white.
+fn cw_resolve_hsv(rgb: Vec3, owner: Int, u: UiState) -> Vec3 {
+    let raw = cw_rgb_to_hsv(rgb);
+    if u.color_hsv_owner != owner {
+        return raw;
+    }
+    let h = if raw.y < 0.005 || raw.z < 0.005 { u.color_hsv.x } else { raw.x };
+    let s = if raw.z < 0.005 { u.color_hsv.y } else { raw.y };
+    return vec3(h, s, raw.z);
+}
+
+fn cw_hex_digit(n: Int) -> Int {
+    let d = clamp(n, 0, 15);
+    return if d < 10 { 48 + d } else { 55 + d };
+}
+
+fn cw_hex_codes(rgb: Vec3) -> [Int; 8] {
+    let ri = clamp(int(round(saturate(rgb.x) * 255.0)), 0, 255);
+    let gi = clamp(int(round(saturate(rgb.y) * 255.0)), 0, 255);
+    let bi = clamp(int(round(saturate(rgb.z) * 255.0)), 0, 255);
+    return [
+        35,
+        cw_hex_digit(ri / 16), cw_hex_digit(ri % 16),
+        cw_hex_digit(gi / 16), cw_hex_digit(gi % 16),
+        cw_hex_digit(bi / 16), cw_hex_digit(bi % 16),
+        0
+    ];
+}
+
+// ---------------------------------------------------------------- collapsible layout & exact hit geometry
+
+/// Whether a color card (`owner_kind`: 1 = scene PARAMS, 2 = INSPECT node param) is expanded.
+/// Single-color panels auto-expand on first visit (zero extra clicks!) while still folding on click.
+fn cw_is_open(u: UiState, owner_kind: Int, idx: Int, single_color: Bool) -> Bool {
+    if u.color_open_kind == owner_kind && u.color_open_idx == idx {
+        return true;
+    }
+    if u.color_open_kind == 0 && single_color {
+        return true;
+    }
+    return false;
+}
+
+fn cw_header_h(open: Bool, s: Float) -> Float {
+    let k = ui_scale(s);
+    return if open { 28.0 * k } else { 32.0 * k };
+}
+
+fn cw_card_height(is_rgba: Bool, open: Bool, sliders_mode: Bool, s: Float) -> Float {
+    let k = ui_scale(s);
+    if !open { return 32.0 * k; }
+    if sliders_mode { return if is_rgba { 102.0 * k } else { 84.0 * k }; }
+    return if is_rgba { 190.0 * k } else { 166.0 * k };
+}
+
+fn cw_swatch_rect(card: Rect, open: Bool, has_dot: Bool, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let hh = cw_header_h(open, s);
+    let sh = 14.0 * k;
+    let y0 = card.lo.y + (hh - sh) * 0.5;
+    let x0 = card.lo.x + (if has_dot { 15.0 } else { 8.0 }) * k;
+    return Rect { lo: vec2(x0, y0), hi: vec2(x0 + 22.0 * k, y0 + sh) };
+}
+
+/// Top-right mode switch button (`◉` Wheel <-> `≡` RGBA Sliders), visible when card is open.
+fn cw_mode_btn_rect(card: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let hh = cw_header_h(true, s);
+    let bh = 16.0 * k;
+    let bw = 18.0 * k;
+    let y0 = card.lo.y + (hh - bh) * 0.5;
+    let x1 = card.hi.x - 20.0 * k;
+    return Rect { lo: vec2(x1 - bw, y0), hi: vec2(x1, y0 + bh) };
+}
+
+/// Center of the HSV Color Wheel inside an expanded color card.
+fn cw_wheel_center(card: Rect, s: Float) -> Vec2 {
+    let k = ui_scale(s);
+    return vec2(rect_middle(card).x, card.lo.y + 96.0 * k);
+}
+
+/// `(r_in, r_out)` of the HSV Hue Ring, adapting gracefully on narrow drawers.
+fn cw_wheel_radii(card: Rect, s: Float) -> Vec2 {
+    let k = ui_scale(s);
+    let r_out = min(56.0 * k, max(34.0 * k, rect_size(card).x * 0.36));
+    let r_in = r_out * 0.76;
+    return vec2(r_in, r_out);
+}
+
+/// Inscribed 90-degree S/V square centered inside the Hue Ring with crisp breathing clearance.
+fn cw_sv_rect(card: Rect, s: Float) -> Rect {
+    let c = cw_wheel_center(card, s);
+    let rad = cw_wheel_radii(card, s);
+    let half = max(12.0, floor(rad.x * 0.655));
+    return Rect { lo: c - vec2(half, half), hi: c + vec2(half, half) };
+}
+
+/// Horizontal Alpha checkerboard bar directly below the Color Wheel (`Vec4` RGBA only).
+fn cw_alpha_rect(card: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let c = cw_wheel_center(card, s);
+    let rad = cw_wheel_radii(card, s);
+    let y0 = c.y + rad.y + 10.0 * k;
+    return Rect {
+        lo: vec2(card.lo.x + 22.0 * k, y0),
+        hi: vec2(card.hi.x - 36.0 * k, y0 + 11.0 * k)
+    };
+}
+
+/// Channel slider track (`chan = 0:R, 1:G, 2:B, 3:A`) inside Sliders precision mode.
+fn cw_slider_rect(card: Rect, chan: Int, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let y0 = card.lo.y + 32.0 * k + float(chan) * 17.0 * k;
+    return Rect {
+        lo: vec2(card.lo.x + 22.0 * k, y0),
+        hi: vec2(card.hi.x - 36.0 * k, y0 + 9.0 * k)
+    };
+}
+
+/// Hit-tests interactive body zones inside an expanded Color Wheel card:
+///   - Wheel mode:   0 = Hue Ring, 1 = S/V Square, 2 = Alpha Bar, -1 = margin
+///   - Sliders mode: 10 = R, 11 = G, 12 = B, 13 = A, -1 = margin
+fn cw_hit_body_zone(card: Rect, is_rgba: Bool, sliders_mode: Bool, s: Float, q: Vec2) -> Int {
+    let k = ui_scale(s);
+    if q.y < card.lo.y + cw_header_h(true, s) { return -1; }
+    if sliders_mode {
+        let max_c = if is_rgba { 3 } else { 2 };
+        let ci = clamp(int(floor((q.y - (card.lo.y + 29.0 * k)) / (17.0 * k))), 0, max_c);
+        return 10 + ci;
+    }
+    let sv = cw_sv_rect(card, s);
+    if near_rect(sv, q, 3.0 * k) {
+        return 1;
+    }
+    let c = cw_wheel_center(card, s);
+    let rad = cw_wheel_radii(card, s);
+    let dist = length(q - c);
+    if dist >= rad.x - 3.5 * k && dist <= rad.y + 5.5 * k {
+        return 0;
+    }
+    if is_rgba {
+        let ar = cw_alpha_rect(card, s);
+        if near_rect(ar, q, 5.0 * k) {
+            return 2;
+        }
+    }
+    return -1;
+}
+
+/// Computes updated `(H, S, V)` and `RGBA` when dragging `zone` (`0=Hue, 1=SV, 2=Alpha, 10..13=R/G/B/A`).
+/// Returns `vec4(r, g, b, a)` rounded to 0.01 precision; companion `cw_eval_drag_hsv` updates cached HSV.
+fn cw_eval_drag_hsv(
+    card: Rect,
+    zone: Int,
+    base_hsv: Vec3,
+    base_rgba: Vec4,
+    fine: Bool,
+    s: Float,
+    q: Vec2
+) -> Vec3 {
+    if zone == 0 {
+        let c = cw_wheel_center(card, s);
+        let d = q - c;
+        let h_raw = fract(atan2(d.y, d.x) / 6.28318530718 + 1.0);
+        return vec3(h_raw, base_hsv.y, base_hsv.z);
+    }
+    if zone == 1 {
+        let sv = cw_sv_rect(card, s);
+        let sz = max(vec2(1.0, 1.0), rect_size(sv));
+        let sn = saturate((q.x - sv.lo.x) / sz.x);
+        let vn = saturate(1.0 - (q.y - sv.lo.y) / sz.y);
+        return vec3(base_hsv.x, sn, vn);
+    }
+    if zone >= 10 && zone <= 12 {
+        let tr = cw_slider_rect(card, zone - 10, s);
+        let raw_t = saturate((q.x - tr.lo.x) / max(1.0, tr.hi.x - tr.lo.x));
+        let prev_c = if zone == 10 { base_rgba.x } else if zone == 11 { base_rgba.y } else { base_rgba.z };
+        let cv = round((if fine { mix(prev_c, raw_t, 0.16) } else { raw_t }) * 100.0) * 0.01;
+        let nrgb = vec3(
+            if zone == 10 { cv } else { base_rgba.x },
+            if zone == 11 { cv } else { base_rgba.y },
+            if zone == 12 { cv } else { base_rgba.z }
+        );
+        let nh = cw_rgb_to_hsv(nrgb);
+        let h_keep = if nh.y < 0.005 || nh.z < 0.005 { base_hsv.x } else { nh.x };
+        let s_keep = if nh.z < 0.005 { base_hsv.y } else { nh.y };
+        return vec3(h_keep, s_keep, nh.z);
+    }
+    return base_hsv;
+}
+
+fn cw_eval_drag_rgba(
+    card: Rect,
+    zone: Int,
+    next_hsv: Vec3,
+    base_rgba: Vec4,
+    is_rgba: Bool,
+    fine: Bool,
+    s: Float,
+    q: Vec2
+) -> Vec4 {
+    if zone == 0 || zone == 1 {
+        let rgb = cw_hsv_to_rgb(next_hsv);
+        let r = round(saturate(rgb.x) * 100.0) * 0.01;
+        let g = round(saturate(rgb.y) * 100.0) * 0.01;
+        let b = round(saturate(rgb.z) * 100.0) * 0.01;
+        return vec4(r, g, b, if is_rgba { base_rgba.w } else { 1.0 });
+    }
+    if zone == 2 {
+        let ar = cw_alpha_rect(card, s);
+        let raw_t = saturate((q.x - ar.lo.x) / max(1.0, ar.hi.x - ar.lo.x));
+        let a = round((if fine { mix(base_rgba.w, raw_t, 0.16) } else { raw_t }) * 100.0) * 0.01;
+        return vec4(base_rgba.x, base_rgba.y, base_rgba.z, a);
+    }
+    if zone >= 10 && zone <= 13 {
+        let tr = cw_slider_rect(card, zone - 10, s);
+        let raw_t = saturate((q.x - tr.lo.x) / max(1.0, tr.hi.x - tr.lo.x));
+        let prev_c = if zone == 10 { base_rgba.x } else if zone == 11 { base_rgba.y } else if zone == 12 { base_rgba.z } else { base_rgba.w };
+        let cv = round((if fine { mix(prev_c, raw_t, 0.16) } else { raw_t }) * 100.0) * 0.01;
+        return vec4(
+            if zone == 10 { cv } else { base_rgba.x },
+            if zone == 11 { cv } else { base_rgba.y },
+            if zone == 12 { cv } else { base_rgba.z },
+            if zone == 13 && is_rgba { cv } else if is_rgba { base_rgba.w } else { 1.0 }
+        );
+    }
+    return base_rgba;
+}
+
+// ---------------------------------------------------------------- SDF visuals (checkerboard, reticles, wheel, sliders)
+
+fn cw_checker_luma(q: Vec2, k: Float) -> Float {
+    let cell = max(3.0, floor(4.0 * k));
+    let cx = int(floor(q.x / cell));
+    let cy = int(floor(q.y / cell));
+    return if ((cx + cy) % 2 + 2) % 2 == 0 { 0.34 } else { 0.15 };
+}
+
+/// Dual-contrast circular cursor reticle (dark outer halo + crisp white ring) readable over pure white AND black.
+fn cw_draw_reticle(pos: Vec2, r: Float, fill_rgb: Vec3, show_fill: Bool, k: Float, q: Vec2) -> Vec4 {
+    let d = length(q - pos);
+    if d > r + 4.0 * k { return clear(); }
+    let dark_outer = ring(pos, r + 0.9 * k, 1.3 * k, vec4(0.02, 0.02, 0.04, 0.88), q);
+    let inner_fill = if show_fill { disc(pos, max(1.0, r - 1.1 * k), vec4(fill_rgb, 1.0), q) } else { clear() };
+    let light_ring = ring(pos, r, 1.25 * k, vec4(0.98, 0.99, 1.0, 0.98), q);
+    return over(over(inner_fill, dark_outer), light_ring);
+}
+
+/// Compact mode-toggle icon button (`≡` when in Wheel mode; `◉` when in Sliders mode).
+fn cw_draw_mode_btn(r: Rect, sliders_mode: Bool, hovered: Bool, th: ThemePalette, op: Float, k: Float, q: Vec2) -> Vec4 {
+    if !contains(r, q) { return clear(); }
+    let bg = fill(r, 0.0, vec4(if hovered { th.card_hover_rgb } else { th.track_rgb }, mix(0.55, 0.88, op)), q);
+    let bd = outline(r, 0.0, 1.0, if hovered { th.accent } else { vec4(th.border_rgb, 0.42) }, q);
+    let c = rect_middle(r);
+    let col = if hovered { th.ink } else { th.dim };
+    let icon = if sliders_mode {
+        // Show tiny Wheel emblem (`◉`) to switch back to Color Wheel
+        over(ring(c, 4.4 * k, 1.2 * k, th.accent2, q), disc(c, 1.6 * k, col, q))
+    } else {
+        // Show 3 tiny slider bars (`≡`) to switch to R/G/B(/A) Sliders
+        let l0 = segment(c + vec2(-4.2 * k, -3.0 * k), c + vec2(4.2 * k, -3.0 * k), 0.7 * k, col, q);
+        let l1 = segment(c + vec2(-4.2 * k, 0.0), c + vec2(4.2 * k, 0.0), 0.7 * k, col, q);
+        let l2 = segment(c + vec2(-4.2 * k, 3.0 * k), c + vec2(4.2 * k, 3.0 * k), 0.7 * k, col, q);
+        let k0 = disc(c + vec2(-1.4 * k, -3.0 * k), 1.3 * k, th.accent, q);
+        let k1 = disc(c + vec2(2.0 * k, 0.0), 1.3 * k, th.accent2, q);
+        let k2 = disc(c + vec2(-0.4 * k, 3.0 * k), 1.3 * k, th.ink, q);
+        over(over(over(l0, l1), l2), over(over(k0, k1), k2))
+    };
+    return over(over(bg, bd), icon);
+}
+
+/// Renders the complete Color Card body (split swatch + `#RRGGBB` + chevron + expandable HSV Wheel or RGBA Sliders).
+/// Caller renders the outer card background/border and parameter name, then composites `draw_color_widget_body`.
+fn draw_color_widget_body(
+    atlas: Grid<Float as unorm8>,
+    card: Rect,
+    rgba: Vec4,
+    hsv: Vec3,
+    is_rgba: Bool,
+    open: Bool,
+    has_dot: Bool,
+    active: Bool,
+    active_zone: Int,
+    sliders_mode: Bool,
+    mode_hovered: Bool,
+    th: ThemePalette,
+    op: Float,
+    s: Float,
+    q: Vec2
+) -> Vec4 {
+    let k = ui_scale(s);
+    let hh = cw_header_h(open, s);
+    let rgb = saturate(rgba.rgb);
+    let alpha = if is_rgba { saturate(rgba.w) } else { 1.0 };
+
+    // 1. Header strip: Split opaque/RGBA checkerboard swatch + `#RRGGBB` + mode icon + fold chevron
+    let sw = cw_swatch_rect(card, open, has_dot, s);
+    let sw_px = if contains(sw, q) {
+        let mid_x = rect_middle(sw).x;
+        let fill_rgb = if !is_rgba || q.x < mid_x {
+            rgb
+        } else {
+            let ck = cw_checker_luma(q, k);
+            mix(vec3(ck, ck, ck), rgb, alpha)
+        };
+        let seam = if is_rgba && abs(q.x - mid_x) < 0.55 { vec4(0.0, 0.0, 0.0, 0.45) } else { clear() };
+        over(over(vec4(fill_rgb, 1.0), seam), outline(sw, 0.0, 1.0, vec4(th.ink.rgb, 0.55), q))
+    } else {
+        clear()
+    };
+
+    let chev_c = vec2(card.hi.x - 10.5 * k, card.lo.y + hh * 0.5);
+    let chev_r = 3.2 * k;
+    let chev_col = if open { th.accent } else { th.dim };
+    let chev_px = if open {
+        over(
+            segment(chev_c + vec2(-chev_r, -chev_r * 0.4), chev_c + vec2(0.0, chev_r * 0.6), 1.05 * k, chev_col, q),
+            segment(chev_c + vec2(0.0, chev_r * 0.6), chev_c + vec2(chev_r, -chev_r * 0.4), 1.05 * k, chev_col, q)
+        )
+    } else {
+        over(
+            segment(chev_c + vec2(-chev_r * 0.4, -chev_r), chev_c + vec2(chev_r * 0.6, 0.0), 1.05 * k, chev_col, q),
+            segment(chev_c + vec2(chev_r * 0.6, 0.0), chev_c + vec2(-chev_r * 0.4, chev_r), 1.05 * k, chev_col, q)
+        )
+    };
+
+    let mbtn = cw_mode_btn_rect(card, s);
+    let mode_px = if open {
+        cw_draw_mode_btn(mbtn, sliders_mode, mode_hovered, th, op, k, q)
+    } else {
+        clear()
+    };
+
+    let ch_hex = 9.0 * k;
+    let hex_w = 7.0 * ttf_advance(ch_hex);
+    let hex_right = if open { mbtn.lo.x - 5.0 * k } else { card.hi.x - 19.0 * k };
+    let hex_x = hex_right - hex_w;
+    let hex_y = card.lo.y + (hh - ch_hex) * 0.5;
+    let hex_px = if hex_x > sw.hi.x + 48.0 * k && q.y <= card.lo.y + hh {
+        ttf_arr8(atlas, cw_hex_codes(rgb), q, vec2(hex_x, hex_y), ch_hex, if active { th.accent } else { th.dim })
+    } else {
+        clear()
+    };
+
+    let header_px = over(over(sw_px, hex_px), over(mode_px, chev_px));
+    if !open || q.y < card.lo.y + hh - 1.0 {
+        return header_px;
+    }
+
+    // Hairline separator between compact header and expanded picker body
+    let sep = if abs(q.y - (card.lo.y + hh)) < 0.55 && q.x >= card.lo.x + 6.0 * k && q.x <= card.hi.x - 6.0 * k {
+        vec4(th.border_rgb, 0.24)
+    } else {
+        clear()
+    };
+
+    // 2A. Precision Live-Gradient `R / G / B (/ A)` Sliders Mode
+    if sliders_mode {
+        let count_c = if is_rgba { 4 } else { 3 };
+        let bars = loop 4 with acc = clear() {
+            let ci = index();
+            if ci >= count_c {
+                acc
+            } else {
+                let tr = cw_slider_rect(card, ci, s);
+                if q.y < tr.lo.y - 5.0 * k || q.y > tr.hi.y + 5.0 * k {
+                    acc
+                } else {
+                    let cv = if ci == 0 { rgb.x } else if ci == 1 { rgb.y } else if ci == 2 { rgb.z } else { alpha };
+                    let ch_code = if ci == 0 { 82 } else if ci == 1 { 71 } else if ci == 2 { 66 } else { 65 };
+                    let c_tint = if ci == 0 { vec4(1.0, 0.42, 0.46, 1.0) } else if ci == 1 { vec4(0.36, 0.94, 0.58, 1.0) } else if ci == 2 { vec4(0.42, 0.72, 1.0, 1.0) } else { th.ink };
+                    let lbl_arr = [ch_code, 0, 0, 0, 0, 0, 0, 0];
+                    let lbl = ttf_arr8(atlas, lbl_arr, q, vec2(card.lo.x + 8.0 * k, tr.lo.y - 0.5 * k), 9.2 * k, c_tint);
+
+                    let bar_px = if contains(tr, q) {
+                        let t = saturate((q.x - tr.lo.x) / max(1.0, tr.hi.x - tr.lo.x));
+                        let grad_rgb = if ci == 0 {
+                            vec3(t, rgb.y, rgb.z)
+                        } else if ci == 1 {
+                            vec3(rgb.x, t, rgb.z)
+                        } else if ci == 2 {
+                            vec3(rgb.x, rgb.y, t)
+                        } else {
+                            let ck = cw_checker_luma(q, k);
+                            mix(vec3(ck, ck, ck), rgb, t)
+                        };
+                        over(vec4(grad_rgb, 1.0), outline(tr, 0.0, 1.0, vec4(th.border_rgb, 0.48), q))
+                    } else {
+                        clear()
+                    };
+
+                    let kx = clamp(mix(tr.lo.x, tr.hi.x, saturate(cv)), tr.lo.x + 2.0 * k, tr.hi.x - 2.0 * k);
+                    let kr = if active && active_zone == (10 + ci) { 4.8 * k } else { 3.6 * k };
+                    let knob = cw_draw_reticle(vec2(kx, rect_middle(tr).y), kr, rgb, false, k, q);
+                    let num = ttf_float(atlas, cv, 2, q, vec2(card.hi.x - 31.0 * k, tr.lo.y - 0.5 * k), 8.8 * k, th.dim);
+                    over(acc, over(over(lbl, bar_px), over(knob, num)))
+                }
+            }
+        };
+        return over(over(header_px, sep), bars);
+    }
+
+    // 2B. Analytic GPU HSV Color Wheel (Outer Hue Ring + Inscribed S/V Square + Optional Alpha Checkerboard Bar)
+    let c = cw_wheel_center(card, s);
+    let rad = cw_wheel_radii(card, s);
+    let r_in = rad.x;
+    let r_out = rad.y;
+    let sv = cw_sv_rect(card, s);
+    let d = q - c;
+    let dist = length(d);
+
+    // Outer 360-degree continuous HSV Hue Ring with analytic 1px anti-aliasing
+    let ring_px = if dist >= r_in - 2.5 * k && dist <= r_out + 2.5 * k {
+        let ang = atan2(d.y, d.x);
+        let h_px = fract(ang / 6.28318530718 + 1.0);
+        let hue_rgb = cw_hsv_to_rgb(vec3(h_px, 1.0, 1.0));
+        let cov = cover(dist - r_out) * cover(r_in - dist);
+        let edge_rim = max(cover(abs(dist - r_out) - 0.55), cover(abs(dist - r_in) - 0.55));
+        let rim_px = vec4(th.border_rgb, 0.36 * edge_rim);
+        over(vec4(hue_rgb, cov), rim_px)
+    } else {
+        clear()
+    };
+
+    // Hue Ring reticle at current HSV.x
+    let h_ang = hsv.x * 6.28318530718;
+    let r_mid = 0.5 * (r_in + r_out);
+    let h_pos = c + vec2(cos(h_ang), sin(h_ang)) * r_mid;
+    let h_ret = cw_draw_reticle(
+        h_pos,
+        if active && active_zone == 0 { 5.4 * k } else { 4.3 * k },
+        cw_hsv_to_rgb(vec3(hsv.x, 1.0, 1.0)),
+        true,
+        k,
+        q
+    );
+
+    // Inscribed 90-degree S/V Square
+    let sv_px = if contains(sv, q) {
+        let sz = max(vec2(1.0, 1.0), rect_size(sv));
+        let su = saturate((q.x - sv.lo.x) / sz.x);
+        let vv = saturate(1.0 - (q.y - sv.lo.y) / sz.y);
+        let sq_rgb = cw_hsv_to_rgb(vec3(hsv.x, su, vv));
+        over(vec4(sq_rgb, 1.0), outline(sv, 0.0, 1.0, vec4(th.border_rgb, 0.58), q))
+    } else {
+        clear()
+    };
+
+    // S/V Square dual-contrast reticle
+    let sv_pos = vec2(mix(sv.lo.x, sv.hi.x, saturate(hsv.y)), mix(sv.hi.y, sv.lo.y, saturate(hsv.z)));
+    let sv_ret = cw_draw_reticle(
+        sv_pos,
+        if active && active_zone == 1 { 5.4 * k } else { 4.2 * k },
+        rgb,
+        true,
+        k,
+        q
+    );
+
+    // RGBA Alpha Checkerboard Bar (automatically rendered when `is_rgba == true`, zero overhead for `Vec3`)
+    let alpha_px = if is_rgba {
+        let ar = cw_alpha_rect(card, s);
+        if q.y < ar.lo.y - 6.0 * k || q.y > ar.hi.y + 6.0 * k {
+            clear()
+        } else {
+            let lbl_a = [65, 0, 0, 0, 0, 0, 0, 0];
+            let lbl = ttf_arr8(atlas, lbl_a, q, vec2(card.lo.x + 8.0 * k, ar.lo.y + 0.5 * k), 9.2 * k, th.ink);
+            let bar = if contains(ar, q) {
+                let t = saturate((q.x - ar.lo.x) / max(1.0, ar.hi.x - ar.lo.x));
+                let ck = cw_checker_luma(q, k);
+                let col = mix(vec3(ck, ck, ck), rgb, t);
+                over(vec4(col, 1.0), outline(ar, 0.0, 1.0, vec4(th.border_rgb, 0.52), q))
+            } else {
+                clear()
+            };
+            let ax = clamp(mix(ar.lo.x, ar.hi.x, alpha), ar.lo.x + 2.0 * k, ar.hi.x - 2.0 * k);
+            let knob = cw_draw_reticle(
+                vec2(ax, rect_middle(ar).y),
+                if active && active_zone == 2 { 5.0 * k } else { 3.9 * k },
+                rgb,
+                false,
+                k,
+                q
+            );
+            let num = ttf_float(atlas, alpha, 2, q, vec2(card.hi.x - 31.0 * k, ar.lo.y + 0.5 * k), 8.8 * k, th.accent2);
+            over(over(lbl, bar), over(knob, num))
+        }
+    } else {
+        clear()
+    };
+
+    let wheel_px = over(over(ring_px, sv_px), over(h_ret, sv_ret));
+    return over(over(header_px, sep), over(wheel_px, alpha_px));
+}

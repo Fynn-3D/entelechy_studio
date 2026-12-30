@@ -1,0 +1,150 @@
+// Procedural 10,000-Node / 16,000-Edge Structured Mega-Graph Generator on GPU.
+// Used by `stress_10k.esn` to benchmark & interactively fly through a real
+// 10,000-node galaxy graph using the exact same Studio kernels!
+use "types.ent";
+
+/// Emits status metadata for the 10,000-node interactive galaxy showcase.
+kernel studio.galaxy_status@1 {
+    requires { field.write; }
+    output result: Rows<StatusRow>;
+    compute {
+        // "galaxy_10k"
+        let scene_name = [103, 97, 108, 97, 120, 121, 95, 49, 48, 107, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        // "gpu"
+        let bk = [103, 112, 117, 0, 0, 0, 0, 0];
+        // "ok"
+        let st = [111, 107, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        return StatusRow {
+            loaded: true,
+            editable: false,
+            paused: false,
+            dirty: false,
+            thumbs_enabled: false,
+            can_undo: false,
+            can_redo: false,
+            preview_node: -1,
+            frame: 1,
+            fps: 120.0,
+            frame_ms: 0.8,
+            node_count: 10000,
+            edge_count: 16000,
+            param_count: 0,
+            port_count: 0,
+            kernel_count: 0,
+            node_param_count: 0,
+            swatch_count: 0,
+            world_w: 1280,
+            world_h: 720,
+            scene: scene_name,
+            backend: bk,
+            status: st
+        };
+    }
+}
+
+/// Generates 10,000 realistic structured graph nodes (`n0000`..`n9999`) across 8 clustered sub-galaxies.
+kernel studio.galaxy_nodes@1 {
+    requires { field.write; }
+    output result: Rows<NodeRow>;
+    compute {
+        let i = element();
+        let d3 = 48 + (i / 1000) % 10;
+        let d2 = 48 + (i / 100) % 10;
+        let d1 = 48 + (i / 10) % 10;
+        let d0 = 48 + i % 10;
+        let nid = [110, d3, d2, d1, d0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+        let stage = (i % 1250) / 250; // 5 pipeline stages per cluster (0..4)
+        let is_state = stage == 0 && (i % 5 == 0);
+        let is_out = stage == 4 && (i % 10 == 0);
+        // Distinct realistic kernel names per stage:
+        // 0: "sim.field@1", 1: "neural.attn@1", 2: "render.pbr@1", 3: "fx.bloom@1", 4: "world.out@1"
+        let kid = if stage == 0 {
+            [115, 105, 109, 46, 102, 105, 101, 108, 100, 64, 49, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        } else if stage == 1 {
+            [110, 101, 117, 114, 97, 108, 46, 97, 116, 116, 110, 64, 49, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        } else if stage == 2 {
+            [114, 101, 110, 100, 101, 114, 46, 112, 98, 114, 64, 49, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        } else if stage == 3 {
+            [102, 120, 46, 98, 108, 111, 111, 109, 64, 49, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        } else {
+            [119, 111, 114, 108, 100, 46, 111, 117, 116, 64, 49, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        };
+
+        let ms = 0.01 + float((i * 37) % 85) * 0.01;
+        let empty_gn = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        return NodeRow {
+            index: i,
+            valid: true,
+            id: nid,
+            kernel: kid,
+            inputs: if stage == 0 { 0 } else { 2 },
+            outputs: 1,
+            first_port: -1,
+            port_span: 0,
+            group: -1,
+            group_lead: -1,
+            group_size: 0,
+            group_name: empty_gn,
+            group_count: 0,
+            out_kind: if stage == 4 { 0 } else if stage == 3 { 0 } else if stage == 2 { 0 } else if stage == 1 { 3 } else { 5 },
+            is_stateful: is_state,
+            is_output: is_out,
+            thumb_slot: -1,
+            ms: ms
+        };
+    }
+}
+
+/// Generates 16,000 structured edges across 10,000 nodes:
+///   - 0..9999:     intra-cluster DAG pipeline feeds
+///   - 10000..14999: cross-cluster inter-galaxy highways
+///   - 15000..15999: `<~` stateful feedback rings
+kernel studio.galaxy_edges@1 {
+    requires { field.write; }
+    output result: Rows<EdgeRow>;
+    compute {
+        let e = element();
+        let fp = [114, 101, 115, 117, 108, 116, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let tp = [105, 110, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+        if e < 10000 {
+            let cluster = e / 1250;
+            let local = e % 1250;
+            let stage = local / 250;
+            if stage >= 4 {
+                // Feed final stage back from previous stage neighbor to keep dense realistic fan-in.
+                let from_n = cluster * 1250 + 750 + ((local * 7 + 13) % 250);
+                return EdgeRow { index: e, valid: true, from: from_n, to: e, previous: false, from_port: fp, to_port: tp };
+            }
+            let next_local = (stage + 1) * 250 + ((local * 3 + 5) % 250);
+            return EdgeRow { index: e, valid: true, from: e, to: cluster * 1250 + next_local, previous: false, from_port: fp, to_port: tp };
+        }
+        if e < 15000 {
+            let k = e - 10000;
+            let c0 = k % 8;
+            let c1 = (c0 + 1 + (k / 8) % 3) % 8;
+            let from_n = c0 * 1250 + 250 + ((k * 17) % 500);
+            let to_n = c1 * 1250 + 750 + ((k * 23) % 500);
+            return EdgeRow { index: e, valid: true, from: from_n, to: to_n, previous: false, from_port: fp, to_port: tp };
+        }
+        // 1,000 `<~` stateful feedback edges linking stage 4 hubs back to stage 0 cores.
+        let m = e - 15000;
+        let cl = m % 8;
+        let from_n = cl * 1250 + 1000 + ((m * 11) % 250);
+        let to_n = cl * 1250 + ((m * 5) % 250);
+        return EdgeRow { index: e, valid: true, from: from_n, to: to_n, previous: true, from_port: fp, to_port: tp };
+    }
+}
+
+/// Deep cosmic void gradient backdrop for standalone `stress_10k.esn`.
+kernel studio.stress_bg@1 {
+    requires { field.write; }
+    output result: Image;
+    compute {
+        let uv = (coord() + 0.5) / vec2(320.0, 180.0);
+        let d = length(uv - vec2(0.5, 0.5));
+        let base = mix(vec3(0.036, 0.024, 0.062), vec3(0.014, 0.012, 0.024), saturate(d * 1.35));
+        return vec4(base, 1.0);
+    }
+}

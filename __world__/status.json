@@ -1,0 +1,27 @@
+[
+  {
+    "loaded": true,
+    "editable": true,
+    "paused": false,
+    "dirty": false,
+    "thumbs_enabled": false,
+    "can_undo": false,
+    "can_redo": false,
+    "preview_node": -1,
+    "frame": 420,
+    "fps": 144.0,
+    "frame_ms": 1.84,
+    "node_count": 6,
+    "edge_count": 7,
+    "param_count": 5,
+    "port_count": 13,
+    "kernel_count": 6,
+    "node_param_count": 3,
+    "swatch_count": 0,
+    "world_w": 1280,
+    "world_h": 720,
+    "scene": "nebula_world",
+    "backend": "gpu",
+    "status": "ok"
+  }
+]

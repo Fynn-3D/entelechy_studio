@@ -1,0 +1,246 @@
+// Real-time 2-pass GPU Frosted Glass backdrop blur with drawer-scissor early-out,
+// theme-aware frosted glass drawer, and thin Studio theme adapters over `ui_ecs.entpkg` chrome primitives!
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+
+/// Clamped bilinear RGB sample from an `Image` inside helper functions.
+fn sample_rgb(img: Image, uv: Vec2) -> Vec3 {
+    let sz = size(img);
+    let w = max(1, int(sz.x));
+    let h = max(1, int(sz.y));
+    let fx = clamp(uv.x * float(w) - 0.5, 0.0, float(max(0, w - 1)));
+    let fy = clamp(uv.y * float(h) - 0.5, 0.0, float(max(0, h - 1)));
+    let x0 = int(floor(fx));
+    let y0 = int(floor(fy));
+    let x1 = min(w - 1, x0 + 1);
+    let y1 = min(h - 1, y0 + 1);
+    let tx = fx - float(x0);
+    let ty = fy - float(y0);
+    let c00 = at(img, ivec2(x0, y0)).rgb;
+    let c10 = at(img, ivec2(x1, y0)).rgb;
+    let c01 = at(img, ivec2(x0, y1)).rgb;
+    let c11 = at(img, ivec2(x1, y1)).rgb;
+    return mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
+}
+
+/// Sharp area-magnified RGBA sample: razor-sharp pixels when upscaling pixel art (`fit > 1`),
+/// seamlessly reducing to standard bilinear filtering at `1:1` or downscaled 3D worlds (`fit <= 1`).
+fn sample_rgba_sharp(img: Image, uv: Vec2, fit: Float) -> Vec4 {
+    let sz = size(img);
+    let w = max(1, int(sz.x));
+    let h = max(1, int(sz.y));
+    let fx = clamp(uv.x * float(w) - 0.5, 0.0, float(max(0, w - 1)));
+    let fy = clamp(uv.y * float(h) - 0.5, 0.0, float(max(0, h - 1)));
+    let x0 = int(floor(fx));
+    let y0 = int(floor(fy));
+    let x1 = min(w - 1, x0 + 1);
+    let y1 = min(h - 1, y0 + 1);
+    let sharp = max(1.0, fit);
+    let tx = saturate((fx - float(x0) - 0.5) * sharp + 0.5);
+    let ty = saturate((fy - float(y0) - 0.5) * sharp + 0.5);
+    let c00 = at(img, ivec2(x0, y0));
+    let c10 = at(img, ivec2(x1, y0));
+    let c01 = at(img, ivec2(x0, y1));
+    let c11 = at(img, ivec2(x1, y1));
+    return mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
+}
+
+/// Samples `world` aspect-fitted into viewport `vp` at window coordinate `q`.
+fn sample_world_fitted(world: Image, vp: Rect, q: Vec2) -> Vec3 {
+    let vp_sz = max(rect_size(vp), vec2(1.0, 1.0));
+    let src_sz = vec2(float(max(1, size(world).x)), float(max(1, size(world).y)));
+    let fit = min(vp_sz.x / src_sz.x, vp_sz.y / src_sz.y);
+    let draw_sz = src_sz * fit;
+    let draw_lo = vp.lo + (vp_sz - draw_sz) * 0.5;
+    let uv = (q - draw_lo) / max(draw_sz, vec2(1.0, 1.0));
+    if uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 {
+        return vec3(0.020, 0.024, 0.036);
+    }
+    let px = sample_rgba_sharp(world, uv, fit);
+    if px.a < 0.999 {
+        let cx = int(floor(q.x / 8.0));
+        let cy = int(floor(q.y / 8.0));
+        let chk = if ((cx + cy) % 2) == 0 { 0.068 } else { 0.102 };
+        let a = saturate(px.a);
+        return px.rgb * a + vec3(chk, chk, chk + 0.008) * (1.0 - a);
+    }
+    return px.rgb;
+}
+
+/// Horizontal 9-tap separable Gaussian blur at 1/4 window resolution with drawer-scissor early-out.
+kernel studio.blur_h@1 {
+    requires { field.read; field.write; input.read; }
+    input world: Image;
+    input ui: Rows<UiState>;
+    output result: Image;
+    compute {
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let u = at(ui, 0);
+        if u.drawer_collapsed { return vec4(0.0, 0.0, 0.0, 1.0); }
+        let dst_sz = max(vec2(64.0, 64.0), floor(win / 4.0));
+        let uv = (coord() + 0.5) / dst_sz;
+        let q = uv * win;
+        let ws = studio_workspace(win, s, u);
+        if !near_rect(ws.drawer, q, 48.0 * ui_scale(s)) { return vec4(0.0, 0.0, 0.0, 1.0); }
+
+        let vp = ws.world_viewport;
+        let step = 2.6 * (win.x / dst_sz.x);
+        let c0 = sample_world_fitted(world, vp, q) * 0.227027;
+        let c1 = (sample_world_fitted(world, vp, q + vec2(step, 0.0)) + sample_world_fitted(world, vp, q - vec2(step, 0.0))) * 0.194595;
+        let c2 = (sample_world_fitted(world, vp, q + vec2(step * 2.0, 0.0)) + sample_world_fitted(world, vp, q - vec2(step * 2.0, 0.0))) * 0.121622;
+        let c3 = (sample_world_fitted(world, vp, q + vec2(step * 3.0, 0.0)) + sample_world_fitted(world, vp, q - vec2(step * 3.0, 0.0))) * 0.054054;
+        let c4 = (sample_world_fitted(world, vp, q + vec2(step * 4.0, 0.0)) + sample_world_fitted(world, vp, q - vec2(step * 4.0, 0.0))) * 0.016216;
+        return vec4(c0 + c1 + c2 + c3 + c4, 1.0);
+    }
+}
+
+fn sample_blur_v(blur_h: Image, uv: Vec2, dy: Float) -> Vec3 {
+    return sample_rgb(blur_h, clamp(uv + vec2(0.0, dy), vec2(0.001, 0.001), vec2(0.999, 0.999)));
+}
+
+/// Vertical 9-tap separable Gaussian blur finishing the frosted backdrop with early-out.
+kernel studio.blur_v@1 {
+    requires { field.read; field.write; input.read; }
+    input blur_h: Image;
+    input ui: Rows<UiState>;
+    output result: Image;
+    compute {
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let u = at(ui, 0);
+        if u.drawer_collapsed { return vec4(0.0, 0.0, 0.0, 1.0); }
+        let sz = vec2(float(max(1, size(blur_h).x)), float(max(1, size(blur_h).y)));
+        let uv = (coord() + 0.5) / sz;
+        let q = uv * win;
+        let ws = studio_workspace(win, s, u);
+        if !near_rect(ws.drawer, q, 44.0 * ui_scale(s)) { return vec4(0.0, 0.0, 0.0, 1.0); }
+
+        let dy = 2.6 / sz.y;
+        let c0 = sample_blur_v(blur_h, uv, 0.0) * 0.227027;
+        let c1 = (sample_blur_v(blur_h, uv, dy) + sample_blur_v(blur_h, uv, -dy)) * 0.194595;
+        let c2 = (sample_blur_v(blur_h, uv, dy * 2.0) + sample_blur_v(blur_h, uv, -dy * 2.0)) * 0.121622;
+        let c3 = (sample_blur_v(blur_h, uv, dy * 3.0) + sample_blur_v(blur_h, uv, -dy * 3.0)) * 0.054054;
+        let c4 = (sample_blur_v(blur_h, uv, dy * 4.0) + sample_blur_v(blur_h, uv, -dy * 4.0)) * 0.016216;
+        return vec4(c0 + c1 + c2 + c3 + c4, 1.0);
+    }
+}
+
+fn sample_glass(glass_bg: Image, win: Vec2, q: Vec2, tint: Vec3, tint_a: Float) -> Vec3 {
+    let uv = clamp(q / max(win, vec2(1.0, 1.0)), vec2(0.002, 0.002), vec2(0.998, 0.998));
+    let blur = sample_rgb(glass_bg, uv);
+    let luma = dot(blur, vec3(0.299, 0.587, 0.114));
+    let frost = mix(vec3(luma, luma, luma), blur, 0.68) * 0.92;
+    return mix(frost, tint, tint_a);
+}
+
+/// Renders the unified frosted-glass Studio drawer backdrop with theme tint & seamless OVER feathering.
+fn draw_glass_drawer(
+    glass_bg: Image,
+    win: Vec2,
+    dr: Rect,
+    edge: Int,
+    split_viewport: Bool,
+    th: ThemePalette,
+    opacity: Float,
+    k: Float,
+    q: Vec2
+) -> Vec4 {
+    let op = clamp(opacity, 0.22, 0.96);
+    if split_viewport {
+        let sh_off = match edge {
+            0 => vec2(-4.0, 0.0),
+            1 => vec2(4.0, 0.0),
+            2 => vec2(0.0, -4.0),
+            _ => vec2(0.0, 4.0)
+        };
+        let sh = shadow(dr, 0.0, sh_off, 16.0 * k, mix(0.20, 0.42, op), q);
+        if !contains(dr, q) { return sh; }
+        let rgb0 = sample_glass(glass_bg, win, q, th.glass_tint, op);
+        let v_frac = saturate((q.y - dr.lo.y) / max(1.0, rect_size(dr).y));
+        let sheen_s = smoothstep(0.24, 0.0, v_frac);
+        return vec4(rgb0 + th.sheen * sheen_s, 1.0);
+    }
+
+    let dist_in = match edge {
+        0 => q.x - dr.lo.x,
+        1 => dr.hi.x - q.x,
+        2 => q.y - dr.lo.y,
+        _ => dr.hi.y - q.y
+    };
+    let in_perp = if edge == 0 || edge == 1 { q.y >= dr.lo.y && q.y <= dr.hi.y } else { q.x >= dr.lo.x && q.x <= dr.hi.x };
+    let far_in = match edge { 0 => q.x <= dr.hi.x, 1 => q.x >= dr.lo.x, 2 => q.y <= dr.hi.y, _ => q.y >= dr.lo.y };
+    let out_apron = 32.0 * k;
+    let in_feather = 52.0 * k;
+    if !in_perp || !far_in || dist_in < -out_apron { return clear(); }
+    let raw_blend = smoothstep(-out_apron, in_feather, dist_in);
+    let glass_alpha = pow(raw_blend, 1.18);
+    let rgb0 = sample_glass(glass_bg, win, q, th.glass_tint, op * mix(0.62, 1.0, smoothstep(0.0, in_feather, dist_in)));
+    let v_frac = saturate((q.y - dr.lo.y) / max(1.0, rect_size(dr).y));
+    let sheen_s = smoothstep(0.24, 0.0, v_frac) * smoothstep(0.0, in_feather, dist_in);
+    return vec4(rgb0 + th.sheen * sheen_s, glass_alpha);
+}
+
+// ---------------------------------------------------------------- thin theme adapters over `ui_ecs.entpkg`
+
+fn draw_soft_chevron(c: Vec2, rad: Float, thick: Float, dir: Int, col: Vec4, q: Vec2) -> Vec4 {
+    return ui_draw_soft_chevron(c, rad, thick, dir, col, q);
+}
+
+fn draw_feathered_sash(
+    span: Rect,
+    pos: Float,
+    is_vertical: Bool,
+    is_primary: Bool,
+    th: ThemePalette,
+    breath: Float,
+    hovered: Bool,
+    dragging: Bool,
+    k: Float,
+    q: Vec2
+) -> Vec4 {
+    return ui_draw_feathered_sash(
+        span, pos, is_vertical, is_primary,
+        th.sash_base, th.sash_inner, th.accent.rgb, th.accent2.rgb, th.ink.rgb,
+        breath, hovered, dragging, k, q
+    );
+}
+
+fn draw_gradient_scrollbar(
+    track: Rect,
+    scroll: Float,
+    max_scroll: Float,
+    view_h: Float,
+    visible: Bool,
+    hovered: Bool,
+    dragging: Bool,
+    th: ThemePalette,
+    s: Float,
+    q: Vec2
+) -> Vec4 {
+    return ui_draw_scrollbar_v(
+        track, scroll, max_scroll, view_h, visible, hovered, dragging,
+        th.border_rgb, th.accent.rgb, th.accent2.rgb, th.ink.rgb, s, q
+    );
+}
+
+fn draw_gradient_scrollbar_h(
+    track: Rect,
+    scroll: Float,
+    max_scroll: Float,
+    view_w: Float,
+    visible: Bool,
+    hovered: Bool,
+    dragging: Bool,
+    th: ThemePalette,
+    s: Float,
+    q: Vec2
+) -> Vec4 {
+    return ui_draw_scrollbar_h_right(
+        track, scroll, max_scroll, view_w, visible, hovered, dragging,
+        th.border_rgb, th.accent.rgb, th.accent2.rgb, th.ink.rgb, s, q
+    );
+}

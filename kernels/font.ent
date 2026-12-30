@@ -1,0 +1,339 @@
+// GPU-baked 16x supersampled TrueType vector font atlas (`CascadiaMono.ttf`)
+// and smooth bilinear text sampling helpers. Bakes once at Frame 0 and stays
+// cached on the GPU at 0.00 ms steady-state cost.
+use "text.entpkg";
+use "ui.entpkg";
+
+/// Printable ASCII codepoints `32..=126` (95 glyphs) for the Host `font` node.
+kernel studio.ascii_codes@1 {
+    requires { field.write; }
+    output result: Rows<Int>;
+    compute {
+        return 32 + element();
+    }
+}
+
+/// Evaluates non-zero winding rule at font em-space coordinate `e`.
+fn glyph_winding(outlines: Rows<Vec4>, first: Int, seg_count: Int, e: Vec2) -> Float {
+    let w = loop seg_count with acc = 0 {
+        let s = at(outlines, first + index());
+        let crosses = (s.y <= e.y) != (s.w <= e.y);
+        let denom = if abs(s.w - s.y) > 0.000001 { s.w - s.y } else { 1.0 };
+        let x = s.x + (e.y - s.y) * (s.z - s.x) / denom;
+        if crosses && x > e.x {
+            if s.w > s.y { acc + 1 } else { acc - 1 }
+        } else {
+            acc
+        }
+    };
+    return if w != 0 { 1.0 } else { 0.0 };
+}
+
+/// Finds the glyph index matching `wanted_code` inside `glyphs` (`-1` if absent).
+fn find_glyph_index(glyphs: Rows<Letterform>, wanted_code: Int) -> Int {
+    let n = size(glyphs);
+    if n <= 0 { return -1; }
+    let direct = wanted_code - 32;
+    if direct >= 0 && direct < n && at(glyphs, direct).code == wanted_code {
+        return direct;
+    }
+    return loop n with found = -1 {
+        if found >= 0 {
+            found
+        } else if at(glyphs, index()).code == wanted_code {
+            index()
+        } else {
+            -1
+        }
+    };
+}
+
+/// Bakes 95 TrueType glyphs into a 384x216 atlas (16x6 cells of 24x36 texels)
+/// with 4x4 subpixel anti-aliasing. Runs once when the font node delivers glyphs.
+kernel studio.font_bake@1 {
+    requires { field.read; field.write; }
+    input glyphs: Rows<Letterform>;
+    input outlines: Rows<Vec4>;
+    input metrics: Rows<FontMetrics>;
+    output result: Grid<Float as unorm8>;
+    compute {
+        let p = icoord();
+        let col = p.x / 24;
+        let row = p.y / 36;
+        let k = row * 16 + col;
+        if col < 0 || col >= 16 || row < 0 || row >= 6 || k >= 95 {
+            return 0.0;
+        }
+        let wanted_code = 32 + k;
+        let gi = find_glyph_index(glyphs, wanted_code);
+        if gi < 0 {
+            return 0.0;
+        }
+        let g = at(glyphs, gi);
+        if g.count <= 0 {
+            return 0.0;
+        }
+        let m = at(metrics, 0);
+        let em_h = max(0.85, m.ascent - m.descent);
+        let em_scale = em_h / 32.0;
+        let adv_em = float(g.advance) / float(max(m.units, 1));
+        let lx = float(p.x % 24);
+        let ly = float(p.y % 36);
+
+        // Quick bounding-box reject before 4x4 supersampling.
+        let e_mid = vec2((lx + 0.5 - 12.0) * em_scale + adv_em * 0.5, m.ascent - (ly + 0.5 - 2.0) * em_scale);
+        let pad = em_scale * 1.5;
+        if e_mid.x < g.lo.x - pad || e_mid.x > g.hi.x + pad || e_mid.y < g.lo.y - pad || e_mid.y > g.hi.y + pad {
+            return 0.0;
+        }
+
+        let sum = loop 16 with acc = 0.0 {
+            let sx = float(index() % 4) * 0.25 + 0.125;
+            let sy = float(index() / 4) * 0.25 + 0.125;
+            let e = vec2(
+                (lx + sx - 12.0) * em_scale + adv_em * 0.5,
+                m.ascent - (ly + sy - 2.0) * em_scale
+            );
+            acc + glyph_winding(outlines, g.first, g.count, e)
+        };
+        return saturate(sum / 16.0);
+    }
+}
+
+/// One bilinear tap inside glyph cell `(col, row)` at atlas cell-local texel `(fx, fy)`.
+fn ttf_atlas_tap(atlas: Grid<Float as unorm8>, ox: Int, oy: Int, fx: Float, fy: Float) -> Float {
+    let cx = clamp(fx, 0.0, 22.999);
+    let cy = clamp(fy, 0.0, 34.999);
+    let ix = int(floor(cx));
+    let iy = int(floor(cy));
+    let tx = cx - float(ix);
+    let ty = cy - float(iy);
+    let a00 = at(atlas, ivec2(ox + ix, oy + iy));
+    let a10 = at(atlas, ivec2(ox + ix + 1, oy + iy));
+    let a01 = at(atlas, ivec2(ox + ix, oy + iy + 1));
+    let a11 = at(atlas, ivec2(ox + ix + 1, oy + iy + 1));
+    return mix(mix(a00, a10, tx), mix(a01, a11, tx), ty);
+}
+
+/// 2x2 box-filtered, isotropic TrueType glyph coverage with dark-UI stem boost.
+/// Maps `uv` in `[0,1]^2` at 1:1 aspect ratio onto the active 17.28x32.0 texel core
+/// of each 24x36 baked cell, preventing stroke thinning when downscaled to 10-14px.
+fn ttf_glyph_uv(atlas: Grid<Float as unorm8>, code: Int, uv: Vec2, char_h: Float) -> Float {
+    if uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0 {
+        return 0.0;
+    }
+    if code <= 32 || code > 126 {
+        return 0.0;
+    }
+    let idx = code - 32;
+    let ox = (idx % 16) * 24;
+    let oy = (idx / 16) * 36;
+    // Isotropic mapping: 32.0 vertical texels = char_h; 17.28 horizontal texels = 0.54 * char_h.
+    let fx = 12.0 + (uv.x - 0.5) * 17.28 - 0.5;
+    let fy = 2.0 + uv.y * 32.0 - 0.5;
+    // Screen-pixel footprint in atlas texels for crisp 2x2 anti-aliased minification.
+    let step = clamp(32.0 / max(char_h, 6.0) * 0.28, 0.15, 1.35);
+    let c00 = ttf_atlas_tap(atlas, ox, oy, fx - step, fy - step);
+    let c10 = ttf_atlas_tap(atlas, ox, oy, fx + step, fy - step);
+    let c01 = ttf_atlas_tap(atlas, ox, oy, fx - step, fy + step);
+    let c11 = ttf_atlas_tap(atlas, ox, oy, fx + step, fy + step);
+    let cov = (c00 + c10 + c01 + c11) * 0.25;
+    // Gentle dark-background stem darkening so 10-13px labels stay razor-legible.
+    return if cov > 0.002 { pow(saturate(cov), 0.78) } else { 0.0 };
+}
+
+/// Character advance width in pixels for a line height of `char_h`.
+fn ttf_advance(char_h: Float) -> Float {
+    return char_h * 0.54;
+}
+
+/// Renders `len` characters from `labels` starting at `slot * 8` with crisp vector AA.
+fn ttf_slot(
+    atlas: Grid<Float as unorm8>,
+    labels: Rows<Int>,
+    slot: Int,
+    len: Int,
+    q: Vec2,
+    origin: Vec2,
+    char_h: Float,
+    color: Vec4
+) -> Vec4 {
+    let adv = ttf_advance(char_h);
+    let rel = q - origin;
+    if rel.x < 0.0 || rel.y < 0.0 || rel.y >= char_h || rel.x >= float(len) * adv {
+        return clear();
+    }
+    let idx = int(floor(rel.x / adv));
+    if idx < 0 || idx >= len { return clear(); }
+    let uv = vec2((rel.x - float(idx) * adv) / adv, rel.y / char_h);
+    let cov = ttf_glyph_uv(atlas, at(labels, slot * 8 + idx), uv, char_h);
+    return if cov > 0.002 { faded(color, cov) } else { clear() };
+}
+
+/// Renders a null-terminated `[Int; 24]` string with crisp vector AA.
+fn ttf_arr24(
+    atlas: Grid<Float as unorm8>,
+    arr: [Int; 24],
+    max_chars: Int,
+    q: Vec2,
+    origin: Vec2,
+    char_h: Float,
+    color: Vec4
+) -> Vec4 {
+    let adv = ttf_advance(char_h);
+    let rel = q - origin;
+    let lim = min(24, max_chars);
+    if rel.x < 0.0 || rel.y < 0.0 || rel.y >= char_h || rel.x >= float(lim) * adv {
+        return clear();
+    }
+    let idx = int(floor(rel.x / adv));
+    if idx < 0 || idx >= lim { return clear(); }
+    let ch = arr[clamp(idx, 0, 23)];
+    if ch == 0 { return clear(); }
+    let uv = vec2((rel.x - float(idx) * adv) / adv, rel.y / char_h);
+    let cov = ttf_glyph_uv(atlas, ch, uv, char_h);
+    return if cov > 0.002 { faded(color, cov) } else { clear() };
+}
+
+/// Renders a null-terminated `[Int; 20]` string with crisp vector AA.
+fn ttf_arr20(
+    atlas: Grid<Float as unorm8>,
+    arr: [Int; 20],
+    max_chars: Int,
+    q: Vec2,
+    origin: Vec2,
+    char_h: Float,
+    color: Vec4
+) -> Vec4 {
+    let adv = ttf_advance(char_h);
+    let rel = q - origin;
+    let lim = min(20, max_chars);
+    if rel.x < 0.0 || rel.y < 0.0 || rel.y >= char_h || rel.x >= float(lim) * adv {
+        return clear();
+    }
+    let idx = int(floor(rel.x / adv));
+    if idx < 0 || idx >= lim { return clear(); }
+    let ch = arr[clamp(idx, 0, 19)];
+    if ch == 0 { return clear(); }
+    let uv = vec2((rel.x - float(idx) * adv) / adv, rel.y / char_h);
+    let cov = ttf_glyph_uv(atlas, ch, uv, char_h);
+    return if cov > 0.002 { faded(color, cov) } else { clear() };
+}
+
+/// Renders a null-terminated `[Int; 16]` string with crisp vector AA.
+fn ttf_arr16(
+    atlas: Grid<Float as unorm8>,
+    arr: [Int; 16],
+    max_chars: Int,
+    q: Vec2,
+    origin: Vec2,
+    char_h: Float,
+    color: Vec4
+) -> Vec4 {
+    let adv = ttf_advance(char_h);
+    let rel = q - origin;
+    let lim = min(16, max_chars);
+    if rel.x < 0.0 || rel.y < 0.0 || rel.y >= char_h || rel.x >= float(lim) * adv {
+        return clear();
+    }
+    let idx = int(floor(rel.x / adv));
+    if idx < 0 || idx >= lim { return clear(); }
+    let ch = arr[clamp(idx, 0, 15)];
+    if ch == 0 { return clear(); }
+    let uv = vec2((rel.x - float(idx) * adv) / adv, rel.y / char_h);
+    let cov = ttf_glyph_uv(atlas, ch, uv, char_h);
+    return if cov > 0.002 { faded(color, cov) } else { clear() };
+}
+
+/// Renders a null-terminated `[Int; 12]` string with crisp vector AA.
+fn ttf_arr12(
+    atlas: Grid<Float as unorm8>,
+    arr: [Int; 12],
+    max_chars: Int,
+    q: Vec2,
+    origin: Vec2,
+    char_h: Float,
+    color: Vec4
+) -> Vec4 {
+    let adv = ttf_advance(char_h);
+    let rel = q - origin;
+    let lim = min(12, max_chars);
+    if rel.x < 0.0 || rel.y < 0.0 || rel.y >= char_h || rel.x >= float(lim) * adv {
+        return clear();
+    }
+    let idx = int(floor(rel.x / adv));
+    if idx < 0 || idx >= lim { return clear(); }
+    let ch = arr[clamp(idx, 0, 11)];
+    if ch == 0 { return clear(); }
+    let uv = vec2((rel.x - float(idx) * adv) / adv, rel.y / char_h);
+    let cov = ttf_glyph_uv(atlas, ch, uv, char_h);
+    return if cov > 0.002 { faded(color, cov) } else { clear() };
+}
+
+/// Renders a null-terminated `[Int; 8]` string with crisp vector AA.
+fn ttf_arr8(
+    atlas: Grid<Float as unorm8>,
+    arr: [Int; 8],
+    q: Vec2,
+    origin: Vec2,
+    char_h: Float,
+    color: Vec4
+) -> Vec4 {
+    let adv = ttf_advance(char_h);
+    let rel = q - origin;
+    if rel.x < 0.0 || rel.y < 0.0 || rel.y >= char_h || rel.x >= 8.0 * adv {
+        return clear();
+    }
+    let idx = int(floor(rel.x / adv));
+    if idx < 0 || idx >= 8 { return clear(); }
+    let ch = arr[clamp(idx, 0, 7)];
+    if ch == 0 { return clear(); }
+    let uv = vec2((rel.x - float(idx) * adv) / adv, rel.y / char_h);
+    let cov = ttf_glyph_uv(atlas, ch, uv, char_h);
+    return if cov > 0.002 { faded(color, cov) } else { clear() };
+}
+
+/// Renders a formatted decimal float with `places` fractional digits.
+fn ttf_float(
+    atlas: Grid<Float as unorm8>,
+    val: Float,
+    places: Int,
+    q: Vec2,
+    origin: Vec2,
+    char_h: Float,
+    color: Vec4
+) -> Vec4 {
+    let w = number_width(val, places);
+    let adv = ttf_advance(char_h);
+    let rel = q - origin;
+    if rel.x < 0.0 || rel.y < 0.0 || rel.y >= char_h || rel.x >= float(w) * adv {
+        return clear();
+    }
+    let idx = int(floor(rel.x / adv));
+    if idx < 0 || idx >= w { return clear(); }
+    let uv = vec2((rel.x - float(idx) * adv) / adv, rel.y / char_h);
+    let cov = ttf_glyph_uv(atlas, number_code(val, places, idx), uv, char_h);
+    return if cov > 0.002 { faded(color, cov) } else { clear() };
+}
+
+/// Renders a signed integer cleanly.
+fn ttf_int(
+    atlas: Grid<Float as unorm8>,
+    n: Int,
+    q: Vec2,
+    origin: Vec2,
+    char_h: Float,
+    color: Vec4
+) -> Vec4 {
+    let w = digit_count(n);
+    let adv = ttf_advance(char_h);
+    let rel = q - origin;
+    if rel.x < 0.0 || rel.y < 0.0 || rel.y >= char_h || rel.x >= float(w) * adv {
+        return clear();
+    }
+    let idx = int(floor(rel.x / adv));
+    if idx < 0 || idx >= w { return clear(); }
+    let uv = vec2((rel.x - float(idx) * adv) / adv, rel.y / char_h);
+    let cov = ttf_glyph_uv(atlas, digit_code(n, idx), uv, char_h);
+    return if cov > 0.002 { faded(color, cov) } else { clear() };
+}

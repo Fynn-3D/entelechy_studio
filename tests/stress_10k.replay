@@ -1,0 +1,138 @@
+# 10,000-Node / 16,000-Edge GPU Galaxy Stress Verification:
+# Auto-Galaxy LOD, all 5 layouts (NEBULA physics, DAG, UPFLOW ↑, RADIAL spiral, GRID 100x100),
+# FIT framing, O(1) GPU picking, and zooming seamlessly into Close-Up TrueType Capsules!
+scene ../stress_10k.esn
+window 1280 720 1
+
+# Frame 1-8: 10,000-node Galaxy auto-frames into Galaxy Starfield LOD (cam_zoom < 0.34)
+pointer 640 360
+frame 0.0
+expect ui_state.result[0].cam_zoom < 0.20
+frame 0.016
+frame 0.032
+frame 0.048
+frame 0.064
+frame 0.080
+frame 0.096
+frame 0.112
+
+# Expand Nebula toolbar icon strip (1254, 37), then switch across all 5 layouts on 10,000 nodes:
+#   tog=1254, 7:+ADD 1235, 6:SNAP 1214, 5:FIT 1195, 4:GRID 1174,
+#   3:RADIAL 1154, 2:NEBULA 1135, 1:UPFLOW 1116, 0:DAG 1096
+pointer 1254 37 down
+frame 0.120
+expect ui_state.result[0].neb_icons_open = true
+pointer 1254 37 up
+frame 0.124
+pointer 1154 37 down
+frame 0.128
+expect ui_state.result[0].layout_mode = 2
+pointer 1154 37 up
+frame 0.144
+frame 0.160
+frame 0.176
+frame 0.192
+frame 0.208
+
+# Click FIT (1195, 37) to frame all 10,000 RADIAL spiral nodes cleanly!
+pointer 1195 37 down
+frame 0.224
+pointer 1195 37 up
+frame 0.240
+
+# Switch to DAG (1096, 37) and settle + FIT into 5 crisp silicon bands
+pointer 1096 37 down
+frame 0.256
+expect ui_state.result[0].layout_mode = 0
+pointer 1096 37 up
+frame 0.272
+frame 0.288
+frame 0.304
+frame 0.320
+frame 0.336
+frame 0.352
+pointer 1195 37 down
+frame 0.368
+pointer 1195 37 up
+frame 0.384
+
+# Switch to UPFLOW ↑ (1116, 37) and settle + FIT
+pointer 1116 37 down
+frame 0.400
+expect ui_state.result[0].layout_mode = 4
+pointer 1116 37 up
+frame 0.416
+frame 0.432
+frame 0.448
+frame 0.464
+frame 0.480
+pointer 1195 37 down
+frame 0.496
+pointer 1195 37 up
+frame 0.512
+
+# Switch to GRID 100x100 (1174, 37) + settle cleanly + FIT
+pointer 1174 37 down
+frame 0.528
+expect ui_state.result[0].layout_mode = 3
+pointer 1174 37 up
+frame 0.544
+frame 0.560
+frame 0.576
+frame 0.592
+frame 0.608
+frame 0.624
+frame 0.640
+frame 0.656
+pointer 1195 37 down
+frame 0.672
+pointer 1195 37 up
+frame 0.688
+
+# Zoom smoothly into the center of the 100x100 matrix -> transitions seamlessly to Close-Up TrueType Capsules!
+pointer 640 432
+wheel 0 2.0
+frame 0.704
+wheel 0 2.0
+frame 0.720
+wheel 0 2.0
+frame 0.736
+wheel 0 2.0
+frame 0.752
+wheel 0 2.0
+frame 0.768
+wheel 0 2.0
+frame 0.784
+wheel 0 2.0
+frame 0.800
+wheel 0 2.0
+frame 0.816
+wheel 0 2.0
+frame 0.832
+wheel 0 2.0
+frame 0.848
+wheel 0 0.0
+frame 0.864
+expect ui_state.result[0].cam_zoom > 0.40
+
+# O(1) GPU click-pick a live node capsule directly out of 10,000 nodes!
+pointer 640 412
+frame 0.880
+pointer 640 412 down
+frame 0.896
+expect ui_state.result[0].selected_node >= 0
+pointer 640 412 up
+frame 0.912
+
+# Middle-mouse drag directly OVER a dense node capsule pans camera smoothly without losing selection!
+pointer 640 412
+button middle down
+frame 0.928
+expect ui_state.result[0].drag_mode = 6
+pointer 520 352
+frame 0.944
+expect ui_state.result[0].cam_pos.x > 20.0
+expect ui_state.result[0].selected_node >= 0
+button middle up
+frame 0.960
+expect ui_state.result[0].drag_mode = 0

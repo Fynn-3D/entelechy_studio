@@ -1,0 +1,535 @@
+# Self-hosted Studio & Live Node Editor full verification (compact 0.84x scale + collapsible icon racks):
+# Collapsible Header/Nebula icon strips, 4 themes, live opacity, 4-edge docking, whole-pixel DOCK viewport,
+# 100% fullscreen, bidirectional collapse, 5 layouts (incl. UPFLOW), `+ Add Node` Kernel Picker,
+# port-to-port wire dragging, INSPECT Reset/Preview/Unwire/Delete, zero-drift click, and Creation Protocol JSON.
+scene ../scene.esn
+window 1280 720 1
+
+# Frame 1: open backdrop -> passthrough, Right dock, SOUL theme (0), opacity 0.62, icon strips collapsed by default!
+pointer 220 180
+frame 0.0
+expect route.result[0] = 0.0
+expect route.result[4] = 1280.0
+expect route.result[5] = 720.0
+expect ui_state.result[0].dock_edge = 0
+expect ui_state.result[0].theme_id = 0
+expect ui_state.result[0].glass_opacity = 0.62
+expect ui_state.result[0].hdr_icons_open = false
+expect ui_state.result[0].neb_icons_open = false
+
+# Frame 2: hover Right glass drawer -> captures pointer
+pointer 1040 200
+frame 0.016
+expect route.result[0] = 1.0
+
+# Expand Header icon strip via far-right toggle button (x=1265, y=13)
+pointer 1265 13 down
+frame 0.024
+expect ui_state.result[0].hdr_icons_open = true
+pointer 1265 13 up
+frame 0.028
+
+# Cycle all 4 themes via Theme Swatch Orb (x=1116, y=13)
+pointer 1116 13 down
+frame 0.032
+expect ui_state.result[0].theme_id = 1
+pointer 1116 13 up
+frame 0.048
+pointer 1116 13 down
+frame 0.064
+expect ui_state.result[0].theme_id = 2
+pointer 1116 13 up
+frame 0.080
+pointer 1116 13 down
+frame 0.096
+expect ui_state.result[0].theme_id = 3
+pointer 1116 13 up
+frame 0.112
+pointer 1116 13 down
+frame 0.128
+expect ui_state.result[0].theme_id = 0
+pointer 1116 13 up
+frame 0.144
+
+# Opacity droplet preset & continuous scrub (x=1133 droplet -> 0.76, scrub bar x=1145..1163)
+pointer 1133 13 down
+frame 0.160
+expect ui_state.result[0].glass_opacity = 0.76
+pointer 1133 13 up
+frame 0.176
+pointer 1145 13 down
+frame 0.192
+expect ui_state.result[0].drag_mode = 5
+expect ui_state.result[0].glass_opacity < 0.45
+pointer 1163 13 down
+frame 0.208
+expect ui_state.result[0].glass_opacity > 0.65
+pointer 1163 13 up
+frame 0.224
+
+# Drag outer breathing sash (x=852) to 100% fullscreen -> collapse -> reopen
+pointer 852 360 down
+frame 0.240
+expect ui_state.result[0].drag_mode = 2
+pointer 0 360 down
+frame 0.256
+expect ui_state.result[0].drawer_extent = 1280.0
+pointer 0 360 up
+frame 0.272
+pointer 9 384 down
+frame 0.288
+expect ui_state.result[0].drawer_collapsed = true
+pointer 9 384 up
+frame 0.304
+pointer 1274 360 down
+frame 0.320
+expect ui_state.result[0].drawer_collapsed = false
+pointer 1274 360 up
+frame 0.336
+
+# 4-edge docking (Right -> Bottom -> Left -> Top -> Bottom)
+pointer 1227 13 down
+frame 0.352
+expect ui_state.result[0].dock_edge = 2
+pointer 1227 13 up
+frame 0.368
+pointer 1188 431 down
+frame 0.384
+expect ui_state.result[0].dock_edge = 1
+pointer 1188 431 up
+frame 0.400
+pointer 394 13 down
+frame 0.416
+expect ui_state.result[0].dock_edge = 3
+pointer 394 13 up
+frame 0.432
+pointer 1227 13 down
+frame 0.448
+expect ui_state.result[0].dock_edge = 2
+pointer 1227 13 up
+frame 0.464
+
+# Bidirectional internal split collapse (A -> restore -> B -> restore)
+pointer 716 561 down
+frame 0.480
+expect ui_state.result[0].split_collapsed = 1
+pointer 716 561 up
+frame 0.496
+pointer 9 582 down
+frame 0.512
+expect ui_state.result[0].split_collapsed = 0
+pointer 9 582 up
+frame 0.528
+pointer 716 602 down
+frame 0.544
+expect ui_state.result[0].split_collapsed = 2
+pointer 716 602 up
+frame 0.560
+pointer 1271 582 down
+frame 0.576
+expect ui_state.result[0].split_collapsed = 0
+pointer 1271 582 up
+frame 0.592
+
+# Expand Nebula toolbar icon strip via far-right toggle button (x=699, y=455)
+pointer 699 455 down
+frame 0.600
+expect ui_state.result[0].neb_icons_open = true
+pointer 699 455 up
+frame 0.604
+
+# All 5 Nebula layouts incl. Bottom-to-Top UPFLOW (4)
+pointer 542 455 down
+frame 0.608
+expect ui_state.result[0].layout_mode = 0
+pointer 542 455 up
+frame 0.624
+pointer 561 455 down
+frame 0.640
+expect ui_state.result[0].layout_mode = 4
+pointer 561 455 up
+frame 0.656
+pointer 600 455 down
+frame 0.672
+expect ui_state.result[0].layout_mode = 2
+pointer 600 455 up
+frame 0.688
+pointer 619 455 down
+frame 0.704
+expect ui_state.result[0].layout_mode = 3
+pointer 619 455 up
+frame 0.720
+
+# `+ Add Node` Searchable & Categorized Kernel Picker (x=680, y=455) -> type "pbr" -> pick matched kernel (`render.pbr@1`, index 3)
+pointer 680 455 down
+frame 0.736
+expect ui_state.result[0].add_menu_open = true
+pointer 680 455 up
+frame 0.752
+type "pbr"
+frame 0.768
+expect ui_state.result[0].add_qlen = 3
+pointer 600 542 down
+frame 0.784
+expect ui_state.result[0].add_menu_open = false
+expect ui_state.result[0].cmd_kind = 11
+expect ui_state.result[0].cmd_param = 3
+expect cmd.result[0] = 123
+pointer 600 542 up
+frame 0.800
+
+# Select node 3 (`lighting`) via NODES tab, switch Pane B to INSPECT -> test Reset (6), Live Preview (10), RGB Color Picker (15), Node Scalar (14), Scrolled Unwire (9), Delete (7), Ctrl+Z Undo (12), Ctrl+Y Redo (13)!
+pointer 94 455 down
+frame 0.816
+expect ui_state.result[0].pane_a_tab = 1
+pointer 94 455 up
+frame 0.832
+pointer 120 598 down
+frame 0.848
+expect ui_state.result[0].selected_node = 3
+pointer 120 598 up
+frame 0.864
+pointer 812 455 down
+frame 0.880
+expect ui_state.result[0].pane_b_tab = 1
+pointer 812 455 up
+frame 0.896
+# Expand INSPECT card action icon strip via `‹:` toggle (x=1256, y=486)
+expect ui_state.result[0].insp_icons_open = false
+pointer 1256 486 down
+frame 0.904
+expect ui_state.result[0].insp_icons_open = true
+pointer 1256 486 up
+frame 0.908
+pointer 1199 486 down
+frame 0.912
+expect ui_state.result[0].cmd_kind = 6
+expect cmd.result[0] = 123
+pointer 1199 486 up
+frame 0.928
+pointer 1218 486 down
+frame 0.944
+expect ui_state.result[0].cmd_kind = 10
+expect cmd.result[0] = 123
+pointer 1218 486 up
+frame 0.960
+# `sun_color` (single node color) auto-opens HSV Color Wheel: drag Hue Ring (1040, 655) -> drag S/V Square (1010, 644) -> toggle Sliders mode (1247, 586) -> back to Wheel -> collapse header (900, 586)!
+pointer 1040 655 down
+frame 0.976
+expect ui_state.result[0].cmd_kind = 15
+expect ui_state.result[0].drag_mode = 9
+expect ui_state.result[0].drag_chan = 0
+expect cmd.result[0] = 123
+pointer 999 614 down
+frame 0.984
+expect ui_state.result[0].cmd_kind = 15
+pointer 999 614 up
+frame 0.992
+pointer 1010 644 down
+frame 1.000
+expect ui_state.result[0].cmd_kind = 15
+expect ui_state.result[0].drag_mode = 9
+expect ui_state.result[0].drag_chan = 1
+pointer 1010 644 up
+frame 1.004
+pointer 1247 586 down
+frame 1.008
+expect ui_state.result[0].color_sliders_mode = true
+pointer 1247 586 up
+frame 1.012
+pointer 1247 586 down
+frame 1.016
+expect ui_state.result[0].color_sliders_mode = false
+pointer 1247 586 up
+frame 1.020
+# Fold `sun_color` header (900, 586) -> `roughness` scalar (900, 624) & port unwire `x` (1260, 658) slide right into view!
+pointer 900 586 down
+frame 1.024
+expect ui_state.result[0].color_open_kind = -1
+pointer 900 586 up
+frame 1.028
+pointer 900 624 down
+frame 1.032
+expect ui_state.result[0].cmd_kind = 14
+expect cmd.result[0] = 123
+pointer 900 624 up
+frame 1.040
+pointer 1260 658 down
+frame 1.056
+expect ui_state.result[0].cmd_kind = 9
+expect cmd.result[0] = 123
+pointer 1260 658 up
+frame 1.072
+pointer 1237 486 down
+frame 1.088
+expect ui_state.result[0].cmd_kind = 7
+expect cmd.result[0] = 123
+pointer 1237 486 up
+frame 1.104
+key 17 down
+key 90 down
+frame 1.120
+expect ui_state.result[0].cmd_kind = 12
+expect cmd.result[0] = 123
+key 90 up
+frame 1.136
+key 89 down
+frame 1.152
+expect ui_state.result[0].cmd_kind = 13
+expect cmd.result[0] = 123
+key 89 up
+key 17 up
+frame 1.168
+
+# Switch back to NEBULA tab (35, 455) + DAG (542, 455) + settle + FIT (640, 455) -> live port-to-port wire drag (`drag_mode = 8` -> `cmd_kind = 8`!)
+pointer 35 455 down
+frame 1.024
+pointer 35 455 up
+frame 1.040
+pointer 542 455 down
+frame 1.056
+pointer 542 455 up
+frame 1.072
+frame 1.088
+frame 1.104
+frame 1.120
+frame 1.136
+frame 1.152
+frame 1.168
+frame 1.184
+frame 1.200
+frame 1.216
+pointer 640 455 down
+frame 1.232
+pointer 640 455 up
+frame 1.248
+# Drag from lighting right output port (410, 593) to tonemap left input port (572, 593) -> emits compose wire JSON (`cmd_kind = 8`)!
+pointer 410 593 down
+frame 1.264
+expect ui_state.result[0].drag_mode = 8
+pointer 572 593 down
+frame 1.280
+pointer 572 593 up
+frame 1.296
+expect ui_state.result[0].cmd_kind = 8
+expect cmd.result[0] = 123
+
+# Toggle OVER -> DOCK viewport split (1095, 431) -> whole-pixel 418.0
+pointer 1095 431 down
+frame 1.312
+expect ui_state.result[0].split_viewport = true
+expect route.result[5] = 418.0
+pointer 1095 431 up
+frame 1.328
+
+# Toggleable Live Image + Data-Type Previews (`🖼` toolbar button at 521, 455 + `T` hotkey)
+expect ui_state.result[0].thumbs_enabled = false
+pointer 521 455 down
+frame 1.344
+expect ui_state.result[0].thumbs_enabled = true
+expect ui_state.result[0].cmd_kind = 16
+expect ui_state.result[0].cmd_value = 1.0
+expect cmd.result[0] = 123
+pointer 521 455 up
+frame 1.360
+key 84 down
+frame 1.376
+expect ui_state.result[0].thumbs_enabled = false
+expect ui_state.result[0].cmd_kind = 16
+expect ui_state.result[0].cmd_value = 0.0
+key 84 up
+frame 1.392
+key 84 down
+frame 1.408
+expect ui_state.result[0].thumbs_enabled = true
+expect ui_state.result[0].cmd_kind = 16
+expect ui_state.result[0].cmd_value = 1.0
+key 84 up
+frame 1.424
+# Click node `lighting` directly on live DAG canvas (357, 593)
+pointer 357 593 down
+frame 1.440
+expect ui_state.result[0].selected_node >= 0
+pointer 357 593 up
+frame 1.456
+
+# AAA Radial Pie Menu (`Tab` key at 360, 560) -> hover SE wedge (`PROBE`) -> click to toggle Live Pixel Probe!
+pointer 360 560
+key 9 down
+frame 1.472
+expect ui_state.result[0].pie_open = true
+expect route.result[1] = 1.0
+key 9 up
+frame 1.488
+pointer 405 605
+frame 1.504
+expect ui_state.result[0].pie_hover = 3
+pointer 405 605 down
+frame 1.520
+expect ui_state.result[0].pie_open = false
+expect ui_state.result[0].probe_enabled = true
+pointer 405 605 up
+frame 1.536
+pointer 220 180
+frame 1.552
+expect route.result[6] = 7.0
+
+# Double-click inline exact numeric input on `PARAMS` slider 0 (`exposure`) -> type "2.75" -> Enter!
+pointer 752 455 down
+frame 1.568
+expect ui_state.result[0].pane_b_tab = 0
+pointer 752 455 up
+frame 1.584
+pointer 900 491 down
+frame 1.600
+pointer 900 491 up
+frame 1.616
+pointer 900 491 down
+frame 1.648
+expect ui_state.result[0].num_edit_kind = 1
+expect route.result[6] = 6.0
+pointer 900 491 up
+frame 1.664
+type "2.7"
+frame 1.680
+type "5"
+frame 1.696
+expect ui_state.result[0].num_edit_len = 4
+key 13 down
+frame 1.712
+expect ui_state.result[0].num_edit_kind = 0
+expect ui_state.result[0].cmd_kind = 1
+expect ui_state.result[0].cmd_value = 2.75
+key 13 up
+frame 1.728
+
+# Scene `PARAMS` Vec4 RGBA Color Wheel (`ambient_rgba`, index 4): auto-expanded! Fold header (900, 560) -> re-expand header (900, 659) -> drag Hue Ring (999, 588) & Alpha Checkerboard Bar (920, 689) -> `cmd_kind = 19`!
+pointer 900 580
+wheel 0 -9.0
+frame 1.732
+wheel 0 0.0
+pointer 900 560 down
+frame 1.733
+expect ui_state.result[0].color_open_kind = -1
+pointer 900 560 up
+frame 1.734
+pointer 900 659 down
+frame 1.735
+expect ui_state.result[0].color_open_kind = 1
+expect ui_state.result[0].color_open_idx = 4
+pointer 900 659 up
+frame 1.736
+pointer 900 580
+wheel 0 -9.0
+frame 1.737
+wheel 0 0.0
+pointer 999 588 down
+frame 1.738
+expect ui_state.result[0].drag_mode = 13
+expect ui_state.result[0].drag_chan = 0
+expect ui_state.result[0].cmd_kind = 19
+expect ui_state.result[0].cmd_param = 4
+expect cmd.result[0] = 123
+pointer 999 588 up
+frame 1.739
+pointer 920 689 down
+frame 1.740
+expect ui_state.result[0].drag_mode = 13
+expect ui_state.result[0].drag_chan = 2
+expect ui_state.result[0].cmd_kind = 19
+expect ui_state.result[0].drag_rgba.w < 0.5
+pointer 920 689 up
+frame 1.741
+
+# Marquee Box-Select (`drag_mode = 10`) over `gbuffer` (2) + `lighting` (3) -> multi-selects BOTH nodes on GPU!
+pointer 145 505 down
+frame 1.744
+expect ui_state.result[0].drag_mode = 10
+pointer 435 675 down
+frame 1.760
+expect nebula.result[2].selected = true
+expect nebula.result[3].selected = true
+pointer 435 675 up
+frame 1.776
+expect nebula.result[2].selected = true
+expect nebula.result[3].selected = true
+
+# Ctrl+Left-Drag Crimson Laser Wire-Cutter (`drag_mode = 11`) slicing across `gbuffer -> lighting` wire -> emits `cmd_kind = 9` (UNWIRE)!
+key 17 down
+pointer 290 520 down
+frame 1.792
+expect ui_state.result[0].drag_mode = 11
+pointer 290 660 down
+frame 1.808
+pointer 290 660 up
+frame 1.824
+expect ui_state.result[0].cmd_kind = 9
+expect cmd.result[0] = 123
+key 17 up
+frame 1.840
+
+# Ctrl+S explicit Save working buffer -> emits `cmd_kind = 17` (`{"op":"save"}`)!
+key 17 down
+key 83 down
+frame 1.856
+expect ui_state.result[0].cmd_kind = 17
+expect cmd.result[0] = 123
+key 83 up
+key 17 up
+frame 1.872
+
+# Advance past 60 ticks, then click node on settled canvas -> zero drag deadzone trigger & zero physics re-heat (`nebula_ticks` strictly > 60)!
+frame 1.888
+frame 1.904
+frame 1.920
+frame 1.936
+frame 1.952
+frame 1.968
+frame 1.984
+frame 2.000
+frame 2.016
+frame 2.032
+frame 2.048
+frame 2.064
+pointer 357 593 down
+frame 2.080
+expect ui_state.result[0].selected_node >= 0
+expect ui_state.result[0].drag_moved = false
+expect ui_state.result[0].nebula_ticks > 60
+pointer 357 593 up
+frame 2.096
+
+# Collapse both Header and Nebula icon strips cleanly back to ultra-minimalist mode!
+pointer 1265 431 down
+frame 2.112
+expect ui_state.result[0].hdr_icons_open = false
+pointer 1265 431 up
+frame 2.128
+pointer 699 455 down
+frame 2.144
+expect ui_state.result[0].neb_icons_open = false
+pointer 699 455 up
+frame 2.160
+
+# Outliner `NODES` tab (94, 455): click inline Quick-Preview Eye (`👁` on row 3 at x=693, y=598 -> cmd_kind=10), then double-click row 3 -> jumps to NEBULA (`pane_a_tab = 0`)!
+pointer 94 455 down
+frame 2.176
+expect ui_state.result[0].pane_a_tab = 1
+pointer 94 455 up
+frame 2.192
+pointer 693 598 down
+frame 2.208
+expect ui_state.result[0].selected_node = 3
+expect ui_state.result[0].cmd_kind = 10
+expect cmd.result[0] = 123
+pointer 693 598 up
+frame 2.224
+pointer 120 598 down
+frame 2.240
+pointer 120 598 up
+frame 2.256
+pointer 120 598 down
+frame 2.272
+expect ui_state.result[0].pane_a_tab = 0
+pointer 120 598 up
+frame 2.288

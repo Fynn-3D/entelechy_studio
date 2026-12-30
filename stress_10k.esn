@@ -1,0 +1,222 @@
+//! 10,000-Node / 16,000-Edge Interactive GPU Galaxy Stress Proof for Self-Hosted Studio!
+//! Runs the EXACT SAME Studio UI, 4 themes, opacity scrubber, 5 layouts, O(N+E) spatial-hash
+//! GPU physics, O(N+E) GPU edge/star/node scatter-rasterizer, and O(1) per-pixel view + picking!
+//!
+//! Run live:
+//!   entelechy-player ./stress_10k.esn --window 1280x720
+//! Benchmark on GPU:
+//!   entelechy bench ./stress_10k.esn --window 1280x720 --backend gpu --frames 30 --repeat 2 --nodes
+
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "kernels/types.ent";
+use "kernels/layout.ent";
+use "kernels/theme.ent";
+use "kernels/icons.ent";
+use "kernels/font.ent";
+use "kernels/color_wheel.ent";
+use "kernels/workbench.ent";
+use "kernels/ui_cards_ecs.ent";
+use "kernels/ui_ecs.ent";
+use "kernels/glass.ent";
+use "kernels/nebula_layout.ent";
+use "kernels/nebula_raster.ent";
+use "kernels/pie_menu.ent";
+use "kernels/type_preview.ent";
+use "kernels/state_pick.ent";
+use "kernels/state_helpers.ent";
+use "kernels/state.ent";
+use "kernels/nebula_overlays.ent";
+use "kernels/nebula_view.ent";
+use "kernels/cards_view.ent";
+use "kernels/view.ent";
+use "kernels/galaxy.ent";
+
+input params: Rows<ParamRow> = "__world__/params.json";
+input ports: Rows<PortRow> = "__world__/ports.json";
+input kernels: Rows<KernelRow> = "__world__/kernels.json";
+input nparams: Rows<NodeParamRow> = "__world__/node_params.json";
+input swatches: Rows<SwatchRow> = "__world__/swatches.json";
+input thumbs: Image = "__world__/thumbs.png";
+input labels: Rows<Int> = text "STUDIO  PARAMS  GRAPH   PAUSE   PLAY    RESET   DOCK    OVER    FPS     MS      ON      OFF     STATE   OUT     NO PARAMNO NODESF12 HIDENODES   NEBULA  DAG     RADIAL  GRID    FIT     SNAP    PURE    IN      INSPECT NO NODE KERNEL  TIMING  PORTS   LINKS   SOUL    NOIR    BLENDER MONO    ALPHA   UPFLOW  ADD NODEPREVIEW DELETE  WIRE    UNWIRE  RO CAPS UNDO    REDO    ALL     SEARCH  THUMBS  PROBE   LAYOUT  ADD     EDIT    PIE     ";
+
+// Procedural 10,000-node / 16,000-edge structured galaxy (baked once on GPU -> 0.00 ms steady-state!).
+node world_bg: studio.stress_bg@1 { domain = vec2(320, 180); }
+node status: studio.galaxy_status@1 { domain = 1; }
+node nodes: studio.galaxy_nodes@1 { domain = 10000; }
+node edges: studio.galaxy_edges@1 { domain = 16000; }
+
+// Frame-0 TrueType vector font bake (cached on GPU -> 0.00 ms).
+node ascii: studio.ascii_codes@1 { domain = 95; }
+node ttf: font "assets/CascadiaMono.ttf" { codes <- ascii.result; }
+node font_atlas: studio.font_bake@1 {
+    glyphs <- ttf.glyphs;
+    outlines <- ttf.outlines;
+    metrics <- ttf.metrics;
+    domain = vec2(384, 216);
+}
+
+// 10,000-Node O(N+E) GPU Layout, Spatial-Hash Physics & Scatter-Raster Pipeline!
+node ui_init: studio.state_init@1 { domain = 1; }
+node neb_init: studio.nebula_init@1 { nodes <- nodes.result; }
+node layers_init: studio.zero_layers@1 { nodes <- nodes.result; }
+node empty_pick: Grid<Int> { domain = max(vec2(64, 64), ceil(window() / 2)); value = -1; }
+node empty_pick_key: Rows<Int> { domain = 1; value = -1; }
+
+node ui_cards_pre: studio.ui_cards_emit@1 {
+    ui <~ ui_state.result from ui_init.result;
+    status <- status.result;
+    params <- params;
+    nodes <- nodes.result;
+    ports <- ports;
+    kernels <- kernels;
+    nparams <- nparams;
+    domain = 64;
+}
+
+node ui_widgets_pre: studio.ui_emit@1 {
+    ui <~ ui_state.result from ui_init.result;
+    status <- status.result;
+    nodes <- nodes.result;
+    cards <- ui_cards_pre.result;
+    domain = 64;
+}
+
+node ui_state: studio.state_step@1 {
+    previous <~ ui_state.result from ui_init.result;
+    widgets <- ui_widgets_pre.result;
+    cards <- ui_cards_pre.result;
+    status <- status.result;
+    params <- params;
+    nodes <- nodes.result;
+    edges <- edges.result;
+    ports <- ports;
+    kernels <- kernels;
+    nparams <- nparams;
+    swatches <- swatches;
+    poses <~ nebula.result from neb_init.result;
+    prev_pick_key <~ pick_probe.result from empty_pick_key.result;
+    domain = 1;
+}
+
+node topo_layers: studio.topo_step@1 {
+    prev_layers <~ topo_state.result from layers_init.result;
+    edges <- edges.result;
+}
+node topo_state: studio.keep_layers@1 {
+    next <- topo_layers.result;
+}
+node empty_lcounts: studio.zero_lcounts@1 { domain = 32; }
+node lcounts: studio.layer_counts@1 {
+    layers <- topo_state.result;
+    empty <- empty_lcounts.result;
+}
+node empty_sgrid: studio.zero_sgrid@1 { domain = vec2(64, 64); }
+node sgrid: studio.sgrid_splat@1 {
+    poses <~ nebula.result from neb_init.result;
+    empty <- empty_sgrid.result;
+}
+node empty_forces: studio.zero_forces@1 { nodes <- nodes.result; }
+node eforces: studio.edge_force@1 {
+    edges <- edges.result;
+    poses <~ nebula.result from neb_init.result;
+    empty <- empty_forces.result;
+}
+
+node nebula: studio.nebula_step@1 {
+    previous <~ nebula.result from neb_init.result;
+    status <- status.result;
+    nodes <- nodes.result;
+    edges <- edges.result;
+    layers <- topo_state.result;
+    layer_counts <- lcounts.result;
+    sgrid <- sgrid.result;
+    edge_forces <- eforces.result;
+    ui <- ui_state.result;
+    prev_ui <~ ui_state.result from ui_init.result;
+    domain = 10000;
+}
+
+node empty_edge_acc: studio.zero_edge_acc@1 { domain = window(); }
+node edge_splat: studio.edge_splat@1 {
+    edges <- edges.result;
+    nodes <- nodes.result;
+    poses <- nebula.result;
+    ports <- ports;
+    status <- status.result;
+    ui <- ui_state.result;
+    empty <- empty_edge_acc.result;
+}
+node star_splat: studio.star_splat@1 {
+    poses <- nebula.result;
+    nodes <- nodes.result;
+    status <- status.result;
+    ui <- ui_state.result;
+    edge_acc <- edge_splat.result;
+}
+node node_splat: studio.node_splat@1 {
+    poses <- nebula.result;
+    nodes <- nodes.result;
+    status <- status.result;
+    ui <- ui_state.result;
+    empty <- empty_pick.result;
+}
+node pick_probe: studio.pick_probe@1 {
+    pick <- node_splat.result;
+    domain = 1;
+}
+
+node blur_h: studio.blur_h@1 {
+    world <- world_bg.result;
+    ui <- ui_state.result;
+    domain = max(vec2(64, 64), floor(window() / 4));
+}
+node blur_v: studio.blur_v@1 {
+    blur_h <- blur_h.result;
+    ui <- ui_state.result;
+    domain = size(blur_h);
+}
+
+node ui_cards: studio.ui_cards_emit@1 {
+    ui <- ui_state.result;
+    status <- status.result;
+    params <- params;
+    nodes <- nodes.result;
+    ports <- ports;
+    kernels <- kernels;
+    nparams <- nparams;
+    domain = 64;
+}
+
+node ui_widgets: studio.ui_emit@1 {
+    ui <- ui_state.result;
+    status <- status.result;
+    nodes <- nodes.result;
+    cards <- ui_cards.result;
+    domain = 64;
+}
+
+node view: studio.view@1 {
+    world <- world_bg.result;
+    glass_bg <- blur_v.result;
+    thumbs <- thumbs;
+    atlas <- font_atlas.result;
+    labels <- labels;
+    status <- status.result;
+    params <- params;
+    nodes <- nodes.result;
+    ports <- ports;
+    kernels <- kernels;
+    nparams <- nparams;
+    swatches <- swatches;
+    poses <- nebula.result;
+    edge_acc <- star_splat.result;
+    node_pick <- node_splat.result;
+    widgets <- ui_widgets.result;
+    cards <- ui_cards.result;
+    ui <- ui_state.result;
+    domain = window();
+}
+
+output result <- view.result;

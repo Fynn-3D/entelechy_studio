@@ -1,0 +1,164 @@
+// Curated 4-Theme Palette System + Glass Transparency Helpers:
+//   0 = SOUL    (Soul Amethyst Obsidian / 灵魂紫黑)
+//   1 = NOIR    (Dark Anime Crimson-Rose Cyber-Noir / 黑化二次元)
+//   2 = BLENDER (Blender 4.x Pro Slate & Orange)
+//   3 = MONO    (Minimalist Pure Obsidian Monochrome / 极简黑)
+
+struct ThemePalette {
+    glass_tint: Vec3;
+    hdr_rgb: Vec3;
+    tabbar_rgb: Vec3;
+    card_rgb: Vec3;
+    card_hover_rgb: Vec3;
+    btn_rgb: Vec3;
+    btn_hover_rgb: Vec3;
+    track_rgb: Vec3;
+    accent: Vec4;
+    accent2: Vec4;
+    state_accent: Vec4;
+    sash_base: Vec3;
+    sash_inner: Vec3;
+    border_rgb: Vec3;
+    ink: Vec4;
+    dim: Vec4;
+    on_accent: Vec4;
+    grid_rgb: Vec3;
+    wire_rgb: Vec3;
+    sheen: Vec3;
+}
+
+/// Returns the complete calibrated palette for `theme_id` (`0..=3`).
+fn get_theme(theme_id: Int) -> ThemePalette {
+    if theme_id == 1 {
+        // 1: NOIR — Dark Anime Crimson-Rose Cyber-Noir
+        return ThemePalette {
+            glass_tint: vec3(0.040, 0.020, 0.044),
+            hdr_rgb: vec3(0.052, 0.022, 0.052),
+            tabbar_rgb: vec3(0.046, 0.024, 0.050),
+            card_rgb: vec3(0.088, 0.048, 0.078),
+            card_hover_rgb: vec3(0.132, 0.068, 0.112),
+            btn_rgb: vec3(0.105, 0.056, 0.094),
+            btn_hover_rgb: vec3(0.175, 0.088, 0.145),
+            track_rgb: vec3(0.032, 0.018, 0.036),
+            accent: vec4(1.00, 0.20, 0.48, 1.0),
+            accent2: vec4(0.12, 0.90, 0.96, 1.0),
+            state_accent: vec4(1.00, 0.50, 0.76, 1.0),
+            sash_base: vec3(0.94, 0.36, 0.60),
+            sash_inner: vec3(0.68, 0.46, 0.64),
+            border_rgb: vec3(0.76, 0.38, 0.58),
+            ink: vec4(0.98, 0.95, 0.98, 1.0),
+            dim: vec4(0.66, 0.56, 0.66, 1.0),
+            on_accent: vec4(0.05, 0.02, 0.04, 1.0),
+            grid_rgb: vec3(0.78, 0.44, 0.62),
+            wire_rgb: vec3(0.78, 0.58, 0.74),
+            sheen: vec3(0.048, 0.018, 0.042)
+        };
+    }
+    if theme_id == 2 {
+        // 2: BLENDER — Authentic Blender 4.x Pro Slate & Orange
+        return ThemePalette {
+            glass_tint: vec3(0.112, 0.116, 0.124),
+            hdr_rgb: vec3(0.092, 0.096, 0.104),
+            tabbar_rgb: vec3(0.102, 0.106, 0.114),
+            card_rgb: vec3(0.164, 0.168, 0.180),
+            card_hover_rgb: vec3(0.206, 0.212, 0.226),
+            btn_rgb: vec3(0.185, 0.190, 0.204),
+            btn_hover_rgb: vec3(0.245, 0.252, 0.268),
+            track_rgb: vec3(0.074, 0.078, 0.086),
+            accent: vec4(0.95, 0.53, 0.14, 1.0),
+            accent2: vec4(0.36, 0.64, 0.98, 1.0),
+            state_accent: vec4(0.98, 0.72, 0.22, 1.0),
+            sash_base: vec3(0.78, 0.62, 0.48),
+            sash_inner: vec3(0.58, 0.60, 0.66),
+            border_rgb: vec3(0.52, 0.54, 0.60),
+            ink: vec4(0.94, 0.95, 0.97, 1.0),
+            dim: vec4(0.66, 0.68, 0.74, 1.0),
+            on_accent: vec4(0.07, 0.05, 0.04, 1.0),
+            grid_rgb: vec3(0.62, 0.64, 0.70),
+            wire_rgb: vec3(0.76, 0.78, 0.84),
+            sheen: vec3(0.032, 0.032, 0.036)
+        };
+    }
+    if theme_id == 3 {
+        // 3: MONO — Minimalist Pure Obsidian Monochrome
+        return ThemePalette {
+            glass_tint: vec3(0.022, 0.023, 0.026),
+            hdr_rgb: vec3(0.030, 0.031, 0.035),
+            tabbar_rgb: vec3(0.026, 0.027, 0.031),
+            card_rgb: vec3(0.062, 0.064, 0.070),
+            card_hover_rgb: vec3(0.098, 0.100, 0.108),
+            btn_rgb: vec3(0.082, 0.084, 0.092),
+            btn_hover_rgb: vec3(0.142, 0.145, 0.156),
+            track_rgb: vec3(0.018, 0.019, 0.022),
+            accent: vec4(0.95, 0.96, 0.98, 1.0),
+            accent2: vec4(0.72, 0.74, 0.79, 1.0),
+            state_accent: vec4(0.86, 0.88, 0.92, 1.0),
+            sash_base: vec3(0.74, 0.76, 0.80),
+            sash_inner: vec3(0.54, 0.56, 0.60),
+            border_rgb: vec3(0.56, 0.58, 0.62),
+            ink: vec4(0.96, 0.97, 0.99, 1.0),
+            dim: vec4(0.58, 0.60, 0.64, 1.0),
+            on_accent: vec4(0.04, 0.04, 0.05, 1.0),
+            grid_rgb: vec3(0.56, 0.58, 0.62),
+            wire_rgb: vec3(0.74, 0.76, 0.80),
+            sheen: vec3(0.028, 0.028, 0.030)
+        };
+    }
+    // 0 (Default): SOUL — Soul Amethyst Obsidian (灵魂紫黑)
+    return ThemePalette {
+        glass_tint: vec3(0.050, 0.034, 0.080),
+        hdr_rgb: vec3(0.056, 0.036, 0.092),
+        tabbar_rgb: vec3(0.052, 0.036, 0.086),
+        card_rgb: vec3(0.090, 0.068, 0.138),
+        card_hover_rgb: vec3(0.132, 0.100, 0.200),
+        btn_rgb: vec3(0.106, 0.080, 0.162),
+        btn_hover_rgb: vec3(0.168, 0.126, 0.248),
+        track_rgb: vec3(0.034, 0.024, 0.056),
+        accent: vec4(0.68, 0.42, 1.00, 1.0),
+        accent2: vec4(0.36, 0.88, 1.00, 1.0),
+        state_accent: vec4(1.00, 0.72, 0.22, 1.0),
+        sash_base: vec3(0.68, 0.54, 0.94),
+        sash_inner: vec3(0.58, 0.50, 0.78),
+        border_rgb: vec3(0.58, 0.48, 0.82),
+        ink: vec4(0.96, 0.95, 1.00, 1.0),
+        dim: vec4(0.64, 0.60, 0.76, 1.0),
+        on_accent: vec4(0.05, 0.03, 0.09, 1.0),
+        grid_rgb: vec3(0.64, 0.54, 0.86),
+        wire_rgb: vec3(0.72, 0.66, 0.88),
+        sheen: vec3(0.042, 0.026, 0.064)
+    };
+}
+
+/// Opacity-harmonized surface alphas so cards stay readable even at 25% crystal glass.
+fn theme_card_bg(th: ThemePalette, op: Float, hovered: Bool) -> Vec4 {
+    let a = if hovered { mix(0.50, 0.92, op) } else { mix(0.36, 0.84, op) };
+    return vec4(if hovered { th.card_hover_rgb } else { th.card_rgb }, a);
+}
+
+fn theme_btn_bg(th: ThemePalette, op: Float, active: Bool, hovered: Bool) -> Vec4 {
+    if active {
+        return vec4(th.accent.rgb, mix(0.18, 0.26, op));
+    }
+    let a = if hovered { mix(0.56, 0.90, op) } else { mix(0.34, 0.76, op) };
+    return vec4(if hovered { th.btn_hover_rgb } else { th.btn_rgb }, a);
+}
+
+fn theme_btn_bd(th: ThemePalette, active: Bool, hovered: Bool) -> Vec4 {
+    if active { return vec4(th.accent.rgb, 0.84); }
+    if hovered { return vec4(th.accent.rgb, 0.46); }
+    return vec4(th.border_rgb, 0.26);
+}
+
+fn theme_border(th: ThemePalette) -> Vec4 {
+    return vec4(th.border_rgb, 0.25);
+}
+
+/// Label slot index in `scene.esn` for the active theme name (`32..=35`).
+fn theme_label_slot(theme_id: Int) -> Int {
+    return 32 + clamp(theme_id, 0, 3);
+}
+
+/// Character length of each theme name label (`SOUL`=4, `NOIR`=4, `BLENDER`=7, `MONO`=4).
+fn theme_label_len(theme_id: Int) -> Int {
+    return if theme_id == 2 { 7 } else { 4 };
+}

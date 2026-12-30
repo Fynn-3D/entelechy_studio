@@ -1,0 +1,507 @@
+// AAA Minimalist Radial Pie Menu, Live Pixel Magnifier Loupe, and Inline Numeric Parser:
+//   - Zero-radius / razor-sharp geometric FUI aesthetic with sweeping chromatic edge gradients
+//   - Context-aware 8-wedge Radial Pie Menu (Right-Click tap or `Tab` hold-flick anywhere on Nebula!)
+//   - Live 11x11 Pixel-Exact World Loupe (`PROBE`, hotkey `P`) with floating-point RGB & XY readout
+//   - Pure `.ent` ASCII floating-point parser for double-click inline slider numeric editing
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "icons.ent";
+use "font.ent";
+
+// ---------------------------------------------------------------- pure `.ent` float parser (`[Int; 12]`)
+
+/// Parses an ASCII numeric buffer (`[-][digits][.digits]`) into `vec2(valid_flag, value)`.
+fn parse_num12(buf: [Int; 12], len: Int) -> Vec2 {
+    let n = clamp(len, 0, 12);
+    if n <= 0 { return vec2(0.0, 0.0); }
+    let neg = buf[0] == 45; // '-'
+    let start = if neg { 1 } else { 0 };
+    if start >= n { return vec2(0.0, 0.0); }
+
+    // acc = vec4(int_part, frac_part, frac_scale, state)
+    // state: bit0 = has_digit, bit1 = seen_dot, bit2 = invalid
+    let res = loop 12 with acc = vec4(0.0, 0.0, 0.1, 0.0) {
+        let i = index();
+        if i < start || i >= n || acc.w >= 4.0 {
+            acc
+        } else {
+            let ch = buf[i];
+            let has_d = (int(acc.w) % 2) == 1;
+            let seen_dot = ((int(acc.w) / 2) % 2) == 1;
+            if ch == 46 {
+                // '.'
+                if seen_dot {
+                    vec4(acc.x, acc.y, acc.z, 4.0)
+                } else {
+                    vec4(acc.x, acc.y, acc.z, float((if has_d { 1 } else { 0 }) + 2))
+                }
+            } else if ch >= 48 && ch <= 57 {
+                let d = float(ch - 48);
+                if seen_dot {
+                    vec4(acc.x, acc.y + d * acc.z, acc.z * 0.1, 3.0)
+                } else {
+                    vec4(acc.x * 10.0 + d, acc.y, acc.z, 1.0)
+                }
+            } else {
+                vec4(acc.x, acc.y, acc.z, 4.0)
+            }
+        }
+    };
+    let valid = res.w < 4.0 && (int(res.w) % 2) == 1;
+    let mag = res.x + res.y;
+    return vec2(if valid { 1.0 } else { 0.0 }, if neg { -mag } else { mag });
+}
+
+// ---------------------------------------------------------------- Radial Pie Menu geometry & hit-test
+
+fn pie_inner_r(s: Float) -> Float { return 23.0 * ui_scale(s); }
+fn pie_outer_r(s: Float) -> Float { return 104.0 * ui_scale(s); }
+
+/// Clamps Pie Menu center safely inside the window so all 8 radial wedges stay 100% visible.
+fn clamp_pie_center(pos: Vec2, win: Vec2, s: Float) -> Vec2 {
+    let pad = pie_outer_r(s) + 14.0 * ui_scale(s);
+    return vec2(
+        clamp(pos.x, min(pad, win.x * 0.5), max(pad, win.x - pad)),
+        clamp(pos.y, min(pad, win.y * 0.5), max(pad, win.y - pad))
+    );
+}
+
+/// Returns active Pie Menu wedge index `0..7` clockwise from North, or `-1` inside center dead-zone.
+///   0=N(ADD), 1=NE(PREVIEW), 2=E(THUMBS), 3=SE(PROBE),
+///   4=S(DELETE), 5=SW(RESET), 6=W(FIT), 7=NW(LAYOUT)
+fn pie_hit_sector(center: Vec2, s: Float, q: Vec2) -> Int {
+    let d = q - center;
+    let dist = length(d);
+    if dist < pie_inner_r(s) { return -1; }
+    // Shift angle so North (-pi/2) sits centered inside sector 0 ([-pi/8, +pi/8]).
+    let raw = atan2(d.y, d.x) + 1.5707963 + 0.3926991;
+    let tau = 6.2831853;
+    let wrapped = raw - floor(raw / tau) * tau;
+    return clamp(int(floor(wrapped / 0.78539816)), 0, 7);
+}
+
+fn pie_wedge_angle(sec: Int) -> Float {
+    return -1.5707963 + float(sec) * 0.78539816;
+}
+
+/// Draw one clean minimalist icon centered at `c` for Pie Menu sector `0..7`.
+fn draw_pie_wedge_icon(c: Vec2, sec: Int, active: Bool, ink: Vec4, th: ThemePalette, k: Float, q: Vec2) -> Vec4 {
+    let t = 1.3 * k;
+    if sec == 0 {
+        // ADD (+)
+        let e = 4.6 * k;
+        return over(
+            segment(c + vec2(-e, 0.0), c + vec2(e, 0.0), t, ink, q),
+            segment(c + vec2(0.0, -e), c + vec2(0.0, e), t, ink, q)
+        );
+    }
+    if sec == 1 {
+        // PREVIEW (Eye)
+        let pl = c + vec2(-5.4 * k, 0.0);
+        let pr = c + vec2(5.4 * k, 0.0);
+        let pt = c + vec2(0.0, -3.5 * k);
+        let pb = c + vec2(0.0, 3.5 * k);
+        let lid = over(
+            over(segment(pl, pt, 1.1 * k, ink, q), segment(pt, pr, 1.1 * k, ink, q)),
+            over(segment(pl, pb, 1.1 * k, ink, q), segment(pb, pr, 1.1 * k, ink, q))
+        );
+        return over(lid, disc(c, if active { 2.2 * k } else { 1.8 * k }, ink, q));
+    }
+    if sec == 2 {
+        // THUMBS (Sharp minimalist picture frame + mountain + sun)
+        let pic = Rect { lo: c - vec2(5.2 * k, 4.0 * k), hi: c + vec2(5.2 * k, 4.0 * k) };
+        let frame = outline(pic, 0.0, 1.05 * k, ink, q);
+        let sun = disc(c + vec2(2.3 * k, -1.6 * k), 1.3 * k, if active { th.accent } else { ink }, q);
+        let m1 = segment(c + vec2(-3.8 * k, 2.8 * k), c + vec2(-1.0 * k, -0.4 * k), 1.05 * k, ink, q);
+        let m2 = segment(c + vec2(-1.0 * k, -0.4 * k), c + vec2(1.4 * k, 1.8 * k), 1.05 * k, ink, q);
+        let m3 = segment(c + vec2(1.4 * k, 1.8 * k), c + vec2(3.8 * k, 0.2 * k), 1.05 * k, ink, q);
+        return over(over(frame, over(over(m1, m2), m3)), sun);
+    }
+    if sec == 3 {
+        // PROBE (Precision crosshair loupe)
+        let r_o = ring(c, 4.0 * k, 1.15 * k, ink, q);
+        let ticks = over(
+            over(segment(c + vec2(-6.0 * k, 0.0), c + vec2(-3.0 * k, 0.0), 1.0 * k, ink, q), segment(c + vec2(3.0 * k, 0.0), c + vec2(6.0 * k, 0.0), 1.0 * k, ink, q)),
+            over(segment(c + vec2(0.0, -6.0 * k), c + vec2(0.0, -3.0 * k), 1.0 * k, ink, q), segment(c + vec2(0.0, 3.0 * k), c + vec2(0.0, 6.0 * k), 1.0 * k, ink, q))
+        );
+        return over(over(r_o, ticks), disc(c, 1.3 * k, if active { th.accent2 } else { ink }, q));
+    }
+    if sec == 4 {
+        // DELETE (×)
+        let e = 3.9 * k;
+        return over(
+            segment(c + vec2(-e, -e), c + vec2(e, e), t, ink, q),
+            segment(c + vec2(e, -e), c + vec2(-e, e), t, ink, q)
+        );
+    }
+    if sec == 5 {
+        // RESET (↺)
+        let d = q - c;
+        let rad = 4.3 * k;
+        let in_gap = d.x < -0.5 * k && d.y < -0.8 * k;
+        let arc = if in_gap { clear() } else { ring(c, rad, 1.25 * k, ink, q) };
+        let tip = c + vec2(-1.1 * k, -rad);
+        let a1 = segment(tip, tip + vec2(2.8 * k, -1.5 * k), 1.2 * k, ink, q);
+        let a2 = segment(tip, tip + vec2(2.4 * k, 2.0 * k), 1.2 * k, ink, q);
+        return over(arc, over(a1, a2));
+    }
+    if sec == 6 {
+        // FIT (Viewfinder corners)
+        let e = 4.6 * k;
+        let l = 2.6 * k;
+        let tl = over(segment(c + vec2(-e, -e), c + vec2(-e + l, -e), 1.15 * k, ink, q), segment(c + vec2(-e, -e), c + vec2(-e, -e + l), 1.15 * k, ink, q));
+        let tr = over(segment(c + vec2(e, -e), c + vec2(e - l, -e), 1.15 * k, ink, q), segment(c + vec2(e, -e), c + vec2(e, -e + l), 1.15 * k, ink, q));
+        let bl = over(segment(c + vec2(-e, e), c + vec2(-e + l, e), 1.15 * k, ink, q), segment(c + vec2(-e, e), c + vec2(-e, e - l), 1.15 * k, ink, q));
+        let br = over(segment(c + vec2(e, e), c + vec2(e - l, e), 1.15 * k, ink, q), segment(c + vec2(e, e), c + vec2(e, e - l), 1.15 * k, ink, q));
+        return over(over(over(tl, tr), over(bl, br)), disc(c, 1.15 * k, ink, q));
+    }
+    // LAYOUT (Cycling nodes flow)
+    let p0 = c + vec2(-4.4 * k, 0.0);
+    let p1 = c + vec2(0.4 * k, -3.2 * k);
+    let p2 = c + vec2(0.4 * k, 3.2 * k);
+    let p3 = c + vec2(4.4 * k, 0.0);
+    let edges = over(
+        over(segment(p0, p1, 1.0 * k, vec4(ink.rgb, 0.70), q), segment(p0, p2, 1.0 * k, vec4(ink.rgb, 0.70), q)),
+        over(segment(p1, p3, 1.0 * k, vec4(ink.rgb, 0.70), q), segment(p2, p3, 1.0 * k, vec4(ink.rgb, 0.70), q))
+    );
+    let dots = over(
+        over(disc(p0, 1.55 * k, ink, q), disc(p1, 1.45 * k, ink, q)),
+        over(disc(p2, 1.45 * k, ink, q), disc(p3, 1.55 * k, ink, q))
+    );
+    return over(edges, dots);
+}
+
+/// Renders the luxury FUI Radial Pie Menu centered at `u.pie_pos`.
+fn draw_pie_menu(
+    atlas: Grid<Float as unorm8>,
+    labels: Rows<Int>,
+    st: StatusRow,
+    u: UiState,
+    th: ThemePalette,
+    win: Vec2,
+    s: Float,
+    breath: Float,
+    q: Vec2
+) -> Vec4 {
+    if !u.pie_open { return clear(); }
+    let k = ui_scale(s);
+    let c = clamp_pie_center(u.pie_pos, win, s);
+    let r_in = pie_inner_r(s);
+    let r_out = pie_outer_r(s);
+    let d = q - c;
+    let dist = length(d);
+    if dist > r_out + 22.0 * k { return clear(); }
+
+    let has_sel = u.selected_node >= 0;
+    let warn_col = vec4(1.0, 0.30, 0.38, 1.0);
+    let cur_sec = pie_hit_sector(c, s, q);
+    let hov_sec = u.pie_hover;
+
+    // Soft outer ambient shadow halo around the radial wheel.
+    let sh_d = max(0.0, dist - r_out);
+    let outer_sh = if dist > r_out {
+        vec4(0.0, 0.0, 0.0, exp(-(sh_d * sh_d) / max(1.0, 140.0 * k * k)) * 0.56)
+    } else {
+        clear()
+    };
+
+    // Chromatic sweeping gradient rim around the full wheel (transitions smoothly accent -> accent2).
+    let raw_a = atan2(d.y, d.x) + 1.5707963;
+    let sweep = 0.5 + 0.5 * sin(raw_a);
+    let rim_grad = mix(th.accent.rgb, th.accent2.rgb, sweep);
+
+    let in_ring = dist >= r_in && dist <= r_out;
+    let ring_px = if !in_ring {
+        clear()
+    } else {
+        let is_hov = cur_sec >= 0 && cur_sec == hov_sec;
+        let is_del = cur_sec == 4;
+        let sec_disabled = (cur_sec == 1 || cur_sec == 4) && !has_sel;
+        let sec_active = (cur_sec == 1 && has_sel && st.preview_node == u.selected_node)
+            || (cur_sec == 2 && u.thumbs_enabled)
+            || (cur_sec == 3 && u.probe_enabled);
+
+        let radial_t = saturate((dist - r_in) / max(1.0, r_out - r_in));
+        let base_rgb = mix(th.card_rgb * 0.92, th.card_rgb * 1.10, radial_t);
+        let base_a = mix(0.86, 0.94, u.glass_opacity);
+        let fill_col = if is_hov && !sec_disabled {
+            let tint = if is_del { warn_col.rgb } else if sec_active { th.accent2.rgb } else { th.accent.rgb };
+            vec4(mix(base_rgb, tint, mix(0.14, 0.30, radial_t)), min(0.97, base_a + 0.05))
+        } else if sec_active {
+            vec4(mix(base_rgb, th.accent2.rgb, mix(0.08, 0.16, radial_t)), base_a)
+        } else {
+            vec4(base_rgb, base_a)
+        };
+
+        // Crisp 8 radial sector hairline dividers at 22.5° + n*45°.
+        let shifted = atan2(d.y, d.x) + 1.5707963 + 0.3926991;
+        let tau = 6.2831853;
+        let w_ang = shifted - floor(shifted / tau) * tau;
+        let sec_ang = w_ang - floor(w_ang / 0.78539816) * 0.78539816;
+        let edge_arc = min(sec_ang, 0.78539816 - sec_ang) * dist;
+        let divider = faded(vec4(th.border_rgb, mix(0.28, 0.12, radial_t)), cover(edge_arc - 0.55));
+
+        // Razor-sharp sweeping outer gradient rim + luminous active-sector outer arc!
+        let d_out = abs(dist - r_out + 0.7 * k);
+        let outer_rim = if is_hov && !sec_disabled {
+            let arc_col = if is_del { warn_col.rgb } else if sec_active { th.accent2.rgb } else { mix(th.accent.rgb, th.ink.rgb, 0.25) };
+            faded(vec4(arc_col, 0.98), cover(d_out - 1.5 * k))
+        } else {
+            faded(vec4(rim_grad, mix(0.32, 0.58, breath)), cover(d_out - 0.75 * k))
+        };
+
+        // Inner ring bevel hairline.
+        let d_in = abs(dist - r_in - 0.5 * k);
+        let inner_rim = faded(vec4(rim_grad, if is_hov && !sec_disabled { 0.80 } else { 0.30 }), cover(d_in - 0.65 * k));
+
+        // Icon + crisp micro-label stacked cleanly vertically inside EVERY wedge (`O(1)` per pixel!).
+        let ang_mid = pie_wedge_angle(cur_sec);
+        let dir_mid = vec2(cos(ang_mid), sin(ang_mid));
+        let w_mid = c + dir_mid * (64.0 * k);
+        let ico_c = w_mid + vec2(0.0, -5.5 * k);
+        let lbl_c = w_mid + vec2(0.0, 8.5 * k);
+        let ink = if sec_disabled {
+            vec4(th.dim.rgb, 0.34)
+        } else if is_hov && is_del {
+            warn_col
+        } else if sec_active {
+            th.accent2
+        } else if is_hov {
+            th.ink
+        } else {
+            vec4(th.ink.rgb, 0.84)
+        };
+        let icon_px = if length(q - ico_c) <= 9.0 * k {
+            draw_pie_wedge_icon(ico_c, cur_sec, sec_active || is_hov, ink, th, k, q)
+        } else {
+            clear()
+        };
+
+        let slot = match cur_sec {
+            0 => 51, // ADD
+            1 => 39, // PREVIEW
+            2 => 48, // THUMBS
+            3 => 49, // PROBE
+            4 => 40, // DELETE
+            5 => 5,  // RESET
+            6 => 22, // FIT
+            _ => 50  // LAYOUT
+        };
+        let slen = match cur_sec {
+            0 => 3,
+            1 => 7,
+            2 => 6,
+            3 => 5,
+            4 => 6,
+            5 => 5,
+            6 => 3,
+            _ => 6
+        };
+        let ch = 8.0 * k;
+        let tw = float(slen) * ttf_advance(ch);
+        let lbl_org = vec2(lbl_c.x - tw * 0.5, lbl_c.y - ch * 0.5);
+        let lbl_px = ttf_slot(atlas, labels, slot, slen, q, lbl_org, ch, if sec_disabled { vec4(th.dim.rgb, 0.32) } else if is_hov { ink } else { th.dim });
+
+        over(over(over(fill_col, divider), over(outer_rim, inner_rim)), over(icon_px, lbl_px))
+    };
+
+    // Center safe-cancel orb + directional laser targeting ray toward active wedge.
+    let center_px = if dist <= r_in + 2.0 * k {
+        let c_bg = disc(c, r_in - 0.5 * k, vec4(th.hdr_rgb, 0.94), q);
+        let c_ring = ring(c, r_in - 0.5 * k, 1.05 * k, vec4(if has_sel { th.accent2.rgb } else { rim_grad }, 0.72), q);
+        let dot_col = if hov_sec == 4 && has_sel { warn_col } else if hov_sec >= 0 { th.accent } else if has_sel { th.accent2 } else { th.dim };
+        let c_dot = disc(c, 2.8 * k, dot_col, q);
+        let ray = if hov_sec >= 0 {
+            let ha = pie_wedge_angle(hov_sec);
+            let hdir = vec2(cos(ha), sin(ha));
+            segment(c + hdir * (4.5 * k), c + hdir * (r_in - 2.0 * k), 1.35 * k, dot_col, q)
+        } else {
+            clear()
+        };
+        over(over(c_bg, c_ring), over(ray, c_dot))
+    } else {
+        clear()
+    };
+
+    return over(over(outer_sh, ring_px), center_px);
+}
+
+// ---------------------------------------------------------------- Live 11x11 Pixel Magnifier Probe (`PROBE`)
+
+/// Samples the exact integer pixel `(px, py)` of `world` mapped through `vp`.
+fn probe_world_pixel(world: Image, vp: Rect, sample_q: Vec2) -> Vec4 {
+    let vp_sz = max(rect_size(vp), vec2(1.0, 1.0));
+    let src_sz = vec2(float(max(1, size(world).x)), float(max(1, size(world).y)));
+    let fit = min(vp_sz.x / src_sz.x, vp_sz.y / src_sz.y);
+    let draw_sz = src_sz * fit;
+    let draw_lo = vp.lo + (vp_sz - draw_sz) * 0.5;
+    let uv = (sample_q - draw_lo) / max(draw_sz, vec2(1.0, 1.0));
+    if uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0 {
+        return vec4(0.020, 0.024, 0.036, 0.0);
+    }
+    let ix = clamp(int(floor(uv.x * src_sz.x)), 0, max(0, int(src_sz.x) - 1));
+    let iy = clamp(int(floor(uv.y * src_sz.y)), 0, max(0, int(src_sz.y) - 1));
+    return vec4(at(world, ivec2(ix, iy)).rgb, 1.0);
+}
+
+/// Renders the sharp minimalist 11x11 Pixel Magnifier Loupe + exact RGBA/XY HUD when `PROBE` is ON.
+fn draw_pixel_probe(
+    world: Image,
+    atlas: Grid<Float as unorm8>,
+    u: UiState,
+    th: ThemePalette,
+    vp: Rect,
+    win: Vec2,
+    s: Float,
+    q: Vec2
+) -> Vec4 {
+    if !u.probe_enabled || u.pie_open || u.capture_ptr { return clear(); }
+    let ptr = pointer();
+    if !contains(vp, ptr) { return clear(); }
+    let k = ui_scale(s);
+
+    // Crisp live crosshair at cursor.
+    let d_ptr = q - ptr;
+    let ch_px = if abs(d_ptr.x) < 11.0 * k && abs(d_ptr.y) < 11.0 * k {
+        let h = if abs(d_ptr.y) < 0.6 * k && abs(d_ptr.x) > 3.0 * k && abs(d_ptr.x) < 9.5 * k { vec4(th.accent2.rgb, 0.90) } else { clear() };
+        let v = if abs(d_ptr.x) < 0.6 * k && abs(d_ptr.y) > 3.0 * k && abs(d_ptr.y) < 9.5 * k { vec4(th.accent2.rgb, 0.90) } else { clear() };
+        over(h, v)
+    } else {
+        clear()
+    };
+
+    // Sharp zero-radius loupe card (136x162), auto-flipping cleanly inside window bounds.
+    let lw = 136.0 * k;
+    let lh = 162.0 * k;
+    let off = 18.0 * k;
+    let lx = if ptr.x + off + lw <= win.x - 6.0 * k { ptr.x + off } else { max(6.0 * k, ptr.x - off - lw) };
+    let ly = if ptr.y + off + lh <= win.y - 6.0 * k { ptr.y + off } else { max(6.0 * k, ptr.y - off - lh) };
+    let box_r = Rect { lo: vec2(floor(lx), floor(ly)), hi: vec2(floor(lx + lw), floor(ly + lh)) };
+    if !near_rect(box_r, q, 12.0 * k) { return ch_px; }
+
+    let sh = shadow(box_r, 0.0, vec2(0.0, 3.0 * k), 10.0 * k, 0.55, q);
+    if !contains(box_r, q) { return over(ch_px, sh); }
+
+    let sz = rect_size(box_r);
+    let lu = saturate((q.x - box_r.lo.x) / max(1.0, sz.x));
+    let lv = saturate((q.y - box_r.lo.y) / max(1.0, sz.y));
+    let edge_d = min(min(q.x - box_r.lo.x, box_r.hi.x - q.x), min(q.y - box_r.lo.y, box_r.hi.y - q.y));
+    let grad_bd = mix(th.accent2.rgb, th.accent.rgb, saturate(lu * 0.65 + lv * 0.35));
+    let bg = vec4(th.card_rgb, 0.94);
+    let bd = if edge_d <= 1.2 * k { vec4(grad_bd, 0.90) } else { clear() };
+
+    // Top 11x11 pixel-exact zoom grid (110x110 centered horizontally).
+    let grid_s = 110.0 * k;
+    let gx0 = box_r.lo.x + floor((lw - grid_s) * 0.5);
+    let gy0 = box_r.lo.y + 8.0 * k;
+    let grid_r = Rect { lo: vec2(gx0, gy0), hi: vec2(gx0 + grid_s, gy0 + grid_s) };
+
+    let cell_px = if contains(grid_r, q) {
+        let cell_sz = grid_s / 11.0;
+        let rel = q - grid_r.lo;
+        let ci = clamp(int(floor(rel.x / cell_sz)), 0, 10);
+        let cj = clamp(int(floor(rel.y / cell_sz)), 0, 10);
+        let fx = rel.x - float(ci) * cell_sz;
+        let fy = rel.y - float(cj) * cell_sz;
+        let sp = floor(ptr) + vec2(float(ci - 5) + 0.5, float(cj - 5) + 0.5);
+        let col = probe_world_pixel(world, vp, sp).rgb;
+        let is_ctr = ci == 5 && cj == 5;
+        let on_line = fx < 0.6 || fy < 0.6;
+        let on_ctr_bd = is_ctr && (fx < 1.3 * k || fy < 1.3 * k || fx > cell_sz - 1.3 * k || fy > cell_sz - 1.3 * k);
+        let luma = dot(col, vec3(0.299, 0.587, 0.114));
+        if on_ctr_bd {
+            if luma > 0.55 { vec4(0.02, 0.02, 0.04, 1.0) } else { vec4(1.0, 1.0, 1.0, 1.0) }
+        } else if on_line {
+            vec4(mix(col, vec3(0.0, 0.0, 0.0), 0.25), 1.0)
+        } else {
+            vec4(col, 1.0)
+        }
+    } else {
+        clear()
+    };
+    let grid_bd = outline(grid_r, 0.0, 1.0, vec4(th.border_rgb, 0.45), q);
+
+    // Bottom exact XY + floating-point RGB telemetry.
+    let center_rgb = probe_world_pixel(world, vp, floor(ptr) + vec2(0.5, 0.5)).rgb;
+    let sw_r = Rect { lo: vec2(gx0, gy0 + grid_s + 7.0 * k), hi: vec2(gx0 + 18.0 * k, gy0 + grid_s + 25.0 * k) };
+    let sw_px = over(fill(sw_r, 0.0, vec4(center_rgb, 1.0), q), outline(sw_r, 0.0, 1.0, vec4(th.ink.rgb, 0.60), q));
+
+    let ch = 9.0 * k;
+    let tx = gx0 + 24.0 * k;
+    let ty0 = gy0 + grid_s + 7.0 * k;
+    let ty1 = gy0 + grid_s + 20.0 * k;
+    let ix = int(floor(ptr.x));
+    let iy = int(floor(ptr.y));
+    let xw = float(digit_count(ix)) * ttf_advance(ch);
+    let xy_px = over(
+        ttf_int(atlas, ix, q, vec2(tx, ty0), ch, th.ink),
+        ttf_int(atlas, iy, q, vec2(tx + xw + 8.0 * k, ty0), ch, th.accent2)
+    );
+    let r_txt = ttf_float(atlas, center_rgb.r, 2, q, vec2(tx, ty1), ch, vec4(1.0, 0.42, 0.48, 1.0));
+    let g_txt = ttf_float(atlas, center_rgb.g, 2, q, vec2(tx + 29.0 * k, ty1), ch, vec4(0.36, 0.94, 0.56, 1.0));
+    let b_txt = ttf_float(atlas, center_rgb.b, 2, q, vec2(tx + 58.0 * k, ty1), ch, vec4(0.42, 0.72, 1.0, 1.0));
+
+    let card = over(over(over(over(bg, cell_px), grid_bd), over(sw_px, over(xy_px, over(over(r_txt, g_txt), b_txt)))), bd);
+    return over(ch_px, over(sh, card));
+}
+
+// ---------------------------------------------------------------- Marquee Box-Select & Laser Wire-Cutter
+
+/// Renders the sharp zero-radius minimalist marquee box-selection rectangle (`drag_mode == 10`).
+fn draw_marquee_box(u: UiState, th: ThemePalette, canvas: Rect, s: Float, q: Vec2) -> Vec4 {
+    if u.drag_mode != 10 { return clear(); }
+    let lo = max(min(u.box_lo, u.box_hi), canvas.lo);
+    let hi = min(max(u.box_lo, u.box_hi), canvas.hi);
+    if hi.x - lo.x < 2.0 && hi.y - lo.y < 2.0 { return clear(); }
+    let r = Rect { lo: lo, hi: hi };
+    if !contains(r, q) { return clear(); }
+    let sz = max(vec2(1.0, 1.0), rect_size(r));
+    let lu = saturate((q.x - r.lo.x) / sz.x);
+    let lv = saturate((q.y - r.lo.y) / sz.y);
+    let g = saturate(lu * 0.65 + lv * 0.35);
+    let edge_d = min(min(q.x - r.lo.x, r.hi.x - q.x), min(q.y - r.lo.y, r.hi.y - q.y));
+    let rim_rgb = mix(th.accent.rgb, th.accent2.rgb, g);
+    let fill_col = vec4(rim_rgb, 0.10);
+    let bw = 1.25 * ui_scale(s);
+    let bd = if edge_d <= bw { vec4(rim_rgb, 0.92) } else { clear() };
+    return over(fill_col, bd);
+}
+
+/// Renders the glowing crimson-rose laser wire-cutter blade (`Ctrl + Left-Drag`, `drag_mode == 11`).
+fn draw_wire_cutter(u: UiState, canvas: Rect, s: Float, q: Vec2) -> Vec4 {
+    if u.drag_mode != 11 || !contains(canvas, q) { return clear(); }
+    let a = u.cut_a;
+    let b = u.cut_b;
+    if length(b - a) < 3.0 { return clear(); }
+    let k = ui_scale(s);
+    let pad = 16.0 * k;
+    let lo = min(a, b) - pad;
+    let hi = max(a, b) + pad;
+    if q.x < lo.x || q.y < lo.y || q.x > hi.x || q.y > hi.y { return clear(); }
+
+    let ab = b - a;
+    let h = saturate(dot(q - a, ab) / max(dot(ab, ab), 0.0001));
+    let d = length(q - a - ab * h);
+    let warn = vec3(1.0, 0.28, 0.38);
+    let glow = faded(vec4(warn, 0.38), exp(-(d * d) / max(1.0, 14.0 * k * k)));
+    let core = faded(vec4(1.0, 0.86, 0.88, 0.98), cover(d - 1.15 * k));
+    let tip_a = disc(a, 2.6 * k, vec4(warn, 0.95), q);
+    let tip_b = disc(b, 3.0 * k, vec4(1.0, 0.88, 0.90, 0.98), q);
+    return over(over(glow, core), over(tip_a, tip_b));
+}
+
+/// 2D segment-segment intersection test (`(a,b)` vs `(c,d)`), used on mouse release of the Laser Wire-Cutter.
+fn segs_cross(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Bool {
+    let ab = b - a;
+    let cd = d - c;
+    let denom = ab.x * cd.y - ab.y * cd.x;
+    if abs(denom) < 0.0001 { return false; }
+    let ac = c - a;
+    let t = (ac.x * cd.y - ac.y * cd.x) / denom;
+    let u = (ac.x * ab.y - ac.y * ab.x) / denom;
+    return t >= 0.0 && t <= 1.0 && u >= 0.0 && u <= 1.0;
+}

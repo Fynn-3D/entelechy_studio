@@ -1,0 +1,473 @@
+// Studio Declarative Workspace Adapter & Control Geometry:
+//   - Delegates core 4-edge dock + adaptive bidirectional split math to `ui_ecs.entpkg` (`UiDockSpec` -> `UiWorkspace`)
+//   - Defines Studio-specific icon strips, `+ Add Node` picker, outliner/param/inspect card rects,
+//     and Node Nebula coordinate + port-socket projections.
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+
+// ---------------------------------------------------------------- declarative workspace bridge (`ui_ecs.entpkg`)
+
+fn studio_dock_spec(u: UiState) -> UiDockSpec {
+    return UiDockSpec {
+        dock_edge: u.dock_edge,
+        drawer_extent: u.drawer_extent,
+        drawer_collapsed: u.drawer_collapsed,
+        split_viewport: u.split_viewport,
+        split_ratio: u.split_ratio,
+        split_collapsed: u.split_collapsed,
+        header_h: 30.0,
+        tabbar_h: 28.0,
+        pad_x: 10.0,
+        pad_y: 6.0
+    };
+}
+
+fn studio_workspace(win: Vec2, s: Float, u: UiState) -> UiWorkspace {
+    return ui_solve_workspace(win, s, studio_dock_spec(u));
+}
+
+fn is_side_dock(edge: Int) -> Bool { return ui_is_side_dock(edge); }
+fn default_drawer_extent(win: Vec2, s: Float, edge: Int) -> Float { return ui_default_drawer_extent(win, s, edge); }
+fn drawer_open_extent(win: Vec2, s: Float, u: UiState) -> Float { return ui_drawer_open_extent(win, s, u.dock_edge, u.drawer_extent); }
+fn collapsed_tab_rect(win: Vec2, s: Float, edge: Int) -> Rect { return ui_collapsed_tab_rect(win, s, edge); }
+fn dock_preview_rect(win: Vec2, s: Float, edge: Int) -> Rect { return ui_dock_preview_rect(win, s, edge); }
+fn nearest_dock_edge(q: Vec2, win: Vec2) -> Int { return ui_nearest_dock_edge(q, win); }
+fn split_is_horizontal(body: Rect) -> Bool { return ui_split_is_horizontal(body); }
+
+fn drawer_rect(win: Vec2, s: Float, u: UiState) -> Rect { return studio_workspace(win, s, u).drawer; }
+fn outer_sash_rect(dr: Rect, win: Vec2, s: Float, u: UiState) -> Rect { return studio_workspace(win, s, u).outer_sash; }
+fn outer_collapse_btn_rect(dr: Rect, win: Vec2, s: Float, u: UiState) -> Rect { return studio_workspace(win, s, u).outer_collapse; }
+fn world_viewport_rect(win: Vec2, s: Float, u: UiState) -> Rect { return studio_workspace(win, s, u).world_viewport; }
+
+fn drawer_header_rect(dr: Rect, s: Float) -> Rect {
+    let h = 30.0 * ui_scale(s);
+    return Rect { lo: dr.lo, hi: vec2(dr.hi.x, min(dr.lo.y + h, dr.hi.y)) };
+}
+
+fn drawer_body_rect(dr: Rect, s: Float) -> Rect {
+    let top = drawer_header_rect(dr, s).hi.y;
+    return Rect { lo: vec2(dr.lo.x, top), hi: vec2(dr.hi.x, max(top + 1.0, dr.hi.y)) };
+}
+
+fn inner_split_coord(body: Rect, s: Float, u: UiState) -> Float {
+    let k = ui_scale(s);
+    let edge_stub = 11.0 * k;
+    let horiz = split_is_horizontal(body);
+    let ratio = clamp(u.split_ratio, 0.16, 0.84);
+    if horiz {
+        if u.split_collapsed == 1 { return body.lo.x + edge_stub; }
+        if u.split_collapsed == 2 { return body.hi.x - edge_stub; }
+        return floor(mix(body.lo.x, body.hi.x, ratio));
+    }
+    if u.split_collapsed == 1 { return body.lo.y + edge_stub; }
+    if u.split_collapsed == 2 { return body.hi.y - edge_stub; }
+    return floor(mix(body.lo.y, body.hi.y, ratio));
+}
+
+fn inner_sash_rect(body: Rect, s: Float, u: UiState) -> Rect {
+    let half = 8.0 * ui_scale(s);
+    let pos = inner_split_coord(body, s, u);
+    return if split_is_horizontal(body) {
+        Rect { lo: vec2(pos - half, body.lo.y), hi: vec2(pos + half, body.hi.y) }
+    } else {
+        Rect { lo: vec2(body.lo.x, pos - half), hi: vec2(body.hi.x, pos + half) }
+    };
+}
+
+fn inner_collapse_btn_rect(body: Rect, s: Float, u: UiState, which: Int) -> Rect {
+    let k = ui_scale(s);
+    let pos = inner_split_coord(body, s, u);
+    let mid = rect_middle(body);
+    let r = 9.0 * k;
+    let off = if u.split_collapsed != 0 { 0.0 } else if which == 0 { -24.0 * k } else { 24.0 * k };
+    let c = if split_is_horizontal(body) { vec2(pos, mid.y + off) } else { vec2(mid.x + off, pos) };
+    return Rect { lo: c - vec2(r, r), hi: c + vec2(r, r) };
+}
+
+fn pane_a_rect(body: Rect, s: Float, u: UiState) -> Rect {
+    if u.split_collapsed == 1 { return Rect { lo: body.lo, hi: body.lo }; }
+    let pos = inner_split_coord(body, s, u);
+    let pad = 2.0 * ui_scale(s);
+    return if split_is_horizontal(body) {
+        Rect { lo: body.lo, hi: vec2(max(body.lo.x + 1.0, pos - pad), body.hi.y) }
+    } else {
+        Rect { lo: body.lo, hi: vec2(body.hi.x, max(body.lo.y + 1.0, pos - pad)) }
+    };
+}
+
+fn pane_b_rect(body: Rect, s: Float, u: UiState) -> Rect {
+    if u.split_collapsed == 2 { return Rect { lo: body.hi, hi: body.hi }; }
+    let pos = inner_split_coord(body, s, u);
+    let pad = 2.0 * ui_scale(s);
+    return if split_is_horizontal(body) {
+        Rect { lo: vec2(min(body.hi.x - 1.0, pos + pad), body.lo.y), hi: body.hi }
+    } else {
+        Rect { lo: vec2(body.lo.x, min(body.hi.y - 1.0, pos + pad)), hi: body.hi }
+    };
+}
+
+fn in_studio_ui(q: Vec2, win: Vec2, s: Float, u: UiState) -> Bool {
+    let ws = studio_workspace(win, s, u);
+    if u.drawer_collapsed { return contains(ws.collapsed_tab, q); }
+    return contains(ws.drawer, q) || contains(ws.outer_sash, q);
+}
+
+// ---------------------------------------------------------------- slim iconified header & scrollable rack
+
+fn header_toggle_btn_rect(dr: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let hdr = drawer_header_rect(dr, s);
+    let bh = 20.0 * k;
+    let iw = 20.0 * k;
+    let y0 = floor((hdr.lo.y + hdr.hi.y - bh) * 0.5);
+    let x = hdr.hi.x - 8.0 * k - iw;
+    return Rect { lo: vec2(x, y0), hi: vec2(x + iw, y0 + bh) };
+}
+
+fn header_btn_rect(dr: Rect, s: Float, which: Int) -> Rect {
+    let k = ui_scale(s);
+    let hdr = drawer_header_rect(dr, s);
+    let bh = 20.0 * k;
+    let y0 = floor((hdr.lo.y + hdr.hi.y - bh) * 0.5);
+    let gap = 3.0 * k;
+    let ggap = 6.0 * k;
+    let iw = 20.0 * k;
+    let w_op = 56.0 * k;
+
+    let x_tog = hdr.hi.x - 8.0 * k - iw;
+    let x8 = x_tog - gap - iw;
+    let x7 = x8 - gap - iw;
+    let x6 = x7 - gap - iw;
+    let x5 = x6 - gap - iw;
+    let x4 = x5 - ggap - w_op;
+    let x3 = x4 - gap - iw;
+    let x2 = x3 - ggap - iw;
+    let x1 = x2 - gap - iw;
+    let x0 = x1 - gap - iw;
+    let x10 = x0 - ggap - iw;
+    let x9 = x10 - gap - iw;
+    let x11 = x9 - ggap - iw;
+    let x12 = x11 - gap - iw;
+
+    return match which {
+        0 => Rect { lo: vec2(x0, y0), hi: vec2(x0 + iw, y0 + bh) },
+        1 => Rect { lo: vec2(x1, y0), hi: vec2(x1 + iw, y0 + bh) },
+        2 => Rect { lo: vec2(x2, y0), hi: vec2(x2 + iw, y0 + bh) },
+        3 => Rect { lo: vec2(x3, y0), hi: vec2(x3 + iw, y0 + bh) },
+        4 => Rect { lo: vec2(x4, y0), hi: vec2(x4 + w_op, y0 + bh) },
+        5 => Rect { lo: vec2(x5, y0), hi: vec2(x5 + iw, y0 + bh) },
+        6 => Rect { lo: vec2(x6, y0), hi: vec2(x6 + iw, y0 + bh) },
+        7 => Rect { lo: vec2(x7, y0), hi: vec2(x7 + iw, y0 + bh) },
+        8 => Rect { lo: vec2(x8, y0), hi: vec2(x8 + iw, y0 + bh) },
+        9 => Rect { lo: vec2(x9, y0), hi: vec2(x9 + iw, y0 + bh) },
+        10 => Rect { lo: vec2(x10, y0), hi: vec2(x10 + iw, y0 + bh) },
+        11 => Rect { lo: vec2(x11, y0), hi: vec2(x11 + iw, y0 + bh) },
+        _ => Rect { lo: vec2(x12, y0), hi: vec2(x12 + iw, y0 + bh) }
+    };
+}
+
+fn hdr_icon_strip_rect(dr: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let hdr = drawer_header_rect(dr, s);
+    let x_hi = header_toggle_btn_rect(dr, s).lo.x - 4.0 * k;
+    let x_lo = min(x_hi - 20.0 * k, dr.lo.x + 104.0 * k);
+    return Rect { lo: vec2(max(dr.lo.x + 22.0 * k, x_lo), hdr.lo.y), hi: vec2(max(dr.lo.x + 24.0 * k, x_hi), hdr.hi.y) };
+}
+
+fn hdr_icon_max_scroll(dr: Rect, s: Float) -> Float {
+    let k = ui_scale(s);
+    return max(0.0, 346.0 * k - rect_size(hdr_icon_strip_rect(dr, s)).x);
+}
+
+fn header_btn_rect_scrolled(dr: Rect, s: Float, which: Int, hscroll: Float) -> Rect {
+    let r = header_btn_rect(dr, s, which);
+    return Rect { lo: r.lo + vec2(hscroll, 0.0), hi: r.hi + vec2(hscroll, 0.0) };
+}
+
+fn hdr_hscroll_track_rect(dr: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let st = hdr_icon_strip_rect(dr, s);
+    return Rect { lo: vec2(st.lo.x + 2.0 * k, st.hi.y - 4.5 * k), hi: vec2(max(st.lo.x + 4.0 * k, st.hi.x - 2.0 * k), st.hi.y) };
+}
+
+// ---------------------------------------------------------------- pane tab bars & 10-icon Nebula toolbar
+
+fn pane_tabbar_rect(pane: Rect, s: Float) -> Rect {
+    let h = 28.0 * ui_scale(s);
+    return Rect { lo: pane.lo, hi: vec2(pane.hi.x, min(pane.lo.y + h, pane.hi.y)) };
+}
+
+fn pane_content_rect(pane: Rect, s: Float) -> Rect {
+    let top = pane_tabbar_rect(pane, s).hi.y;
+    return Rect { lo: vec2(pane.lo.x, top), hi: vec2(pane.hi.x, max(top + 1.0, pane.hi.y)) };
+}
+
+fn pane_tab_rect(pane: Rect, s: Float, tab_idx: Int) -> Rect {
+    let k = ui_scale(s);
+    let bar = pane_tabbar_rect(pane, s);
+    let bh = 20.0 * k;
+    let y0 = floor((bar.lo.y + bar.hi.y - bh) * 0.5);
+    let w0 = 66.0 * k;
+    let w1 = 68.0 * k;
+    let x0 = pane.lo.x + 8.0 * k;
+    let x1 = x0 + w0 + 4.0 * k;
+    return if tab_idx == 0 {
+        Rect { lo: vec2(x0, y0), hi: vec2(x0 + w0, y0 + bh) }
+    } else {
+        Rect { lo: vec2(x1, y0), hi: vec2(x1 + w1, y0 + bh) }
+    };
+}
+
+fn neb_toolbar_toggle_btn_rect(pane_a: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let bar = pane_tabbar_rect(pane_a, s);
+    let bh = 20.0 * k;
+    let iw = 20.0 * k;
+    let y0 = floor((bar.lo.y + bar.hi.y - bh) * 0.5);
+    let x = pane_a.hi.x - 8.0 * k - iw;
+    return Rect { lo: vec2(x, y0), hi: vec2(x + iw, y0 + bh) };
+}
+
+fn neb_tool_btn_rect(pane_a: Rect, s: Float, which: Int) -> Rect {
+    let k = ui_scale(s);
+    let bar = pane_tabbar_rect(pane_a, s);
+    let bh = 20.0 * k;
+    let iw = 20.0 * k;
+    let y0 = floor((bar.lo.y + bar.hi.y - bh) * 0.5);
+    let gap = 3.0 * k;
+
+    let x_tog = pane_a.hi.x - 8.0 * k - iw;
+    let x7 = x_tog - gap - iw;
+    let x6 = x7 - 5.0 * k - iw;
+    let x5 = x6 - gap - iw;
+    let x4 = x5 - 5.0 * k - iw;
+    let x3 = x4 - gap - iw;
+    let x2 = x3 - gap - iw;
+    let x1 = x2 - gap - iw;
+    let x0 = x1 - gap - iw;
+    let x8 = x0 - 5.0 * k - iw;
+    let x9 = x8 - gap - iw;
+    return match which {
+        0 => Rect { lo: vec2(x0, y0), hi: vec2(x0 + iw, y0 + bh) },
+        1 => Rect { lo: vec2(x1, y0), hi: vec2(x1 + iw, y0 + bh) },
+        2 => Rect { lo: vec2(x2, y0), hi: vec2(x2 + iw, y0 + bh) },
+        3 => Rect { lo: vec2(x3, y0), hi: vec2(x3 + iw, y0 + bh) },
+        4 => Rect { lo: vec2(x4, y0), hi: vec2(x4 + iw, y0 + bh) },
+        5 => Rect { lo: vec2(x5, y0), hi: vec2(x5 + iw, y0 + bh) },
+        6 => Rect { lo: vec2(x6, y0), hi: vec2(x6 + iw, y0 + bh) },
+        7 => Rect { lo: vec2(x7, y0), hi: vec2(x7 + iw, y0 + bh) },
+        8 => Rect { lo: vec2(x8, y0), hi: vec2(x8 + iw, y0 + bh) },
+        _ => Rect { lo: vec2(x9, y0), hi: vec2(x9 + iw, y0 + bh) }
+    };
+}
+
+fn neb_icon_strip_rect(pane_a: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let bar = pane_tabbar_rect(pane_a, s);
+    let x_hi = neb_toolbar_toggle_btn_rect(pane_a, s).lo.x - 4.0 * k;
+    let x_lo = min(x_hi - 20.0 * k, pane_tab_rect(pane_a, s, 1).hi.x + 6.0 * k);
+    return Rect { lo: vec2(x_lo, bar.lo.y), hi: vec2(max(x_lo + 2.0 * k, x_hi), bar.hi.y) };
+}
+
+fn neb_icon_max_scroll(pane_a: Rect, s: Float, has_groups: Bool) -> Float {
+    let k = ui_scale(s);
+    let total_w = (if has_groups { 236.0 } else { 212.0 }) * k;
+    return max(0.0, total_w - rect_size(neb_icon_strip_rect(pane_a, s)).x);
+}
+
+fn neb_tool_btn_rect_scrolled(pane_a: Rect, s: Float, which: Int, hscroll: Float) -> Rect {
+    let r = neb_tool_btn_rect(pane_a, s, which);
+    return Rect { lo: r.lo + vec2(hscroll, 0.0), hi: r.hi + vec2(hscroll, 0.0) };
+}
+
+fn neb_hscroll_track_rect(pane_a: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let st = neb_icon_strip_rect(pane_a, s);
+    return Rect { lo: vec2(st.lo.x + 2.0 * k, st.hi.y - 4.5 * k), hi: vec2(max(st.lo.x + 4.0 * k, st.hi.x - 2.0 * k), st.hi.y) };
+}
+
+// ---------------------------------------------------------------- `+ Add Node` picker, lists & scrollbars
+
+fn add_menu_rect(canvas: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let sz = rect_size(canvas);
+    let w = clamp(252.0 * k, min(sz.x - 16.0 * k, 180.0 * k), max(180.0 * k, sz.x - 16.0 * k));
+    let h = clamp(288.0 * k, min(sz.y - 16.0 * k, 140.0 * k), max(140.0 * k, sz.y - 16.0 * k));
+    let x1 = canvas.hi.x - 8.0 * k;
+    let y0 = canvas.lo.y + 8.0 * k;
+    return Rect { lo: vec2(max(canvas.lo.x + 8.0 * k, x1 - w), y0), hi: vec2(x1, min(canvas.hi.y - 8.0 * k, y0 + h)) };
+}
+
+fn add_menu_search_rect(menu: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    return Rect { lo: vec2(menu.lo.x + 6.0 * k, menu.lo.y + 22.0 * k), hi: vec2(max(menu.lo.x + 10.0 * k, menu.hi.x - 6.0 * k), menu.lo.y + 44.0 * k) };
+}
+
+fn add_menu_cat_rect(menu: Rect, s: Float, chip: Int) -> Rect {
+    let k = ui_scale(s);
+    let full_w = max(40.0 * k, rect_size(menu).x - 12.0 * k);
+    let gap = 3.0 * k;
+    let cw = floor((full_w - 5.0 * gap) / 6.0);
+    let x0 = menu.lo.x + 6.0 * k + float(chip) * (cw + gap);
+    return Rect { lo: vec2(x0, menu.lo.y + 48.0 * k), hi: vec2(x0 + cw, menu.lo.y + 66.0 * k) };
+}
+
+fn add_menu_list_rect(menu: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    return Rect {
+        lo: vec2(menu.lo.x + 6.0 * k, menu.lo.y + 70.0 * k),
+        hi: vec2(max(menu.lo.x + 8.0 * k, menu.hi.x - 6.0 * k), max(menu.lo.y + 72.0 * k, menu.hi.y - 6.0 * k))
+    };
+}
+
+fn add_menu_row_pitch(s: Float) -> Float { return 26.0 * ui_scale(s); }
+
+fn add_menu_row_rect(list: Rect, s: Float, idx: Int, scroll: Float) -> Rect {
+    let k = ui_scale(s);
+    let y0 = list.lo.y + float(idx) * add_menu_row_pitch(s) - scroll;
+    return Rect { lo: vec2(list.lo.x, y0), hi: vec2(list.hi.x, y0 + 23.0 * k) };
+}
+
+fn padded_list_rect(pane: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let c = pane_content_rect(pane, s);
+    return Rect {
+        lo: vec2(c.lo.x + 10.0 * k, c.lo.y + 6.0 * k),
+        hi: vec2(max(c.lo.x + 12.0 * k, c.hi.x - 10.0 * k), max(c.lo.y + 8.0 * k, c.hi.y - 8.0 * k))
+    };
+}
+
+fn param_slider_rect(card: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    return Rect { lo: vec2(card.lo.x + 10.0 * k, card.hi.y - 15.0 * k), hi: vec2(card.hi.x - 10.0 * k, card.hi.y - 8.0 * k) };
+}
+
+fn param_toggle_rect(card: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    return Rect { lo: vec2(card.hi.x - 46.0 * k, card.lo.y + 12.0 * k), hi: vec2(card.hi.x - 10.0 * k, card.lo.y + 33.0 * k) };
+}
+
+fn node_list_pitch(s: Float) -> Float { return 44.0 * ui_scale(s); }
+
+fn node_list_card_rect(area: Rect, s: Float, idx: Int, scroll: Float) -> Rect {
+    let k = ui_scale(s);
+    let y0 = area.lo.y + float(idx) * node_list_pitch(s) - scroll;
+    return Rect { lo: vec2(area.lo.x, y0), hi: vec2(area.hi.x, y0 + 38.0 * k) };
+}
+
+fn node_list_thumb_rect(card: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    return Rect { lo: vec2(card.lo.x + 7.0 * k, card.lo.y + 5.0 * k), hi: vec2(card.lo.x + 45.0 * k, card.hi.y - 5.0 * k) };
+}
+
+fn node_list_eye_rect(card: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let iw = 20.0 * k;
+    let y0 = floor((card.lo.y + card.hi.y - iw) * 0.5);
+    return Rect { lo: vec2(card.hi.x - 6.0 * k - iw, y0), hi: vec2(card.hi.x - 6.0 * k, y0 + iw) };
+}
+
+fn scrollbar_track_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    return Rect { lo: vec2(area.hi.x + 2.0 * k, area.lo.y + 2.0 * k), hi: vec2(area.hi.x + 8.5 * k, max(area.lo.y + 4.0 * k, area.hi.y - 2.0 * k)) };
+}
+
+fn add_scrollbar_track_rect(list: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    return Rect { lo: vec2(list.hi.x - 5.5 * k, list.lo.y + 2.0 * k), hi: vec2(list.hi.x, max(list.lo.y + 4.0 * k, list.hi.y - 2.0 * k)) };
+}
+
+fn inspect_toggle_btn_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let iw = 20.0 * k;
+    let y0 = area.lo.y + 7.0 * k;
+    let x = area.hi.x - 8.0 * k - iw;
+    return Rect { lo: vec2(x, y0), hi: vec2(x + iw, y0 + iw) };
+}
+
+fn inspect_action_btn_rect(area: Rect, s: Float, which: Int) -> Rect {
+    let k = ui_scale(s);
+    let iw = 20.0 * k;
+    let gap = 3.0 * k;
+    let y0 = area.lo.y + 7.0 * k;
+    let x_tog = area.hi.x - 8.0 * k - iw;
+    let x2 = x_tog - gap - iw;
+    let x1 = x2 - gap - iw;
+    let x0 = x1 - gap - iw;
+    return match which {
+        0 => Rect { lo: vec2(x0, y0), hi: vec2(x0 + iw, y0 + iw) },
+        1 => Rect { lo: vec2(x1, y0), hi: vec2(x1 + iw, y0 + iw) },
+        _ => Rect { lo: vec2(x2, y0), hi: vec2(x2 + iw, y0 + iw) }
+    };
+}
+
+fn inspect_port_unwire_rect(row_r: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let iw = 18.0 * k;
+    let y0 = floor((row_r.lo.y + row_r.hi.y - iw) * 0.5);
+    return Rect { lo: vec2(row_r.hi.x - 4.0 * k - iw, y0), hi: vec2(row_r.hi.x - 4.0 * k, y0 + iw) };
+}
+
+// ---------------------------------------------------------------- nebula mapping, ports & chrome masks
+
+fn neb_to_screen(canvas: Rect, u: UiState, gp: Vec2) -> Vec2 {
+    return rect_middle(canvas) + (gp - u.cam_pos) * u.cam_zoom;
+}
+
+fn screen_to_neb(canvas: Rect, u: UiState, sp: Vec2) -> Vec2 {
+    return (sp - rect_middle(canvas)) / max(0.02, u.cam_zoom) + u.cam_pos;
+}
+
+fn neb_node_half() -> Vec2 { return vec2(55.0, 18.0); }
+
+fn neb_node_half_for(n: NodeRow, u: UiState) -> Vec2 {
+    return if neb_node_has_thumb(n, u) { vec2(55.0, 48.0) } else { neb_node_half() };
+}
+
+fn neb_node_screen_rect_for(canvas: Rect, u: UiState, gp: Vec2, n: NodeRow) -> Rect {
+    let center = neb_to_screen(canvas, u, gp);
+    let half = neb_node_half_for(n, u) * u.cam_zoom;
+    return Rect { lo: center - half, hi: center + half };
+}
+
+fn node_fold_badge_rect(nr: Rect, z: Float) -> Rect {
+    return Rect { lo: vec2(nr.hi.x - 24.0 * z, nr.lo.y + 2.5 * z), hi: vec2(nr.hi.x - 3.0 * z, nr.lo.y + 16.0 * z) };
+}
+
+fn focus_pill_rect(canvas: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    return Rect {
+        lo: vec2(canvas.lo.x + 10.0 * k, canvas.lo.y + 8.0 * k),
+        hi: vec2(min(canvas.hi.x - 10.0 * k, canvas.lo.x + 132.0 * k), canvas.lo.y + 28.0 * k)
+    };
+}
+
+fn drawer_world_edge_mask(dr: Rect, edge: Int, split_viewport: Bool, k: Float, q: Vec2) -> Float {
+    if split_viewport { return 1.0; }
+    let dist_in = match edge {
+        0 => q.x - dr.lo.x,
+        1 => dr.hi.x - q.x,
+        2 => q.y - dr.lo.y,
+        _ => dr.hi.y - q.y
+    };
+    return smoothstep(0.0, 26.0 * k, dist_in);
+}
+
+fn port_socket_screen_pos(
+    nr: Rect,
+    vertical_flow: Bool,
+    is_output: Bool,
+    slot: Int,
+    total: Int,
+    z: Float
+) -> Vec2 {
+    let cnt = max(1, total);
+    let frac = (float(clamp(slot, 0, cnt - 1)) + 0.5) / float(cnt);
+    if vertical_flow {
+        let x = if cnt == 1 { rect_middle(nr).x } else { mix(nr.lo.x + 14.0 * z, nr.hi.x - 14.0 * z, frac) };
+        return vec2(x, if is_output { nr.lo.y } else { nr.hi.y });
+    }
+    let y = if cnt == 1 { rect_middle(nr).y } else { mix(nr.lo.y + 8.0 * z, nr.hi.y - 8.0 * z, frac) };
+    return vec2(if is_output { nr.hi.x } else { nr.lo.x }, y);
+}

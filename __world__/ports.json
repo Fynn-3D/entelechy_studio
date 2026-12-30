@@ -1,0 +1,15 @@
+[
+  {"index": 0, "valid": true, "node": 0, "slot": 0, "is_output": false, "previous": true,  "wired_from": 0, "name": "previous", "type_name": "Rows<Camera>"},
+  {"index": 1, "valid": true, "node": 0, "slot": 0, "is_output": true,  "previous": false, "wired_from": -1, "name": "result",  "type_name": "Rows<Camera>"},
+  {"index": 2, "valid": true, "node": 1, "slot": 0, "is_output": false, "previous": true,  "wired_from": 1, "name": "previous", "type_name": "Rows<Body>"},
+  {"index": 3, "valid": true, "node": 1, "slot": 0, "is_output": true,  "previous": false, "wired_from": -1, "name": "result",  "type_name": "Rows<Body>"},
+  {"index": 4, "valid": true, "node": 2, "slot": 0, "is_output": false, "previous": false, "wired_from": 0, "name": "cam",     "type_name": "Rows<Camera>"},
+  {"index": 5, "valid": true, "node": 2, "slot": 1, "is_output": false, "previous": false, "wired_from": 1, "name": "bodies",  "type_name": "Rows<Body>"},
+  {"index": 6, "valid": true, "node": 2, "slot": 0, "is_output": true,  "previous": false, "wired_from": -1, "name": "result",  "type_name": "Image"},
+  {"index": 7, "valid": true, "node": 3, "slot": 0, "is_output": false, "previous": false, "wired_from": 2, "name": "gbuf",    "type_name": "Image"},
+  {"index": 8, "valid": true, "node": 3, "slot": 0, "is_output": true,  "previous": false, "wired_from": -1, "name": "result",  "type_name": "Image"},
+  {"index": 9, "valid": true, "node": 4, "slot": 0, "is_output": false, "previous": false, "wired_from": 3, "name": "hdr",     "type_name": "Image"},
+  {"index": 10,"valid": true, "node": 4, "slot": 0, "is_output": true,  "previous": false, "wired_from": -1, "name": "result",  "type_name": "Image"},
+  {"index": 11,"valid": true, "node": 5, "slot": 0, "is_output": false, "previous": false, "wired_from": 4, "name": "bloom",   "type_name": "Image"},
+  {"index": 12,"valid": true, "node": 5, "slot": 0, "is_output": true,  "previous": false, "wired_from": -1, "name": "result",  "type_name": "Image"}
+]

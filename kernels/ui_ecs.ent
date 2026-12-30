@@ -1,0 +1,388 @@
+// Studio Chrome UI-ECS Emitter & Icon Dispatch (`domain = 64`, 100% JIT-resident):
+// Built on `ui_ecs.entpkg` (`UiWidget`, `UiWorkspace`, `ui_pick_widget`) so Studio only declares
+// its 48 concrete Chrome entities and maps glyph IDs to `icons.ent`!
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "icons.ent";
+use "workbench.ent";
+use "ui_cards_ecs.ent";
+
+/// Parallel 64-thread Chrome ECS emitter using declarative `studio_workspace(win, s, u)`.
+kernel studio.ui_emit@1 {
+    requires { field.read; field.write; input.read; }
+    input ui: Rows<UiState>;
+    input status: Rows<StatusRow>;
+    input nodes: Rows<NodeRow>;
+    input cards: Rows<UiCard>;
+    output result: Rows<UiWidget>;
+    compute {
+        let id = element();
+        let raw_u = at(ui, 0);
+        let st = at(status, 0);
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let k = ui_scale(s);
+
+        let p_count = max(0, st.param_count);
+        let n_count = max(0, min(min(st.node_count, size(nodes)), max_nebula_nodes()));
+        let g_count = if n_count > 0 { clamp(at(nodes, 0).group_count, 0, 32) } else { 0 };
+
+        let auto_galaxy = n_count > 256 && raw_u.layout_epoch == 0 && raw_u.cam_zoom > 0.50;
+        let u = UiState {
+            ..raw_u,
+            drawer_extent: if auto_galaxy && raw_u.drawer_extent < 1.0 { floor(win.x) } else { raw_u.drawer_extent },
+            split_collapsed: if auto_galaxy && p_count == 0 { 2 } else { raw_u.split_collapsed }
+        };
+
+        let ws = studio_workspace(win, s, u);
+        let win4 = vec4(0.0, 0.0, win.x, win.y);
+
+        // 0: Collapsed edge whisper tab
+        if id == 0 {
+            return UiWidget {
+                valid: true, visible: u.drawer_collapsed, enabled: true, active: false,
+                rect: ui_r2v(ws.collapsed_tab), clip: win4,
+                z: 95, region: 0, kind: 5, glyph: 0, action: 1, aux: -1, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+        if u.drawer_collapsed { return ui_empty_widget(); }
+
+        let dr = ws.drawer;
+        let hdr = ws.header;
+        let body = ws.body;
+        let pa = ws.pane_a;
+        let pb = ws.pane_b;
+        let neb_canvas = ws.pane_a_content;
+        let pa_area = ws.pane_a_area;
+        let pb_area = ws.pane_b_area;
+        let h_strip = hdr_icon_strip_rect(dr, s);
+        let h_max_s = hdr_icon_max_scroll(dr, s);
+        let hs = clamp(u.hdr_icon_scroll, 0.0, h_max_s);
+        let n_strip = neb_icon_strip_rect(pa, s);
+        let n_max_s = neb_icon_max_scroll(pa, s, g_count > 0);
+        let ns = clamp(u.neb_icon_scroll, 0.0, n_max_s);
+
+        let hdr4 = ui_r2v(hdr);
+        let body4 = ui_r2v(body);
+        let pa4 = ui_r2v(pa);
+        let pb4 = ui_r2v(pb);
+        let h_strip4 = ui_r2v(h_strip);
+        let n_strip4 = ui_r2v(n_strip);
+        let neb4 = ui_r2v(neb_canvas);
+        let pb_area4 = ui_r2v(pb_area);
+
+        // 1..2: Outer collapse chevron & outer breathing sash
+        if id == 1 {
+            return UiWidget {
+                valid: true, visible: true, enabled: true, active: false,
+                rect: ui_r2v(ws.outer_collapse), clip: win4,
+                z: 90, region: 0, kind: 5, glyph: 0, action: 2, aux: -1, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+        if id == 2 {
+            return UiWidget {
+                valid: true, visible: true, enabled: true, active: false,
+                rect: ui_r2v(ws.outer_sash), clip: win4,
+                z: 85, region: 0, kind: 4, glyph: 0, action: 3, aux: -1,
+                cursor: if is_side_dock(u.dock_edge) { 4 } else { 5 },
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 3: Header icon-strip fold toggle (`‹:` / `›`)
+        if id == 3 {
+            return UiWidget {
+                valid: true, visible: true, enabled: true, active: u.hdr_icons_open,
+                rect: ui_r2v(header_toggle_btn_rect(dr, s)), clip: hdr4,
+                z: 60, region: 1, kind: 1, glyph: 1, action: 5, aux: -1, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 4..16: All 13 collapsible & horizontally scrollable Header Icon Strip tools
+        if id >= 4 && id <= 16 {
+            let slot_idx = id - 4;
+            let btn_which = match slot_idx {
+                0 => 11, 1 => 12, 2 => 9, 3 => 10, 4 => 0, 5 => 1,
+                6 => 2, 7 => 3, 8 => 4, 9 => 5, 10 => 6, 11 => 7, _ => 8
+            };
+            let en = match slot_idx { 0 => st.dirty, 1 => st.dirty, 2 => st.can_undo, 3 => st.can_redo, _ => true };
+            let is_act = match slot_idx {
+                0 => st.dirty, 1 => st.dirty, 4 => st.paused, 6 => u.split_viewport,
+                9 => u.dock_edge == 1, 10 => u.dock_edge == 0, 11 => u.dock_edge == 2, 12 => u.dock_edge == 3, _ => false
+            };
+            let glyph_id = match slot_idx { 0 => 2, 1 => 3, 2 => 4, 3 => 5, 4 => 6, 5 => 7, 6 => 8, 7 => 9, 8 => 10, _ => 11 };
+            let aux_v = match slot_idx { 9 => 1, 10 => 0, 11 => 2, 12 => 3, _ => -1 };
+            let h_slot = match slot_idx {
+                2 => 44, 3 => 45, 4 => 3, 5 => 5,
+                6 => if u.split_viewport { 6 } else { 7 },
+                8 => 36, _ => -1
+            };
+            let h_len = match slot_idx { 2 => 4, 3 => 4, 4 => 5, 5 => 5, 6 => 4, 8 => 5, _ => 0 };
+            return UiWidget {
+                valid: true, visible: u.hdr_icons_open, enabled: en, active: is_act,
+                rect: ui_r2v(header_btn_rect_scrolled(dr, s, btn_which, hs)), clip: h_strip4,
+                z: 55, region: 1, kind: if slot_idx == 8 { 3 } else { 1 }, glyph: glyph_id,
+                action: 6 + slot_idx, aux: aux_v, cursor: 1,
+                hint_slot: h_slot, hint_len: h_len, val0: u.glass_opacity, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 17: Header drag-to-dock title bar
+        if id == 17 {
+            return UiWidget {
+                valid: true, visible: true, enabled: true, active: false,
+                rect: hdr4, clip: hdr4, z: 45, region: 1, kind: 4, glyph: 0, action: 19, aux: -1, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 18..20: Inner bidirectional split collapse buttons & inner feathered divider sash
+        if id == 18 {
+            return UiWidget {
+                valid: true, visible: u.split_collapsed != 2, enabled: true, active: false,
+                rect: ui_r2v(ws.inner_collapse_a), clip: body4,
+                z: 82, region: 0, kind: 5, glyph: 0, action: 20, aux: 0, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+        if id == 19 {
+            return UiWidget {
+                valid: true, visible: u.split_collapsed != 1, enabled: true, active: false,
+                rect: ui_r2v(ws.inner_collapse_b), clip: body4,
+                z: 82, region: 0, kind: 5, glyph: 0, action: 21, aux: 1, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+        if id == 20 {
+            return UiWidget {
+                valid: true, visible: true, enabled: true, active: false,
+                rect: ui_r2v(ws.inner_sash), clip: body4,
+                z: 78, region: 0, kind: 4, glyph: 0, action: 22, aux: -1,
+                cursor: if ws.split_horiz { 4 } else { 5 },
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 21..22: Pane A Tabs (`NEBULA` / `NODES`)
+        let pa_vis = u.split_collapsed != 1;
+        if id == 21 {
+            return UiWidget {
+                valid: true, visible: pa_vis, enabled: true, active: u.pane_a_tab == 0,
+                rect: ui_r2v(pane_tab_rect(pa, s, 0)), clip: pa4,
+                z: 50, region: 2, kind: 2, glyph: 0, action: 30, aux: 0, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+        if id == 22 {
+            return UiWidget {
+                valid: true, visible: pa_vis, enabled: true, active: u.pane_a_tab == 1,
+                rect: ui_r2v(pane_tab_rect(pa, s, 1)), clip: pa4,
+                z: 50, region: 2, kind: 2, glyph: 1, action: 31, aux: 1, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 23: Nebula toolbar icon-strip toggle (`‹:` / `›`)
+        let neb_tab = pa_vis && u.pane_a_tab == 0;
+        if id == 23 {
+            let tog_r = neb_toolbar_toggle_btn_rect(pa, s);
+            let fits = tog_r.lo.x > pane_tab_rect(pa, s, 1).hi.x + 2.0 * k;
+            return UiWidget {
+                valid: true, visible: neb_tab && fits, enabled: true, active: u.neb_icons_open,
+                rect: ui_r2v(tog_r), clip: pa4,
+                z: 58, region: 2, kind: 1, glyph: 1, action: 27, aux: -1, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 24..33: All 10 collapsible & horizontally scrollable Nebula Toolbar tools
+        if id >= 24 && id <= 33 {
+            let ti = id - 24;
+            let which = match ti { 0 => 9, 1 => 8, 2 => 0, 3 => 1, 4 => 2, 5 => 3, 6 => 4, 7 => 5, 8 => 6, _ => 7 };
+            let act = match ti { 0 => 28, 1 => 29, 2 => 32, 3 => 33, 4 => 34, 5 => 35, 6 => 36, 7 => 37, 8 => 38, _ => 39 };
+            let vis = neb_tab && u.neb_icons_open && (ti != 0 || g_count > 0);
+            let is_act = match ti {
+                0 => any_group_folded(u, g_count), 1 => u.thumbs_enabled, 2 => u.layout_mode == 0,
+                3 => u.layout_mode == 4, 4 => u.layout_mode == 1, 5 => u.layout_mode == 2,
+                6 => u.layout_mode == 3, 8 => u.snap_enabled, 9 => u.add_menu_open, _ => false
+            };
+            let h_slot = match ti { 1 => 48, 2 => 19, 3 => 37, 4 => 18, 5 => 20, 6 => 21, 7 => 22, 8 => 23, 9 => 38, _ => -1 };
+            let h_len = match ti { 1 => 6, 2 => 3, 3 => 6, 4 => 6, 5 => 6, 6 => 4, 7 => 3, 8 => 4, 9 => 8, _ => 0 };
+            return UiWidget {
+                valid: true, visible: vis, enabled: true, active: is_act,
+                rect: ui_r2v(neb_tool_btn_rect_scrolled(pa, s, which, ns)), clip: n_strip4,
+                z: 52, region: 2, kind: 1, glyph: 12 + ti, action: act, aux: -1, cursor: 1,
+                hint_slot: h_slot, hint_len: h_len, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 34..35: Pane B Tabs (`PARAMS` / `INSPECT`)
+        let pb_vis = u.split_collapsed != 2;
+        if id == 34 {
+            return UiWidget {
+                valid: true, visible: pb_vis, enabled: true, active: u.pane_b_tab == 0,
+                rect: ui_r2v(pane_tab_rect(pb, s, 0)), clip: pb4,
+                z: 50, region: 3, kind: 2, glyph: 2, action: 50, aux: 0, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+        if id == 35 {
+            return UiWidget {
+                valid: true, visible: pb_vis, enabled: true, active: u.pane_b_tab == 1,
+                rect: ui_r2v(pane_tab_rect(pb, s, 1)), clip: pb4,
+                z: 50, region: 3, kind: 2, glyph: 3, action: 51, aux: 1, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 36..39: INSPECT node action toggle (`‹:`) & collapsible Reset / Preview Eye / Delete icons
+        let insp_sel = pb_vis && u.pane_b_tab == 1 && u.selected_node >= 0 && u.selected_node < n_count;
+        if id == 36 {
+            return UiWidget {
+                valid: true, visible: insp_sel, enabled: true, active: u.insp_icons_open,
+                rect: ui_r2v(inspect_toggle_btn_rect(pb_area, s)), clip: pb_area4,
+                z: 56, region: 4, kind: 1, glyph: 1, action: 61, aux: -1, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+        if id >= 37 && id <= 39 {
+            let ai = id - 37;
+            let glyph_id = if ai == 0 { 7 } else if ai == 1 { 22 } else { 23 };
+            let h_slot = if ai == 0 { 5 } else if ai == 1 { 39 } else { 40 };
+            let h_len = if ai == 0 { 5 } else if ai == 1 { 7 } else { 6 };
+            return UiWidget {
+                valid: true, visible: insp_sel && u.insp_icons_open, enabled: true,
+                active: ai == 1 && st.preview_node == u.selected_node,
+                rect: ui_r2v(inspect_action_btn_rect(pb_area, s, ai)), clip: pb_area4,
+                z: 54, region: 4, kind: 1, glyph: glyph_id, action: 53 + ai, aux: u.selected_node, cursor: 1,
+                hint_slot: h_slot, hint_len: h_len, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 40: Group Focus Spotlight exit pill (`◉ <group> ×`)
+        if id == 40 {
+            let vis = neb_tab && u.focus_group >= 0 && u.focus_group < g_count;
+            return UiWidget {
+                valid: true, visible: vis, enabled: true, active: true,
+                rect: ui_r2v(focus_pill_rect(neb_canvas, s)), clip: neb4,
+                z: 64, region: 2, kind: 8, glyph: 0, action: 49, aux: u.focus_group, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 41..46: All 6 Hover-Only Gradient Scrollbars (reading exact `total_h` from 64-slot `cards` in O(1))
+        if id == 41 {
+            let max_s = if pa_vis && u.pane_a_tab == 1 { max(0.0, at(cards, 32).total_h - rect_size(pa_area).y) } else { 0.0 };
+            return UiWidget {
+                valid: true, visible: pa_vis && u.pane_a_tab == 1 && max_s > 1.0, enabled: true, active: false,
+                rect: ui_r2v(scrollbar_track_rect(pa_area, s)), clip: pa4,
+                z: 62, region: 5, kind: 7, glyph: 0, action: 60, aux: 0, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: u.pane_a_scroll, val1: max_s, val2: rect_size(pa_area).y
+            };
+        }
+        if id == 42 {
+            let max_s = if pb_vis && u.pane_b_tab == 0 { max(0.0, at(cards, 0).total_h - rect_size(pb_area).y) } else { 0.0 };
+            return UiWidget {
+                valid: true, visible: pb_vis && u.pane_b_tab == 0 && max_s > 1.0, enabled: true, active: false,
+                rect: ui_r2v(scrollbar_track_rect(pb_area, s)), clip: pb4,
+                z: 62, region: 5, kind: 7, glyph: 0, action: 60, aux: 1, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: u.pane_b_scroll, val1: max_s, val2: rect_size(pb_area).y
+            };
+        }
+        if id == 43 {
+            let max_s = if insp_sel { max(0.0, at(cards, 0).total_h - rect_size(pb_area).y) } else { 0.0 };
+            return UiWidget {
+                valid: true, visible: insp_sel && max_s > 1.0, enabled: true, active: false,
+                rect: ui_r2v(scrollbar_track_rect(pb_area, s)), clip: pb4,
+                z: 62, region: 5, kind: 7, glyph: 0, action: 60, aux: 2, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: u.inspect_scroll, val1: max_s, val2: rect_size(pb_area).y
+            };
+        }
+        if id == 44 {
+            let menu = add_menu_rect(neb_canvas, s);
+            let list = add_menu_list_rect(menu, s);
+            let max_s = if neb_tab && u.add_menu_open { max(0.0, at(cards, 38).total_h - rect_size(list).y) } else { 0.0 };
+            return UiWidget {
+                valid: true, visible: neb_tab && u.add_menu_open && max_s > 1.0, enabled: true, active: false,
+                rect: ui_r2v(add_scrollbar_track_rect(list, s)), clip: ui_r2v(list),
+                z: 68, region: 5, kind: 7, glyph: 0, action: 60, aux: 3, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: u.add_scroll, val1: max_s, val2: rect_size(list).y
+            };
+        }
+        if id == 45 {
+            return UiWidget {
+                valid: true, visible: u.hdr_icons_open && h_max_s > 1.0, enabled: true, active: false,
+                rect: ui_r2v(hdr_hscroll_track_rect(dr, s)), clip: hdr4,
+                z: 58, region: 5, kind: 6, glyph: 0, action: 60, aux: 4, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: hs, val1: h_max_s, val2: rect_size(h_strip).x
+            };
+        }
+        if id == 46 {
+            return UiWidget {
+                valid: true, visible: neb_tab && u.neb_icons_open && n_max_s > 1.0, enabled: true, active: false,
+                rect: ui_r2v(neb_hscroll_track_rect(pa, s)), clip: pa4,
+                z: 56, region: 5, kind: 6, glyph: 0, action: 60, aux: 5, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: ns, val1: n_max_s, val2: rect_size(n_strip).x
+            };
+        }
+        if id == 47 {
+            let menu = add_menu_rect(neb_canvas, s);
+            return UiWidget {
+                valid: true, visible: neb_tab && u.add_menu_open, enabled: true, active: false,
+                rect: ui_r2v(menu), clip: neb4,
+                z: 66, region: 2, kind: 8, glyph: 0, action: 41, aux: -1, cursor: 0,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        return ui_empty_widget();
+    }
+}
+
+/// Unified Studio Icon Renderer dispatching any `UiWidget` (`glyph = 1..23`) from its component data.
+fn draw_ecs_icon_widget(
+    w: UiWidget,
+    hovered: Bool,
+    dragging: Bool,
+    th: ThemePalette,
+    op: Float,
+    k: Float,
+    q: Vec2
+) -> Vec4 {
+    let r = ui_v2r(w.rect);
+    if !w.valid || !w.visible || !ui_pt_in4(w.clip, q) || !near_rect(r, q, 1.5) {
+        return clear();
+    }
+    return match w.glyph {
+        1 => draw_icon_fold_strip(r, w.active, hovered, th, op, k, q),
+        2 => draw_icon_save(r, w.enabled, hovered, th, op, k, q),
+        3 => draw_icon_revert(r, w.enabled, hovered, th, op, k, q),
+        4 => draw_icon_undo_redo(r, 1.0, w.enabled, hovered, th, op, k, q),
+        5 => draw_icon_undo_redo(r, -1.0, w.enabled, hovered, th, op, k, q),
+        6 => draw_icon_play_pause(r, w.active, hovered, th, op, k, q),
+        7 => draw_icon_reset(r, hovered, th, op, k, q),
+        8 => draw_icon_viewport(r, w.active, hovered, th, op, k, q),
+        9 => draw_icon_theme_orb(r, th, hovered, op, k, q),
+        10 => draw_opacity_control(r, w.val0, hovered, dragging, th, k, q),
+        11 => draw_icon_dock_edge(r, w.aux, w.active, hovered, th, op, k, q),
+        12 => draw_icon_groups(r, w.active, hovered, th, op, k, q),
+        13 => draw_icon_thumbs(r, w.active, hovered, th, op, k, q),
+        14 => draw_icon_dag(r, w.active, hovered, th, op, k, q),
+        15 => draw_icon_upflow(r, w.active, hovered, th, op, k, q),
+        16 => draw_icon_nebula(r, w.active, hovered, th, op, k, q),
+        17 => draw_icon_radial(r, w.active, hovered, th, op, k, q),
+        18 => draw_icon_grid(r, w.active, hovered, th, op, k, q),
+        19 => draw_icon_fit(r, hovered, th, op, k, q),
+        20 => draw_icon_snap(r, w.active, hovered, th, op, k, q),
+        21 => draw_icon_plus(r, w.active, hovered, th, op, k, q),
+        22 => draw_icon_eye(r, w.active, hovered, th, op, k, q),
+        23 => draw_icon_delete(r, hovered, th, op, k, q),
+        _ => clear()
+    };
+}

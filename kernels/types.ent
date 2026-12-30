@@ -1,0 +1,393 @@
+// Shared Pure Data Schemas & State-Only Queries for Self-Hosted Entelechy Studio.
+// Screen-space geometry & declarative workspace layout live in `layout.ent` + `ui_ecs.entpkg`.
+
+/// Maximum graph nodes tracked in the live Node Nebula canvas (supports 10,000+ nodes on GPU!).
+fn max_nebula_nodes() -> Int { return 16384; }
+
+/// Maximum typed ports tracked for interactive port-to-port wiring (O(span) per node, no 256 cap!).
+fn max_nebula_ports() -> Int { return 65536; }
+
+/// Zoom threshold below which the Nebula switches seamlessly to Galaxy Starfield LOD
+/// (10,000+ glowing stars + luminous bundled edge filaments at O(1) per pixel).
+fn is_galaxy_lod(z: Float) -> Bool { return z < 0.34; }
+
+/// Projected target-world summary read from `__world__/status.json`.
+struct StatusRow {
+    loaded: Bool;
+    editable: Bool;
+    paused: Bool;
+    dirty: Bool;
+    thumbs_enabled: Bool;
+    can_undo: Bool;
+    can_redo: Bool;
+    preview_node: Int;
+    frame: Int;
+    fps: Float;
+    frame_ms: Float;
+    node_count: Int;
+    edge_count: Int;
+    param_count: Int;
+    port_count: Int;
+    kernel_count: Int;
+    node_param_count: Int;
+    swatch_count: Int;
+    world_w: Int;
+    world_h: Int;
+    scene: [Int; 24];
+    backend: [Int; 8];
+    status: [Int; 40];
+}
+
+/// Projected target-world parameter read from `__world__/params.json`.
+struct ParamRow {
+    index: Int;
+    valid: Bool;
+    name: [Int; 24];
+    kind: Int;
+    widget: Int;
+    value: Float;
+    x: Float;
+    y: Float;
+    z: Float;
+    w: Float;
+    min: Float;
+    max: Float;
+    step: Float;
+    overridden: Bool;
+}
+
+/// Raw policy-free graph node facts projected by the Host dumb bridge (`__world__/nodes.json`).
+struct RawNodeRow {
+    index: Int;
+    valid: Bool;
+    id: [Int; 20];
+    kernel: [Int; 24];
+    inputs: Int;
+    outputs: Int;
+    first_port: Int;
+    port_span: Int;
+    out_type: [Int; 24];
+    is_stateful: Bool;
+    is_output: Bool;
+    thumb_slot: Int;
+    ms: Float;
+}
+
+/// Studio-enriched graph node (groups & data-type icons computed 100% in pure `.ent`!).
+struct NodeRow {
+    index: Int;
+    valid: Bool;
+    id: [Int; 20];
+    kernel: [Int; 24];
+    inputs: Int;
+    outputs: Int;
+    first_port: Int;
+    port_span: Int;
+    group: Int;
+    group_lead: Int;
+    group_size: Int;
+    group_name: [Int; 16];
+    group_count: Int;
+    out_kind: Int;
+    is_stateful: Bool;
+    is_output: Bool;
+    thumb_slot: Int;
+    ms: Float;
+}
+
+/// Projected target-world graph edge read from `__world__/edges.json`.
+struct EdgeRow {
+    index: Int;
+    valid: Bool;
+    from: Int;
+    to: Int;
+    previous: Bool;
+    from_port: [Int; 16];
+    to_port: [Int; 16];
+}
+
+/// Projected typed input/output port read from `__world__/ports.json`.
+struct PortRow {
+    index: Int;
+    valid: Bool;
+    node: Int;
+    slot: Int;
+    is_output: Bool;
+    previous: Bool;
+    wired_from: Int;
+    name: [Int; 16];
+    type_name: [Int; 24];
+}
+
+/// Projected available Kernel signature read from `__world__/kernels.json`.
+struct KernelRow {
+    index: Int;
+    valid: Bool;
+    id: [Int; 24];
+    category: [Int; 12];
+    domain_expr: [Int; 32];
+    inputs: Int;
+    outputs: Int;
+    out_is_image: Bool;
+    in0: [Int; 16];
+    in0_type: [Int; 24];
+    in1: [Int; 16];
+    in1_type: [Int; 24];
+    in2: [Int; 16];
+    in2_type: [Int; 24];
+    in3: [Int; 16];
+    in3_type: [Int; 24];
+    in4: [Int; 16];
+    in4_type: [Int; 24];
+    in5: [Int; 16];
+    in5_type: [Int; 24];
+    out0: [Int; 16];
+    out0_type: [Int; 24];
+}
+
+/// Projected node-local or scene-bound parameter read from `__world__/node_params.json`.
+struct NodeParamRow {
+    index: Int;
+    valid: Bool;
+    node: Int;
+    scene_param: Int;
+    name: [Int; 16];
+    kind: Int;
+    widget: Int;
+    value: Float;
+    x: Float;
+    y: Float;
+    z: Float;
+    w: Float;
+    min: Float;
+    max: Float;
+    step: Float;
+}
+
+/// Projected live `@palette` color swatch or `@toolbox` tool slot from `__world__/swatches.json`.
+struct SwatchRow {
+    index: Int;
+    valid: Bool;
+    kind: Int;
+    param_index: Int;
+    slot: Int;
+    r: Float;
+    g: Float;
+    b: Float;
+    a: Float;
+    icon: Int;
+}
+
+/// Persistent Node Nebula pose, multi-selection & physics state per node slot (0..16,384).
+struct NodePose {
+    pos: Vec2;
+    target: Vec2;
+    vel: Vec2;
+    drag_base: Vec2;
+    layer: Int;
+    rank: Int;
+    pinned: Bool;
+    selected: Bool;
+    initialized: Bool;
+}
+
+/// Persistent interactive Studio state updated once per frame.
+struct UiState {
+    // Minimalist 4-edge docked frosted glass drawer:
+    //   dock_edge: 0 = RIGHT, 1 = LEFT, 2 = BOTTOM, 3 = TOP
+    dock_edge: Int;
+    drawer_extent: Float;
+    drawer_collapsed: Bool;
+    split_viewport: Bool;
+    hdr_icons_open: Bool;
+    neb_icons_open: Bool;
+    insp_icons_open: Bool;
+    hdr_icon_scroll: Float;
+    neb_icon_scroll: Float;
+
+    // Theme & glass transparency:
+    //   theme_id: 0 = SOUL, 1 = NOIR, 2 = BLENDER, 3 = MONO
+    theme_id: Int;
+    glass_opacity: Float;
+
+    // Adaptive internal split-pane + bidirectional collapse:
+    split_ratio: Float;
+    split_collapsed: Int;
+    pane_a_tab: Int;          // 0 = NEBULA, 1 = NODES
+    pane_b_tab: Int;          // 0 = PARAMS, 1 = INSPECT
+    pane_a_scroll: Float;
+    pane_b_scroll: Float;
+    inspect_scroll: Float;
+
+    // Node Nebula & live Graph Editor state:
+    //   layout_mode: 0 = DAG (L->R), 1 = NEBULA, 2 = RADIAL, 3 = GRID, 4 = UPFLOW (B->T)
+    layout_mode: Int;
+    layout_epoch: Int;
+    nebula_ticks: Int;
+    cam_pos: Vec2;
+    cam_zoom: Float;
+    snap_enabled: Bool;
+    thumbs_enabled: Bool;
+    prev_st_thumbs: Bool;
+    groups_inited: Bool;
+    group_folded: [Int; 32];
+    focus_group: Int;         // -1 = full graph, 0..31 = spotlighted expanded group
+    focus_last_group: Int;    // preserved while focus_fade glides smoothly back to 0.0
+    focus_fade: Float;        // 0.0..1.0 smooth spotlight fade of unrelated nodes
+    selected_node: Int;
+    add_menu_open: Bool;
+    add_scroll: Float;
+    add_cat: Int;             // 0 = ALL, 1..6 = dynamic scene kernel category chip
+    add_query: [Int; 12];     // live typed() search query inside `+ Add Node`
+    add_qlen: Int;
+    wire_src_port: Int;       // port index in `ports` while drag_mode == 8, else -1
+    hover_port: Int;          // hovered port index in `ports`, else -1
+
+    // Radial Pie Menu, Live Pixel Probe & Inline Numeric Input:
+    pie_open: Bool;
+    pie_pos: Vec2;
+    pie_hover: Int;           // active wedge 0..7 or -1
+    pie_from_tab: Bool;
+    rmb_down: Bool;
+    rmb_start: Vec2;
+    rmb_dragged: Bool;
+    probe_enabled: Bool;
+    last_click_t: Float;
+    last_frame_t: Float;
+    prev_scene_sig: Int;
+    last_click_hk: Int;
+    last_click_hi: Int;
+    num_edit_kind: Int;       // 0 = none, 1 = scene param, 2 = node param
+    num_edit_idx: Int;
+    num_edit_buf: [Int; 12];
+    num_edit_len: Int;
+
+    // Collapsible GPU HSV/RGBA Color Wheel & precision RGBA slider mode:
+    //   color_open_kind: 0 = auto-open single color, 1 = scene PARAMS, 2 = INSPECT, -1 = all folded
+    color_open_kind: Int;
+    color_open_idx: Int;
+    color_sliders_mode: Bool;
+    color_hsv_owner: Int;     // 10000+p_idx (PARAMS) or 20000+np_idx (INSPECT)
+    color_hsv: Vec3;          // locked (H, S, V) so dragging to black/white never jumps Hue!
+
+    // Multi-selection marquee box, batch node drag & laser wire-cutter:
+    //   sel_op: 0=keep, 1=single(selected_node), 2=toggle(sel_target), 3=clear,
+    //           4=marquee replace, 5=marquee add, 6=select all (Ctrl+A)
+    sel_op: Int;
+    sel_target: Int;
+    sel_box_lo: Vec2;
+    sel_box_hi: Vec2;
+    box_lo: Vec2;
+    box_hi: Vec2;
+    cut_a: Vec2;
+    cut_b: Vec2;
+    drag_world_delta: Vec2;
+
+    // Pointer interaction & drag arbitration:
+    //   drag_mode:
+    //     0 = none, 1 = param slider, 2 = outer breathing sash, 3 = inner split divider,
+    //     4 = header drag-to-dock, 5 = glass opacity scrubber, 6 = nebula canvas pan,
+    //     7 = nebula node/multi-node drag (16px magnetic snap), 8 = port-to-port wire/detach drag,
+    //     9 = node-local param scalar/RGBA color wheel drag,
+    //    10 = nebula marquee box-select, 11 = Ctrl+Left-Drag laser wire-cutter,
+    //    12 = gradient scrollbar drag, 13 = scene PARAMS RGBA color wheel drag
+    prev_down: Bool;
+    prev_pan_down: Bool;
+    prev_key_a: Bool;
+    prev_key_s: Bool;
+    prev_key_z: Bool;
+    prev_key_y: Bool;
+    prev_key_f: Bool;
+    prev_key_g: Bool;
+    prev_key_t: Bool;
+    prev_key_p: Bool;
+    prev_key_tab: Bool;
+    prev_key_enter: Bool;
+    prev_key_del: Bool;
+    prev_key_bs: Bool;
+    prev_key_esc: Bool;
+    drag_mode: Int;
+    drag_moved: Bool;
+    drag_index: Int;
+    drag_chan: Int;
+    drag_value: Float;
+    drag_rgba: Vec4;
+    drag_anchor: Vec2;
+    drag_orig: Vec2;
+    drag_preview_edge: Int;
+    hover_kind: Int;
+    hover_index: Int;
+    hover_wid: Int;           // ECS hovered widget index in `Rows<UiWidget>` (`-1` if none)
+
+    // Creation Protocol JSON command emission (cmd_kind 0..19):
+    cmd_seq: Int;
+    cmd_kind: Int;
+    cmd_param: Int;
+    cmd_aux: Int;
+    cmd_value: Float;
+    cmd_rgba: Vec4;
+    capture_ptr: Bool;
+    capture_kbd: Bool;
+    cursor_id: Int;           // 0=Default,1=Pointer,2=Grab,3=Grabbing,4=EW,5=NS,6=Text,7=Crosshair
+}
+
+// ---------------------------------------------------------------- pure state queries (zero screen geometry)
+
+/// True when `n` expands to display its live Image OR data-type preview inside the Node Nebula.
+fn neb_node_has_thumb(n: NodeRow, u: UiState) -> Bool {
+    return n.valid && u.thumbs_enabled && !is_galaxy_lod(u.cam_zoom);
+}
+
+/// True when auto-discovered node group `g` (`0..31`) is currently folded into its lead capsule.
+fn is_group_folded(u: UiState, g: Int) -> Bool {
+    if g < 0 || g >= 32 { return false; }
+    return u.group_folded[clamp(g, 0, 31)] != 0;
+}
+
+/// True when node `idx` is hidden inside a collapsed group (non-lead member).
+fn node_is_collapsed_member(n: NodeRow, idx: Int, u: UiState) -> Bool {
+    return n.group >= 0 && n.group < 32 && is_group_folded(u, n.group) && n.group_lead != idx;
+}
+
+/// True when node `idx` is the visible stacked representative pill of a collapsed group.
+fn node_is_collapsed_lead(n: NodeRow, idx: Int, u: UiState) -> Bool {
+    return n.group >= 0 && n.group < 32 && is_group_folded(u, n.group) && n.group_lead == idx;
+}
+
+/// True when at least one active group (`0..g_count-1`) is currently collapsed.
+fn any_group_folded(u: UiState, g_count: Int) -> Bool {
+    let lim = min(max(0, g_count), 32);
+    if lim <= 0 { return false; }
+    let cnt = loop lim with acc = 0 {
+        if u.group_folded[clamp(index(), 0, 31)] != 0 { acc + 1 } else { acc }
+    };
+    return cnt > 0;
+}
+
+/// Effective spotlight group ID while focused (`focus_group >= 0`) or smoothly fading back out.
+fn active_spotlight_group(u: UiState) -> Int {
+    return if u.focus_group >= 0 {
+        u.focus_group
+    } else if u.focus_fade > 0.001 {
+        u.focus_last_group
+    } else {
+        -1
+    };
+}
+
+/// Smooth per-node visibility (`0.0..1.0`) under Group Focus Spotlight.
+fn node_focus_alpha(n: NodeRow, u: UiState) -> Float {
+    let fg = active_spotlight_group(u);
+    if fg < 0 || u.focus_fade <= 0.001 { return 1.0; }
+    if n.group == fg { return 1.0; }
+    return saturate(1.0 - u.focus_fade);
+}
+
+/// Exact equality check for two null-terminated `[Int; 24]` type strings.
+fn same_type24(a: [Int; 24], b: [Int; 24]) -> Bool {
+    let diff = loop 24 with d = 0 {
+        let i = index();
+        if a[i] != b[i] { d + 1 } else { d }
+    };
+    return diff == 0 && a[0] != 0;
+}

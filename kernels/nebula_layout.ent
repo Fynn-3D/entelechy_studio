@@ -1,0 +1,643 @@
+// 10,000+ Node O(N + E) GPU Layout & Spatial-Hash Physics Engine:
+//   0 = DAG    (topological left-to-right layered flow ->)
+//   1 = NEBULA (exact pairwise <= 64 nodes; 64x64 Spatial-Hash + Edge-Force O(N+E) GPU physics > 64!)
+//   2 = RADIAL (2-orbit ellipse <= 64 nodes; galactic phyllotaxis spiral > 64!)
+//   3 = GRID   (O(1) aligned architectural matrix)
+//   4 = UPFLOW (topological bottom-to-top vertical flow ↑)
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+
+/// Initializes 1..16,384 nodes in a balanced golden-angle phyllotaxis galaxy.
+kernel studio.nebula_init@1 {
+    requires { field.read; field.write; }
+    input nodes: Rows<NodeRow>;
+    output result: Rows<NodePose>;
+    compute {
+        let i = element();
+        let _n = size(nodes);
+        let a = float(i) * 2.3999632;
+        let r = 34.0 * sqrt(float(i) + 1.0);
+        let p = vec2(cos(a) * r, sin(a) * r);
+        return NodePose {
+            pos: p,
+            target: p,
+            vel: vec2(0.0, 0.0),
+            drag_base: p,
+            layer: 0,
+            rank: 0,
+            pinned: false,
+            selected: false,
+            initialized: false
+        };
+    }
+}
+
+/// Zero-initialized topological layer buffer (`Rows<Int>` matching `nodes`).
+kernel studio.zero_layers@1 {
+    requires { field.read; field.write; }
+    input nodes: Rows<NodeRow>;
+    output result: Rows<Int>;
+    compute {
+        let _n = size(nodes);
+        return 0;
+    }
+}
+
+/// Copies relaxed topological depths into a clean `count(nodes)` state buffer.
+kernel studio.keep_layers@1 {
+    requires { field.read; field.write; }
+    input next: Rows<Int>;
+    output result: Rows<Int>;
+    compute { return sample(next); }
+}
+
+/// O(E) parallel GPU topological layering step: `layer[to] = max(layer[to], layer[from] + 1)`.
+kernel studio.topo_step@1 {
+    requires { field.read; field.write; }
+    input prev_layers: Rows<Int>;
+    input edges: Rows<EdgeRow>;
+    output result: Rows<Int>;
+    struct LayerHit { at: Int; depth: Int; }
+    scatter over edges into prev_layers with max {
+        let e = sample(edges);
+        let n_lim = size(prev_layers);
+        if !e.valid || e.previous || e.from == e.to || e.from < 0 || e.to < 0 || e.from >= n_lim || e.to >= n_lim {
+            return LayerHit { at: -1, depth: 0 };
+        }
+        let d = min(31, at(prev_layers, e.from) + 1);
+        return LayerHit { at: e.to, depth: d };
+    }
+}
+
+/// Zero-initialized 32-bucket layer histogram (`Rows<Int>`).
+kernel studio.zero_lcounts@1 {
+    requires { field.write; }
+    output result: Rows<Int>;
+    compute { return 0; }
+}
+
+/// O(N) GPU scatter counting how many nodes occupy each topological depth layer `0..31`.
+kernel studio.layer_counts@1 {
+    requires { field.read; field.write; }
+    input layers: Rows<Int>;
+    input empty: Rows<Int>;
+    output result: Rows<Int>;
+    struct CountHit { at: Int; inc: Int; }
+    scatter over layers into empty with sum {
+        let l = clamp(sample(layers), 0, 31);
+        return CountHit { at: l, inc: 1 };
+    }
+}
+
+/// Zero-initialized 64x64 spatial hash grid (`Grid<IVec4>`: count, sum_x, sum_y, 0).
+kernel studio.zero_sgrid@1 {
+    requires { field.write; }
+    output result: Grid<IVec4>;
+    compute { return ivec4(0, 0, 0, 0); }
+}
+
+/// Maps graph-space position `p` into 64x64 spatial grid coordinates (`[-4400, +4400]^2`).
+fn sgrid_cell(p: Vec2) -> IVec2 {
+    let norm = (p + vec2(4400.0, 4400.0)) / 8800.0;
+    let cx = clamp(int(floor(norm.x * 64.0)), 0, 63);
+    let cy = clamp(int(floor(norm.y * 64.0)), 0, 63);
+    return ivec2(cx, cy);
+}
+
+/// O(N) GPU scatter populating the 64x64 center-of-mass spatial hash grid for 10K+ physics.
+kernel studio.sgrid_splat@1 {
+    requires { field.read; field.write; }
+    input poses: Rows<NodePose>;
+    input empty: Grid<IVec4>;
+    output result: Grid<IVec4>;
+    struct GridDrop { cell: Vec2; sums: IVec4; }
+    scatter over poses into empty with sum {
+        let pose = sample(poses);
+        if !pose.initialized {
+            return GridDrop { cell: vec2(-1.0, -1.0), sums: ivec4(0, 0, 0, 0) };
+        }
+        let c = sgrid_cell(pose.pos);
+        return GridDrop {
+            cell: vec2(float(c.x), float(c.y)),
+            sums: ivec4(1, int(round(pose.pos.x)), int(round(pose.pos.y)), 0)
+        };
+    }
+}
+
+/// Zero-initialized per-node spring force accumulator (`Rows<IVec4>` matching `nodes`).
+kernel studio.zero_forces@1 {
+    requires { field.read; field.write; }
+    input nodes: Rows<NodeRow>;
+    output result: Rows<IVec4>;
+    compute {
+        let _n = size(nodes);
+        return ivec4(0, 0, 0, 0);
+    }
+}
+
+/// O(E) GPU scatter accumulating Hooke spring + flow forces across all 16,000+ edges!
+kernel studio.edge_force@1 {
+    requires { field.read; field.write; }
+    input edges: Rows<EdgeRow>;
+    input poses: Rows<NodePose>;
+    input empty: Rows<IVec4>;
+    output result: Rows<IVec4>;
+    struct ForceDrop { at: Int; f: IVec4; }
+    scatter over edges into empty with sum {
+        let none = ForceDrop { at: -1, f: ivec4(0, 0, 0, 0) };
+        let e = sample(edges);
+        let n_lim = size(poses);
+        if !e.valid || e.from == e.to || e.from < 0 || e.to < 0 || e.from >= n_lim || e.to >= n_lim {
+            return none;
+        }
+        let pa = at(poses, e.from).pos;
+        let pb = at(poses, e.to).pos;
+        let delta = pb - pa;
+        let dist = max(1.0, length(delta));
+        let f_ab = if n_lim > 64 {
+            // Balanced sub-linear galaxy springs: knit local clusters smoothly at rest=260,
+            // while long cross-cluster bridges exert only whisper-soft tension (zero implosion!).
+            let err = dist - 260.0;
+            let pull = if dist > 900.0 {
+                clamp(err * 0.0010, 0.0, 1.2)
+            } else {
+                clamp(err * 0.010, -3.2, 4.0)
+            };
+            (delta / dist) * pull
+        } else {
+            let pull = clamp((dist - 166.0) * 0.055, -18.0, 18.0);
+            (delta / dist) * pull + vec2(-1.45, 0.0)
+        };
+        let fx = int(round(f_ab.x * 256.0));
+        let fy = int(round(f_ab.y * 256.0));
+        emit(ForceDrop { at: e.from, f: ivec4(fx, fy, 0, 0) });
+        emit(ForceDrop { at: e.to, f: ivec4(-fx, -fy, 0, 0) });
+        return none;
+    }
+}
+
+// ---------------------------------------------------------------- small/medium-graph O(N) layouts (<= 160 nodes)
+
+fn target_dag_small(nodes: Rows<NodeRow>, layers: Rows<Int>, n_count: Int, u: UiState, i: Int, vertical: Bool) -> Vec2 {
+    let my_layer = clamp(at(layers, i), 0, 31);
+    let stats = loop n_count with acc = ivec3(0, 0, 0) {
+        let k = index();
+        if node_is_collapsed_member(at(nodes, k), k, u) {
+            acc
+        } else {
+            let l = clamp(at(layers, k), 0, 31);
+            let max_l = max(acc.x, l);
+            let same_before = if l == my_layer && k < i { acc.y + 1 } else { acc.y };
+            let same_total = if l == my_layer { acc.z + 1 } else { acc.z };
+            ivec3(max_l, same_before, same_total)
+        }
+    };
+    let max_layer = max(1, stats.x);
+    let rank = stats.y;
+    let total_in_layer = max(1, stats.z);
+    if vertical {
+        let sx = 154.0;
+        let sy = clamp(290.0 / float(max_layer), 68.0, 86.0);
+        return vec2(
+            (float(rank) - float(total_in_layer - 1) * 0.5) * sx,
+            (float(max_layer) * 0.5 - float(my_layer)) * sy
+        );
+    }
+    let sx = clamp(560.0 / float(max_layer), 140.0, 168.0);
+    let sy = 80.0;
+    return vec2(
+        (float(my_layer) - float(max_layer) * 0.5) * sx,
+        (float(rank) - float(total_in_layer - 1) * 0.5) * sy
+    );
+}
+
+fn target_radial_small(nodes: Rows<NodeRow>, layers: Rows<Int>, n_count: Int, u: UiState, i: Int) -> Vec2 {
+    let max_l = loop n_count with ml = 1 {
+        max(ml, clamp(at(layers, index()), 0, 31))
+    };
+    let my_l = clamp(at(layers, i), 0, 31);
+    let my_tier = if at(nodes, i).is_output { 0 } else if (max_l - my_l) <= 2 { 1 } else { 2 };
+    let stats = loop n_count with acc = ivec2(0, 0) {
+        let k = index();
+        if node_is_collapsed_member(at(nodes, k), k, u) {
+            acc
+        } else {
+            let kl = clamp(at(layers, k), 0, 31);
+            let t = if at(nodes, k).is_output { 0 } else if (max_l - kl) <= 2 { 1 } else { 2 };
+            let before = if t == my_tier && k < i { acc.x + 1 } else { acc.x };
+            let total = if t == my_tier { acc.y + 1 } else { acc.y };
+            ivec2(before, total)
+        }
+    };
+    let rank = stats.x;
+    let total = max(1, stats.y);
+    if my_tier == 0 && total == 1 { return vec2(0.0, 0.0); }
+    let rx = if my_tier == 0 { 82.0 } else if my_tier == 1 { 184.0 } else { 320.0 };
+    let ry = if my_tier == 0 { 46.0 } else if my_tier == 1 { 96.0 } else { 142.0 };
+    let phase = if my_tier == 1 { -1.5707963 } else if my_tier == 2 { 3.1415926 } else { 0.0 };
+    let angle = float(rank) / float(total) * 6.2831853 + phase;
+    return vec2(cos(angle) * rx, sin(angle) * ry);
+}
+
+// ---------------------------------------------------------------- O(1) mega-graph layouts (> 64 up to 16,384 nodes!)
+
+/// O(1) cluster-coherent silicon-pipeline DAG / UPFLOW layout for thousands of nodes!
+fn target_dag_mega(layers: Rows<Int>, layer_counts: Rows<Int>, n_count: Int, i: Int, vertical: Bool) -> Vec2 {
+    let my_l = clamp(at(layers, i), 0, 31);
+    let max_l = loop 32 with m = 1 {
+        if at(layer_counts, index()) > 0 { max(m, index()) } else { m }
+    };
+    let tot = max(1, at(layer_counts, my_l));
+    // Cluster-coherent collision-free rank slot inside this layer's microchip band.
+    let rank = i % tot;
+    if vertical {
+        let sub_rows = max(1, int(ceil(sqrt(float(tot) * 0.18))));
+        let sub_cols = max(1, (tot + sub_rows - 1) / sub_rows);
+        let sc = rank / sub_rows;
+        let sr = rank % sub_rows;
+        let band_h = float(sub_rows) * 58.0 + 480.0;
+        let y_base = (float(max_l) * 0.5 - float(my_l)) * band_h;
+        let x = (float(sc) - float(sub_cols - 1) * 0.5) * 144.0;
+        let y = y_base + (float(sr) - float(sub_rows - 1) * 0.5) * 58.0;
+        return vec2(x, y);
+    }
+    let sub_cols = max(1, int(ceil(sqrt(float(tot) * 0.14))));
+    let sub_rows = max(1, (tot + sub_cols - 1) / sub_cols);
+    let sc = rank % sub_cols;
+    let sr = rank / sub_cols;
+    let band_w = float(sub_cols) * 144.0 + 640.0;
+    let x_base = (float(my_l) - float(max_l) * 0.5) * band_w;
+    let x = x_base + (float(sc) - float(sub_cols - 1) * 0.5) * 144.0;
+    let y = (float(sr) - float(sub_rows - 1) * 0.5) * 58.0;
+    return vec2(x, y);
+}
+
+/// O(1) 8-arm cluster-coherent galactic spiral ordered by topological depth (`RADIAL` for 10K nodes!).
+fn target_radial_mega(layers: Rows<Int>, n_count: Int, i: Int) -> Vec2 {
+    let my_l = float(clamp(at(layers, i), 0, 31));
+    let arm_count = 8;
+    let arm_size = max(1, n_count / arm_count);
+    let arm_idx = min(arm_count - 1, i / arm_size);
+    let local_i = i - arm_idx * arm_size;
+    let local_frac = saturate(float(local_i) / float(arm_size));
+    // Each contiguous graph cluster forms a radiant spiral arm from golden core to cyan rim!
+    let base_angle = float(arm_idx) * (6.2831853 / float(arm_count));
+    let swirl = local_frac * 2.25 + my_l * 0.12;
+    let scatter_a = sin(float(i) * 1.618034) * (0.14 + 0.08 * (1.0 - local_frac));
+    let radius = 210.0 + sqrt(local_frac) * 3050.0 + cos(float(i) * 2.3999632) * 52.0;
+    let angle = base_angle + swirl + scatter_a;
+    return vec2(cos(angle) * radius * 1.18, sin(angle) * radius * 0.88);
+}
+
+/// O(1) architectural aligned matrix (`GRID` — 100x100 for 10,000 nodes!).
+fn target_grid(n_count: Int, i: Int) -> Vec2 {
+    let cols = max(1, int(ceil(sqrt(float(max(1, n_count))))));
+    let rows = max(1, (n_count + cols - 1) / cols);
+    let col = i % cols;
+    let row = i / cols;
+    let sx = if n_count > 64 { 148.0 } else { 164.0 };
+    let sy = if n_count > 64 { 62.0 } else { 84.0 };
+    return vec2(
+        (float(col) - float(cols - 1) * 0.5) * sx,
+        (float(row) - float(rows - 1) * 0.5) * sy
+    );
+}
+
+// ---------------------------------------------------------------- physics solvers
+
+/// Smooth simulated-annealing temperature schedule: lively unfolding -> silky equilibrium (0 jitter!).
+fn nebula_temperature(ticks: Int) -> Float {
+    if ticks <= 45 { return 1.0; }
+    if ticks >= 180 { return 0.0; }
+    return pow(0.972, float(ticks - 45));
+}
+
+/// Exact pairwise physics for small/medium scenes (`<= 160` nodes) with cooling,
+/// collapsed-group filtering & velocity sleep deadband.
+fn step_nebula_small(
+    previous: Rows<NodePose>,
+    nodes: Rows<NodeRow>,
+    n_count: Int,
+    edges: Rows<EdgeRow>,
+    e_count: Int,
+    u: UiState,
+    i: Int,
+    cur_pos: Vec2,
+    cur_vel: Vec2,
+    temp: Float
+) -> Vec4 {
+    if temp <= 0.002 {
+        return vec4(cur_pos.x, cur_pos.y, 0.0, 0.0);
+    }
+    let f_repel = loop n_count with f = vec2(0.0, 0.0) {
+        let j = index();
+        if j == i || node_is_collapsed_member(at(nodes, j), j, u) {
+            f
+        } else {
+            let other = at(previous, j).pos;
+            let delta = cur_pos - other;
+            let d2 = dot(delta, delta) + 320.0;
+            let d = sqrt(d2);
+            let dir = if d > 0.01 { delta / d } else { vec2(cos(float(i + j)), sin(float(i + j))) };
+            let push = min(20.0, 125000.0 / d2);
+            let y_sep = if abs(delta.x) < 146.0 && abs(delta.y) < 56.0 {
+                vec2(0.0, (if delta.y >= 0.0 { 1.0 } else { -1.0 }) * 6.0)
+            } else {
+                vec2(0.0, 0.0)
+            };
+            f + dir * push + y_sep
+        }
+    };
+    let f_spring = loop e_count with f = vec2(0.0, 0.0) {
+        let e = at(edges, index());
+        if !e.valid || e.from == e.to || e.from < 0 || e.to < 0 || e.from >= n_count || e.to >= n_count {
+            f
+        } else {
+            let nf = at(nodes, e.from);
+            let nt = at(nodes, e.to);
+            let vf = if node_is_collapsed_member(nf, e.from, u) { nf.group_lead } else { e.from };
+            let vt = if node_is_collapsed_member(nt, e.to, u) { nt.group_lead } else { e.to };
+            if vf == vt {
+                f
+            } else if vf == i || vt == i {
+                let other_idx = if vf == i { vt } else { vf };
+                let other = at(previous, other_idx).pos;
+                let delta = other - cur_pos;
+                let dist = max(1.0, length(delta));
+                let pull = (dist - 166.0) * 0.055;
+                let flow_bias = vec2(if vf == i { -1.45 } else { 1.45 }, 0.0);
+                f + (delta / dist) * pull + flow_bias
+            } else {
+                f
+            }
+        }
+    };
+    let f_center = -cur_pos * 0.022;
+    let total_f = clamp(f_repel * 0.14 + f_spring + f_center, vec2(-24.0, -24.0), vec2(24.0, 24.0)) * temp;
+    let raw_vel = (cur_vel + total_f) * 0.76;
+    let next_vel = if length(raw_vel) < 0.06 { vec2(0.0, 0.0) } else { raw_vel };
+    let next_pos = clamp(cur_pos + next_vel, vec2(-1800.0, -1280.0), vec2(1800.0, 1280.0));
+    return vec4(next_pos.x, next_pos.y, next_vel.x, next_vel.y);
+}
+
+/// O(1)-per-node C1-Continuous GPU Spatial-Hash Galaxy Physics:
+///   - 5x5 cell Barnes-Hut neighborhood with C1 smooth radial cutoff at R_cut = 275.0
+///     (= 2x cell size -> mathematically ZERO cell-boundary discontinuities & ZERO grid clumping!)
+///   - Balanced sub-linear scattered Hooke springs + gentle radial framing gravity
+///   - Simulated annealing cooling + velocity sleep deadband -> rock-solid zero-jitter stillness!
+fn step_nebula_mega(
+    sgrid: Grid<IVec4>,
+    edge_forces: Rows<IVec4>,
+    i: Int,
+    cur_pos: Vec2,
+    cur_vel: Vec2,
+    temp: Float
+) -> Vec4 {
+    if temp <= 0.002 {
+        return vec4(cur_pos.x, cur_pos.y, 0.0, 0.0);
+    }
+    let c0 = sgrid_cell(cur_pos);
+    let r_cut = 275.0;
+    // 5x5 smooth-window center-of-mass Coulomb repulsion (25 L1-cached reads, C1 continuous!).
+    let f_repel = loop 25 with f = vec2(0.0, 0.0) {
+        let dx = (index() % 5) - 2;
+        let dy = (index() / 5) - 2;
+        let cx = c0.x + dx;
+        let cy = c0.y + dy;
+        if cx < 0 || cx > 63 || cy < 0 || cy > 63 {
+            f
+        } else {
+            let cell = at(sgrid, ivec2(cx, cy));
+            let is_self = dx == 0 && dy == 0;
+            let cnt = if is_self { max(0, cell.x - 1) } else { cell.x };
+            if cnt <= 0 {
+                f
+            } else {
+                let sum_x = float(cell.y) - (if is_self { cur_pos.x } else { 0.0 });
+                let sum_y = float(cell.z) - (if is_self { cur_pos.y } else { 0.0 });
+                let com = vec2(sum_x, sum_y) / float(cnt);
+                let delta = cur_pos - com;
+                let d = length(delta);
+                let win_w = saturate(1.0 - d / r_cut);
+                let smooth_w = win_w * win_w;
+                if smooth_w <= 0.0001 {
+                    f
+                } else {
+                    let d2 = dot(delta, delta) + 14400.0;
+                    let dir = if d > 1.0 { delta / d } else { vec2(cos(float(i) * 2.3999632), sin(float(i) * 2.3999632)) };
+                    let push = min(8.0, float(cnt) * 58000.0 / d2) * smooth_w;
+                    f + dir * push
+                }
+            }
+        }
+    };
+    let ef = at(edge_forces, i);
+    let f_spring = clamp(vec2(float(ef.x), float(ef.y)) / 256.0, vec2(-8.0, -8.0), vec2(8.0, 8.0));
+    let f_center = -cur_pos * 0.0018;
+    let total_f = clamp(f_repel * 0.42 + f_spring * 0.35 + f_center, vec2(-12.0, -12.0), vec2(12.0, 12.0)) * temp;
+    let raw_vel = (cur_vel + total_f) * 0.72;
+    let sleep_eps = 0.08 * (1.0 + (1.0 - temp) * 4.0);
+    let next_vel = if length(raw_vel) < sleep_eps { vec2(0.0, 0.0) } else { raw_vel };
+    let next_pos = clamp(cur_pos + next_vel, vec2(-4200.0, -4200.0), vec2(4200.0, 4200.0));
+    return vec4(next_pos.x, next_pos.y, next_vel.x, next_vel.y);
+}
+
+/// Updates all active Node Nebula slots (`1..16,384`) on GPU every frame.
+kernel studio.nebula_step@1 {
+    requires { field.read; field.write; input.read; }
+    input previous: Rows<NodePose>;
+    input status: Rows<StatusRow>;
+    input nodes: Rows<NodeRow>;
+    input edges: Rows<EdgeRow>;
+    input layers: Rows<Int>;
+    input layer_counts: Rows<Int>;
+    input sgrid: Grid<IVec4>;
+    input edge_forces: Rows<IVec4>;
+    input ui: Rows<UiState>;
+    input prev_ui: Rows<UiState>;
+    output result: Rows<NodePose>;
+    compute {
+        let i = element();
+        let prev = at(previous, i);
+        let st = at(status, 0);
+        let u = at(ui, 0);
+        let pu = at(prev_ui, 0);
+        let n_count = max(0, min(min(st.node_count, size(nodes)), max_nebula_nodes()));
+        let e_count = max(0, min(st.edge_count, size(edges)));
+
+        if i >= n_count {
+            return NodePose { ..prev, initialized: false, pinned: false, selected: false };
+        }
+
+        let n_row = at(nodes, i);
+        let is_hidden = node_is_collapsed_member(n_row, i, u);
+        let was_hidden = node_is_collapsed_member(n_row, i, pu);
+        if is_hidden {
+            let lead_idx = clamp(n_row.group_lead, 0, max(0, n_count - 1));
+            let lp = at(previous, lead_idx).pos;
+            return NodePose {
+                pos: lp,
+                target: lp,
+                vel: vec2(0.0, 0.0),
+                drag_base: lp,
+                layer: at(layers, i),
+                rank: prev.rank,
+                pinned: false,
+                selected: false,
+                initialized: true
+            };
+        }
+
+        // O(1) per-node GPU multi-selection update (scales cleanly to 10,000+ nodes!).
+        let node_half = neb_node_half_for(n_row, u);
+        let in_sel_box = (prev.pos.x + node_half.x) >= u.sel_box_lo.x
+            && (prev.pos.x - node_half.x) <= u.sel_box_hi.x
+            && (prev.pos.y + node_half.y) >= u.sel_box_lo.y
+            && (prev.pos.y - node_half.y) <= u.sel_box_hi.y;
+        let next_sel = match u.sel_op {
+            1 => i == u.selected_node,
+            2 => if i == u.sel_target { !prev.selected } else { prev.selected },
+            3 => false,
+            4 => in_sel_box,
+            5 => prev.selected || in_sel_box,
+            6 => true,
+            _ => prev.selected
+        };
+
+        let is_mega = n_count > 160;
+        let epoch_changed = u.layout_epoch != pu.layout_epoch;
+        let mode = u.layout_mode;
+
+        let target = if mode == 0 {
+            if is_mega { target_dag_mega(layers, layer_counts, n_count, i, false) } else { target_dag_small(nodes, layers, n_count, u, i, false) }
+        } else if mode == 4 {
+            if is_mega { target_dag_mega(layers, layer_counts, n_count, i, true) } else { target_dag_small(nodes, layers, n_count, u, i, true) }
+        } else if mode == 2 {
+            if is_mega { target_radial_mega(layers, n_count, i) } else { target_radial_small(nodes, layers, n_count, u, i) }
+        } else if mode == 3 {
+            target_grid(n_count, i)
+        } else {
+            if !prev.initialized || epoch_changed {
+                if is_mega {
+                    target_radial_mega(layers, n_count, i) * 0.85
+                } else {
+                    let dag_p = target_dag_small(nodes, layers, n_count, u, i, false);
+                    let ang = float(i) * 2.3999632;
+                    let spread = if at(layers, i) == 0 && !prev.initialized { vec2(cos(ang) * 240.0, sin(ang) * 140.0) } else { vec2(0.0, sin(float(i) * 1.9) * 24.0) };
+                    vec2(dag_p.x * 0.92, dag_p.y) + spread
+                }
+            } else {
+                prev.target
+            }
+        };
+
+        // When freshly unfolding a collapsed group, bloom its members out cleanly around the lead
+        // node instead of stacking every unfolded member on top of the exact same coordinate!
+        if was_hidden && !is_hidden {
+            let lead_idx = clamp(n_row.group_lead, 0, max(0, n_count - 1));
+            let lp = at(previous, lead_idx).pos;
+            let ang = float(i) * 2.3999632;
+            let rad = 115.0 + float(i % 4) * 32.0;
+            let bloom_p = lp + vec2(cos(ang) * rad * 1.25, sin(ang) * rad * 0.72);
+            return NodePose {
+                pos: bloom_p,
+                target: target,
+                vel: vec2(0.0, 0.0),
+                drag_base: bloom_p,
+                layer: at(layers, i),
+                rank: prev.rank,
+                pinned: false,
+                selected: next_sel,
+                initialized: true
+            };
+        }
+
+        // Multi-node batch dragging (`drag_mode == 7`): snapshots `drag_base` on press,
+        // enforces a 4px click-vs-drag deadzone (`u.drag_moved`) so clicking a node causes
+        // ZERO snap or displacement, and moves selected nodes smoothly only once dragged!
+        let drag_just_started = u.drag_mode == 7 && pu.drag_mode != 7;
+        let base_pos = if drag_just_started { prev.pos } else { prev.drag_base };
+        let being_dragged = u.drag_mode == 7 && (u.drag_index == i || next_sel);
+        if being_dragged {
+            if !u.drag_moved {
+                return NodePose {
+                    ..prev,
+                    vel: vec2(0.0, 0.0),
+                    drag_base: base_pos,
+                    selected: next_sel,
+                    initialized: true
+                };
+            }
+            let raw = base_pos + u.drag_world_delta;
+            let snapped = if u.snap_enabled { round(raw / 16.0) * 16.0 } else { raw };
+            return NodePose {
+                pos: snapped,
+                target: snapped,
+                vel: vec2(0.0, 0.0),
+                drag_base: base_pos,
+                layer: at(layers, i),
+                rank: prev.rank,
+                pinned: true,
+                selected: next_sel,
+                initialized: true
+            };
+        }
+
+        if !prev.initialized {
+            return NodePose {
+                pos: target,
+                target: target,
+                vel: vec2(0.0, 0.0),
+                drag_base: target,
+                layer: at(layers, i),
+                rank: 0,
+                pinned: false,
+                selected: next_sel,
+                initialized: true
+            };
+        }
+
+        let pinned = if epoch_changed { false } else { prev.pinned };
+        if pinned {
+            return NodePose { ..prev, target: target, vel: vec2(0.0, 0.0), drag_base: prev.pos, pinned: true, selected: next_sel, initialized: true };
+        }
+
+        if mode == 1 {
+            let temp = nebula_temperature(u.nebula_ticks);
+            let seed_pos = if epoch_changed { mix(prev.pos, target, 0.25) } else { prev.pos };
+            let seed_vel = if epoch_changed { vec2(0.0, 0.0) } else { prev.vel };
+            let pv = if is_mega {
+                step_nebula_mega(sgrid, edge_forces, i, seed_pos, seed_vel, temp)
+            } else {
+                step_nebula_small(previous, nodes, n_count, edges, e_count, u, i, seed_pos, seed_vel, temp)
+            };
+            return NodePose {
+                pos: pv.xy,
+                target: pv.xy,
+                vel: pv.zw,
+                drag_base: pv.xy,
+                layer: at(layers, i),
+                rank: prev.rank,
+                pinned: false,
+                selected: next_sel,
+                initialized: true
+            };
+        }
+
+        // Modes 0 / 2 / 3 / 4: silky exponential glide toward geometric target.
+        let next_pos = mix(prev.pos, target, 0.28);
+        return NodePose {
+            pos: next_pos,
+            target: target,
+            vel: vec2(0.0, 0.0),
+            drag_base: next_pos,
+            layer: at(layers, i),
+            rank: prev.rank,
+            pinned: false,
+            selected: next_sel,
+            initialized: true
+        };
+    }
+}

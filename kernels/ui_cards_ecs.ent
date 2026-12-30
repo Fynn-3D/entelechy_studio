@@ -1,0 +1,312 @@
+// Studio Dynamic Card & List Layout Emitter (`domain = 64` -> 100% JIT-resident, 0.00 ms GPU wait!).
+// Built on `ui_ecs.entpkg` (`UiCard`, `UiWorkspace`, `uc_*`) using Pane A / Pane B tab mutual exclusivity:
+//   Pane B (`0..31`): `PARAMS` (0..31) OR `INSPECT` params (0..19) + input ports (20..31)
+//   Pane A (`32..63`): `NODES` outliner (32..63) OR `+ Add Node` chips (32..37) + kernel rows (38..63)
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+use "color_wheel.ent";
+use "workbench.ent";
+
+/// Finds the sample kernel index for the `target_slot`-th distinct non-empty category (`1..5`, `-1` if none).
+fn uc_distinct_cat_kernel_idx(kernels: Rows<KernelRow>, k_count: Int, target_slot: Int) -> Int {
+    if target_slot <= 0 || k_count <= 0 { return -1; }
+    let lim = min(k_count, 256);
+    let found = loop lim with slots = ivec4(-1, -1, -1, -1) {
+        let ki = index();
+        let kr = at(kernels, ki);
+        if !kr.valid || kr.category[0] == 0 {
+            slots
+        } else {
+            let dup0 = slots.x >= 0 && cat12_eq(at(kernels, slots.x).category, kr.category);
+            let dup1 = slots.y >= 0 && cat12_eq(at(kernels, slots.y).category, kr.category);
+            let dup2 = slots.z >= 0 && cat12_eq(at(kernels, slots.z).category, kr.category);
+            let dup3 = slots.w >= 0 && cat12_eq(at(kernels, slots.w).category, kr.category);
+            if dup0 || dup1 || dup2 || dup3 {
+                slots
+            } else if slots.x < 0 {
+                ivec4(ki, slots.y, slots.z, slots.w)
+            } else if slots.y < 0 {
+                ivec4(slots.x, ki, slots.z, slots.w)
+            } else if slots.z < 0 {
+                ivec4(slots.x, slots.y, ki, slots.w)
+            } else if slots.w < 0 {
+                ivec4(slots.x, slots.y, slots.z, ki)
+            } else {
+                slots
+            }
+        }
+    };
+    let s4 = if found.w >= 0 {
+        loop lim with fifth = -1 {
+            if fifth >= 0 {
+                fifth
+            } else {
+                let ki = index();
+                let kr = at(kernels, ki);
+                if kr.valid && kr.category[0] != 0
+                    && !cat12_eq(at(kernels, found.x).category, kr.category)
+                    && !cat12_eq(at(kernels, found.y).category, kr.category)
+                    && !cat12_eq(at(kernels, found.z).category, kr.category)
+                    && !cat12_eq(at(kernels, found.w).category, kr.category)
+                { ki } else { -1 }
+            }
+        }
+    } else { -1 };
+    return match target_slot { 1 => found.x, 2 => found.y, 3 => found.z, 4 => found.w, _ => s4 };
+}
+
+/// Parallel ECS Card & List Layout Emitter (`domain = 64`, JIT-resident, 0.00 ms GPU sync).
+kernel studio.ui_cards_emit@1 {
+    requires { field.read; field.write; input.read; }
+    input ui: Rows<UiState>;
+    input status: Rows<StatusRow>;
+    input params: Rows<ParamRow>;
+    input nodes: Rows<NodeRow>;
+    input ports: Rows<PortRow>;
+    input kernels: Rows<KernelRow>;
+    input nparams: Rows<NodeParamRow>;
+    output result: Rows<UiCard>;
+    compute {
+        let id = element();
+        let raw_u = at(ui, 0);
+        let st = at(status, 0);
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let k = ui_scale(s);
+
+        let p_count = max(0, min(st.param_count, size(params)));
+        let n_count = max(0, min(min(st.node_count, size(nodes)), max_nebula_nodes()));
+        let port_count = max(0, min(min(st.port_count, size(ports)), max_nebula_ports()));
+        let k_count = max(0, min(st.kernel_count, size(kernels)));
+        let np_count = max(0, min(st.node_param_count, size(nparams)));
+
+        let auto_galaxy = n_count > 256 && raw_u.layout_epoch == 0 && raw_u.cam_zoom > 0.50;
+        let u = UiState {
+            ..raw_u,
+            drawer_extent: if auto_galaxy && raw_u.drawer_extent < 1.0 { floor(win.x) } else { raw_u.drawer_extent },
+            split_collapsed: if auto_galaxy && p_count == 0 { 2 } else { raw_u.split_collapsed }
+        };
+        if u.drawer_collapsed { return uc_empty_card(); }
+
+        let ws = studio_workspace(win, s, u);
+        let neb_canvas = ws.pane_a_content;
+        let pa_area = ws.pane_a_area;
+        let pb_area = ws.pane_b_area;
+        let pa_vis = u.split_collapsed != 1;
+        let pb_vis = u.split_collapsed != 2;
+
+        // ---- Pane B (`0..31`): mutually exclusive `PARAMS` (0..31) OR `INSPECT` (params 0..19 + ports 20..31)
+        if id < 32 {
+            if !pb_vis { return uc_empty_card(); }
+
+            if u.pane_b_tab == 0 {
+                if p_count <= 0 { return uc_empty_card(); }
+                let lim = min(p_count, 128);
+                let single_c = count_scene_color_params(params, lim) == 1;
+                let tot_h = total_params_height(params, lim, u, s);
+                let max_s = max(0.0, tot_h - rect_size(pb_area).y);
+                let scr = clamp(u.pane_b_scroll, 0.0, max_s);
+                let start_y = pb_area.lo.y - scr;
+                let vis_lo_y = pb_area.lo.y - 210.0 * k;
+                let res = loop lim with acc = vec4(start_y, 0.0, -1.0, 0.0) {
+                    if acc.z >= 0.0 {
+                        acc
+                    } else {
+                        let pi = index();
+                        let p = at(params, pi);
+                        if !p.valid {
+                            acc
+                        } else {
+                            let ch = param_card_h(p, pi, single_c, u, s);
+                            let y0 = acc.x;
+                            let y1 = y0 + ch;
+                            let in_win = y1 >= vis_lo_y || lim <= 32;
+                            if in_win && int(acc.y) == id {
+                                vec4(y0, y1, float(pi), ch)
+                            } else {
+                                vec4(y1 + 6.0 * k, acc.y + (if in_win { 1.0 } else { 0.0 }), -1.0, 0.0)
+                            }
+                        }
+                    }
+                };
+                if res.z < 0.0 {
+                    return if id == 0 { UiCard { ..uc_empty_card(), pane: 1, total_h: tot_h } } else { uc_empty_card() };
+                }
+                let pi = int(res.z);
+                let p = at(params, pi);
+                let is_col = is_color_param_row(p);
+                let is_open = is_col && cw_is_open(u, 1, pi, single_c);
+                let flags = (if is_col { 1 } else { 0 })
+                    + (if is_open { 2 } else { 0 })
+                    + (if single_c { 4 } else { 0 })
+                    + (if p.kind == 5 { 8 } else { 0 });
+                let on_scr = res.y >= pb_area.lo.y - 4.0 * k && res.x <= pb_area.hi.y + 4.0 * k;
+                return UiCard {
+                    valid: true, visible: on_scr,
+                    rect: vec4(pb_area.lo.x, res.x, pb_area.hi.x, res.y),
+                    aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(pb_area),
+                    pane: 1, action: 52, aux_action: 0,
+                    target_idx: pi, aux_idx: -1, flags: flags, total_h: tot_h
+                };
+            }
+
+            // `INSPECT` tab (`pane_b_tab == 1`)
+            if u.selected_node < 0 || u.selected_node >= n_count { return uc_empty_card(); }
+            let sel = u.selected_node;
+            let n = at(nodes, sel);
+            let lim = min(np_count, 256);
+            let single_c = count_node_color_params_of(nparams, lim, sel) == 1;
+            let np_tot_h = total_node_params_height(nparams, lim, sel, u, s);
+            let ex_y = inspect_thumb_extra_h(n, u, s);
+            let insp_tot_h = 132.0 * k + ex_y + np_tot_h + 12.0 * 26.0 * k;
+            let scr = clamp(u.inspect_scroll, 0.0, max(0.0, insp_tot_h - rect_size(pb_area).y));
+            let clip_r = Rect { lo: vec2(pb_area.lo.x, pb_area.lo.y + 118.0 * k), hi: pb_area.hi };
+
+            if id < 20 {
+                let start_y = pb_area.lo.y + 122.0 * k + ex_y - scr;
+                let res = loop lim with acc = vec4(start_y, 0.0, -1.0, 0.0) {
+                    if acc.z >= 0.0 {
+                        acc
+                    } else {
+                        let npi = index();
+                        let np = at(nparams, npi);
+                        if !np.valid || np.node != sel {
+                            acc
+                        } else {
+                            let ch = node_param_card_height(np, npi, single_c, u, s);
+                            let y0 = acc.x;
+                            let y1 = y0 + ch;
+                            if int(acc.y) == id {
+                                vec4(y0, y1, float(npi), ch)
+                            } else {
+                                vec4(y1 + 5.0 * k, acc.y + 1.0, -1.0, 0.0)
+                            }
+                        }
+                    }
+                };
+                if res.z < 0.0 {
+                    return if id == 0 {
+                        UiCard { ..uc_empty_card(), pane: 2, flags: if single_c { 4 } else { 0 }, total_h: insp_tot_h }
+                    } else {
+                        uc_empty_card()
+                    };
+                }
+                let npi = int(res.z);
+                let np = at(nparams, npi);
+                let is_col = is_color_node_param_row(np);
+                let is_open = is_col && cw_is_open(u, 2, npi, single_c);
+                let flags = (if is_col { 1 } else { 0 })
+                    + (if is_open { 2 } else { 0 })
+                    + (if single_c { 4 } else { 0 })
+                    + (if np.kind == 5 { 8 } else { 0 });
+                let on_scr = res.y >= clip_r.lo.y - 4.0 * k && res.x <= clip_r.hi.y + 4.0 * k;
+                return UiCard {
+                    valid: true, visible: on_scr,
+                    rect: vec4(pb_area.lo.x, res.x, pb_area.hi.x, res.y),
+                    aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(clip_r),
+                    pane: 2, action: 58, aux_action: 0,
+                    target_idx: npi, aux_idx: -1, flags: flags, total_h: insp_tot_h
+                };
+            }
+
+            let ri = id - 20;
+            if n.first_port < 0 || n.port_span <= 0 { return uc_empty_card(); }
+            let p_start = n.first_port;
+            let p_span = min(n.port_span, max(0, port_count - p_start));
+            let pidx = if p_span > 0 {
+                let f = loop p_span with acc = ivec2(0, -1) {
+                    if acc.y >= 0 {
+                        acc
+                    } else {
+                        let pi = p_start + index();
+                        let p = at(ports, pi);
+                        if p.valid && !p.is_output && p.node == sel {
+                            if acc.x == ri { ivec2(acc.x + 1, pi) } else { ivec2(acc.x + 1, -1) }
+                        } else {
+                            acc
+                        }
+                    }
+                };
+                f.y
+            } else {
+                -1
+            };
+            if pidx < 0 { return uc_empty_card(); }
+            let rr = inspect_port_row_rect_scrolled(pb_area, ex_y, np_tot_h, scr, s, ri);
+            let on_scr = rr.lo.y >= clip_r.lo.y && rr.hi.y <= clip_r.hi.y;
+            let wired = at(ports, pidx).wired_from >= 0;
+            return UiCard {
+                valid: true, visible: on_scr,
+                rect: uc_r2v(rr),
+                aux_rect: if wired { uc_r2v(inspect_port_unwire_rect(rr, s)) } else { vec4(0.0, 0.0, 0.0, 0.0) },
+                clip: uc_r2v(clip_r),
+                pane: 3, action: 0, aux_action: if wired { 56 } else { 0 },
+                target_idx: pidx, aux_idx: ri, flags: if wired { 1 } else { 0 }, total_h: np_tot_h
+            };
+        }
+
+        // ---- Pane A (`32..63`): mutually exclusive `NODES` Outliner (32..63) OR `+ Add Node` (32..37 + 38..63)
+        if !pa_vis { return uc_empty_card(); }
+
+        if u.pane_a_tab == 1 {
+            if n_count <= 0 { return uc_empty_card(); }
+            let slot = id - 32;
+            let pitch = node_list_pitch(s);
+            let tot_h = float(n_count) * pitch;
+            let scr = clamp(u.pane_a_scroll, 0.0, max(0.0, tot_h - rect_size(pa_area).y));
+            let first_row = max(0, int(floor(scr / max(1.0, pitch))) - 1);
+            let row_i = first_row + slot;
+            if row_i >= n_count || !at(nodes, row_i).valid {
+                return if slot == 0 { UiCard { ..uc_empty_card(), pane: 4, total_h: tot_h } } else { uc_empty_card() };
+            }
+            let card = node_list_card_rect(pa_area, s, row_i, scr);
+            let on_scr = card.hi.y >= pa_area.lo.y - 4.0 * k && card.lo.y <= pa_area.hi.y + 4.0 * k;
+            return UiCard {
+                valid: true, visible: on_scr,
+                rect: uc_r2v(card), aux_rect: uc_r2v(node_list_eye_rect(card, s)), clip: uc_r2v(pa_area),
+                pane: 4, action: 45, aux_action: 59,
+                target_idx: row_i, aux_idx: slot, flags: 0, total_h: tot_h
+            };
+        }
+
+        if !u.add_menu_open { return uc_empty_card(); }
+        let menu = add_menu_rect(neb_canvas, s);
+        if id < 38 {
+            let ci = id - 32;
+            let cr = add_menu_cat_rect(menu, s, ci);
+            let k_sample = if ci == 0 { 0 } else { uc_distinct_cat_kernel_idx(kernels, k_count, ci) };
+            let ok = ci == 0 || k_sample >= 0;
+            return UiCard {
+                valid: ok, visible: ok,
+                rect: uc_r2v(cr), aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(menu),
+                pane: 5, action: 47, aux_action: 0,
+                target_idx: ci, aux_idx: k_sample, flags: if u.add_cat == ci { 1 } else { 0 }, total_h: 0.0
+            };
+        }
+
+        if k_count <= 0 { return uc_empty_card(); }
+        let slot = id - 38;
+        let list = add_menu_list_rect(menu, s);
+        let match_cnt = count_matching_kernels(kernels, k_count, u);
+        let pitch = add_menu_row_pitch(s);
+        let tot_h = float(match_cnt) * pitch;
+        let scr = clamp(u.add_scroll, 0.0, max(0.0, tot_h - rect_size(list).y));
+        let first_row = max(0, int(floor(scr / max(1.0, pitch))));
+        let row_i = first_row + slot;
+        if row_i >= match_cnt {
+            return if slot == 0 { UiCard { ..uc_empty_card(), pane: 6, aux_idx: match_cnt, total_h: tot_h } } else { uc_empty_card() };
+        }
+        let real_k = nth_matching_kernel(kernels, k_count, u, row_i);
+        if real_k < 0 { return uc_empty_card(); }
+        let rr = add_menu_row_rect(list, s, row_i, scr);
+        let on_scr = rr.hi.y >= list.lo.y - 2.0 * k && rr.lo.y <= list.hi.y + 2.0 * k;
+        return UiCard {
+            valid: true, visible: on_scr,
+            rect: uc_r2v(rr), aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(list),
+            pane: 6, action: 40, aux_action: 0,
+            target_idx: real_k, aux_idx: match_cnt, flags: 0, total_h: tot_h
+        };
+    }
+}

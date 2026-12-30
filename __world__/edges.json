@@ -1,0 +1,65 @@
+[
+  {
+    "index": 0,
+    "valid": true,
+    "from": 0,
+    "to": 0,
+    "previous": true,
+    "from_port": "result",
+    "to_port": "previous"
+  },
+  {
+    "index": 1,
+    "valid": true,
+    "from": 1,
+    "to": 1,
+    "previous": true,
+    "from_port": "result",
+    "to_port": "previous"
+  },
+  {
+    "index": 2,
+    "valid": true,
+    "from": 0,
+    "to": 2,
+    "previous": false,
+    "from_port": "result",
+    "to_port": "cam"
+  },
+  {
+    "index": 3,
+    "valid": true,
+    "from": 1,
+    "to": 2,
+    "previous": false,
+    "from_port": "result",
+    "to_port": "bodies"
+  },
+  {
+    "index": 4,
+    "valid": true,
+    "from": 2,
+    "to": 3,
+    "previous": false,
+    "from_port": "result",
+    "to_port": "gbuf"
+  },
+  {
+    "index": 5,
+    "valid": true,
+    "from": 3,
+    "to": 4,
+    "previous": false,
+    "from_port": "result",
+    "to_port": "hdr"
+  },
+  {
+    "index": 6,
+    "valid": true,
+    "from": 4,
+    "to": 5,
+    "previous": false,
+    "from_port": "result",
+    "to_port": "bloom"
+  }
+]

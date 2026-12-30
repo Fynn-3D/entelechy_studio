@@ -1,0 +1,472 @@
+// Pure-Kernel Creation Protocol JSON command generator (`domain = 640`).
+// Emits standard JSON protocol lines for:
+//   1/2/3 = scene param (Float / Int / Bool), 4 = pause, 5 = reset all,
+//   6 = reset node, 7 = compose delete node, 8 = compose wire port,
+//   9 = compose unwire port, 10 = non-destructive live preview node toggle,
+//   11 = compose smart add node (auto-wires up to 6 inputs + emits `@domain`!),
+//   12 = atomic undo, 13 = atomic redo,
+//   14 = compose node-local scalar/bool param edit,
+//   15 = compose node-local Vec3 RGB color edit!
+use "text.entpkg";
+use "types.ent";
+
+fn str_len16(s: [Int; 16]) -> Int {
+    return loop 16 with acc = 0 {
+        let ch = s[index()];
+        if ch != 0 && acc == index() { acc + 1 } else { acc }
+    };
+}
+
+fn str_len20(s: [Int; 20]) -> Int {
+    return loop 20 with acc = 0 {
+        let ch = s[index()];
+        if ch != 0 && acc == index() { acc + 1 } else { acc }
+    };
+}
+
+fn str_len24(s: [Int; 24]) -> Int {
+    return loop 24 with acc = 0 {
+        let ch = s[index()];
+        if ch != 0 && acc == index() { acc + 1 } else { acc }
+    };
+}
+
+fn str_len32(s: [Int; 32]) -> Int {
+    return loop 32 with acc = 0 {
+        let ch = s[index()];
+        if ch != 0 && acc == index() { acc + 1 } else { acc }
+    };
+}
+
+/// Character at offset `k` within `<in_name> <- <src_node>.<out_name>; `
+fn wire_clause_char(in_name: [Int; 16], src_node: [Int; 20], out_name: [Int; 16], k: Int) -> Int {
+    let l_in = str_len16(in_name);
+    let l_sn = str_len20(src_node);
+    let l_on = str_len16(out_name);
+    if k < l_in { return in_name[clamp(k, 0, 15)]; }
+    let k1 = k - l_in;
+    if k1 == 0 { return 32; } // ' '
+    if k1 == 1 { return 60; } // '<'
+    if k1 == 2 { return 45; } // '-'
+    if k1 == 3 { return 32; } // ' '
+    let k2 = k1 - 4;
+    if k2 < l_sn { return src_node[clamp(k2, 0, 19)]; }
+    let k3 = k2 - l_sn;
+    if k3 == 0 { return 46; } // '.'
+    let k4 = k3 - 1;
+    if k4 < l_on { return out_name[clamp(k4, 0, 15)]; }
+    let k5 = k4 - l_on;
+    return if k5 == 0 { 59 } else { 32 }; // "; "
+}
+
+/// Character at offset `k` within `domain = <expr>; ` (length = 9 + len(expr) + 2).
+fn domain_clause_char(expr: [Int; 32], k: Int) -> Int {
+    let pre = [100, 111, 109, 97, 105, 110, 32, 61, 32]; // "domain = "
+    if k < 9 { return pre[clamp(k, 0, 8)]; }
+    let l_e = str_len32(expr);
+    let k1 = k - 9;
+    if k1 < l_e { return expr[clamp(k1, 0, 31)]; }
+    let k2 = k1 - l_e;
+    return if k2 == 0 { 59 } else { 32 }; // "; "
+}
+
+/// Character at offset `k` within `vec3(r, g, b)` (2 decimals each).
+fn vec3_lit_len(v: Vec3) -> Int {
+    return 5 + number_width(v.x, 2) + 2 + number_width(v.y, 2) + 2 + number_width(v.z, 2) + 1;
+}
+
+fn vec3_lit_char(v: Vec3, k: Int) -> Int {
+    let pre = [118, 101, 99, 51, 40]; // "vec3("
+    if k < 5 { return pre[clamp(k, 0, 4)]; }
+    let k1 = k - 5;
+    let wx = number_width(v.x, 2);
+    if k1 < wx { return number_code(v.x, 2, k1); }
+    let k2 = k1 - wx;
+    if k2 == 0 { return 44; } // ','
+    if k2 == 1 { return 32; } // ' '
+    let k3 = k2 - 2;
+    let wy = number_width(v.y, 2);
+    if k3 < wy { return number_code(v.y, 2, k3); }
+    let k4 = k3 - wy;
+    if k4 == 0 { return 44; } // ','
+    if k4 == 1 { return 32; } // ' '
+    let k5 = k4 - 2;
+    let wz = number_width(v.z, 2);
+    if k5 < wz { return number_code(v.z, 2, k5); }
+    return 41; // ')'
+}
+
+/// Character at offset `k` within `vec4(r, g, b, a)` (2 decimals each).
+fn vec4_lit_len(v: Vec4) -> Int {
+    return 5 + number_width(v.x, 2) + 2 + number_width(v.y, 2) + 2 + number_width(v.z, 2) + 2 + number_width(v.w, 2) + 1;
+}
+
+fn vec4_lit_char(v: Vec4, k: Int) -> Int {
+    let pre = [118, 101, 99, 52, 40]; // "vec4("
+    if k < 5 { return pre[clamp(k, 0, 4)]; }
+    let k1 = k - 5;
+    let wx = number_width(v.x, 2);
+    if k1 < wx { return number_code(v.x, 2, k1); }
+    let k2 = k1 - wx;
+    if k2 == 0 { return 44; } // ','
+    if k2 == 1 { return 32; } // ' '
+    let k3 = k2 - 2;
+    let wy = number_width(v.y, 2);
+    if k3 < wy { return number_code(v.y, 2, k3); }
+    let k4 = k3 - wy;
+    if k4 == 0 { return 44; } // ','
+    if k4 == 1 { return 32; } // ' '
+    let k5 = k4 - 2;
+    let wz = number_width(v.z, 2);
+    if k5 < wz { return number_code(v.z, 2, k5); }
+    let k6 = k5 - wz;
+    if k6 == 0 { return 44; } // ','
+    if k6 == 1 { return 32; } // ' '
+    let k7 = k6 - 2;
+    let ww = number_width(v.w, 2);
+    if k7 < ww { return number_code(v.w, 2, k7); }
+    return 41; // ')'
+}
+
+/// Character at offset `k` within JSON array `[r,g,b]` or `[r,g,b,a]` (2 decimals each).
+fn json_vec_len(v: Vec4, is_rgba: Bool) -> Int {
+    let base = 1 + number_width(v.x, 2) + 1 + number_width(v.y, 2) + 1 + number_width(v.z, 2);
+    return if is_rgba { base + 1 + number_width(v.w, 2) + 1 } else { base + 1 };
+}
+
+fn json_vec_char(v: Vec4, is_rgba: Bool, k: Int) -> Int {
+    if k == 0 { return 91; } // '['
+    let k1 = k - 1;
+    let wx = number_width(v.x, 2);
+    if k1 < wx { return number_code(v.x, 2, k1); }
+    let k2 = k1 - wx;
+    if k2 == 0 { return 44; } // ','
+    let k3 = k2 - 1;
+    let wy = number_width(v.y, 2);
+    if k3 < wy { return number_code(v.y, 2, k3); }
+    let k4 = k3 - wy;
+    if k4 == 0 { return 44; } // ','
+    let k5 = k4 - 1;
+    let wz = number_width(v.z, 2);
+    if k5 < wz { return number_code(v.z, 2, k5); }
+    let k6 = k5 - wz;
+    if !is_rgba {
+        return 93; // ']'
+    }
+    if k6 == 0 { return 44; } // ','
+    let k7 = k6 - 1;
+    let ww = number_width(v.w, 2);
+    if k7 < ww { return number_code(v.w, 2, k7); }
+    return 93; // ']'
+}
+
+/// Emits UTF-8 codepoints (zero-padded) for `to protocol`.
+kernel studio.command@1 {
+    requires { field.read; field.write; }
+    input ui: Rows<UiState>;
+    input params: Rows<ParamRow>;
+    input nodes: Rows<NodeRow>;
+    input ports: Rows<PortRow>;
+    input kernels: Rows<KernelRow>;
+    input nparams: Rows<NodeParamRow>;
+    input tpl_id: Rows<Int>;
+    input tpl_pause: Rows<Int>;
+    input tpl_reset: Rows<Int>;
+    input tpl_reset_n: Rows<Int>;
+    input tpl_param: Rows<Int>;
+    input tpl_val: Rows<Int>;
+    input tpl_true: Rows<Int>;
+    input tpl_false: Rows<Int>;
+    input tpl_del_a: Rows<Int>;
+    input tpl_del_b: Rows<Int>;
+    input tpl_mem_a: Rows<Int>;
+    input tpl_mem_t: Rows<Int>;
+    input tpl_end_e: Rows<Int>;
+    input tpl_prev_a: Rows<Int>;
+    input tpl_add_a: Rows<Int>;
+    input tpl_dom_img: Rows<Int>;
+    input tpl_dom_row: Rows<Int>;
+    input tpl_add_end: Rows<Int>;
+    input tpl_undo: Rows<Int>;
+    input tpl_redo: Rows<Int>;
+    input tpl_thumbs: Rows<Int>;
+    input tpl_save: Rows<Int>;
+    input tpl_revert: Rows<Int>;
+    output result: Rows<Int>;
+    compute {
+        let u = at(ui, 0);
+        let i = element();
+        if u.cmd_kind == 0 { return 0; }
+
+        // Common JSON prefix: `{"id":<seq>`
+        let n_id = size(tpl_id);
+        if i < n_id { return at(tpl_id, i); }
+        let d_seq = digit_count(u.cmd_seq);
+        if i < n_id + d_seq { return digit_code(u.cmd_seq, i - n_id); }
+        let c0 = i - (n_id + d_seq);
+
+        // 4: pause toggle
+        if u.cmd_kind == 4 {
+            return if c0 < size(tpl_pause) { at(tpl_pause, c0) } else { 0 };
+        }
+        // 5: global reset
+        if u.cmd_kind == 5 {
+            return if c0 < size(tpl_reset) { at(tpl_reset, c0) } else { 0 };
+        }
+        // 12: atomic undo
+        if u.cmd_kind == 12 {
+            return if c0 < size(tpl_undo) { at(tpl_undo, c0) } else { 0 };
+        }
+        // 13: atomic redo
+        if u.cmd_kind == 13 {
+            return if c0 < size(tpl_redo) { at(tpl_redo, c0) } else { 0 };
+        }
+        // 17: explicit save working buffer to disk (`Ctrl+S` / Save button)
+        if u.cmd_kind == 17 {
+            return if c0 < size(tpl_save) { at(tpl_save, c0) } else { 0 };
+        }
+        // 18: discard unsaved edits and revert scene from disk
+        if u.cmd_kind == 18 {
+            return if c0 < size(tpl_revert) { at(tpl_revert, c0) } else { 0 };
+        }
+        // 16: toggle live node thumbnail previews -> `,"op":"thumbs","enabled":true|false}`
+        if u.cmd_kind == 16 {
+            let l_t = size(tpl_thumbs);
+            if c0 < l_t { return at(tpl_thumbs, c0); }
+            let c1 = c0 - l_t;
+            let on = u.cmd_value > 0.5;
+            if on { return if c1 < size(tpl_true) { at(tpl_true, c1) } else { 0 }; }
+            return if c1 < size(tpl_false) { at(tpl_false, c1) } else { 0 };
+        }
+
+        // 6: reset single node -> `,"op":"reset","node":"<id>"}`
+        if u.cmd_kind == 6 {
+            if u.cmd_param < 0 || u.cmd_param >= size(nodes) { return 0; }
+            let n = at(nodes, u.cmd_param);
+            let l_pre = size(tpl_reset_n);
+            if c0 < l_pre { return at(tpl_reset_n, c0); }
+            let c1 = c0 - l_pre;
+            let l_n = str_len20(n.id);
+            if c1 < l_n { return n.id[clamp(c1, 0, 19)]; }
+            let c2 = c1 - l_n;
+            if c2 == 0 { return 34; }  // '"'
+            if c2 == 1 { return 125; } // '}'
+            return 0;
+        }
+
+        // 7: compose delete node -> `,"op":"compose","edits":[{"node":"<id>","text":null}]}`
+        if u.cmd_kind == 7 {
+            if u.cmd_param < 0 || u.cmd_param >= size(nodes) { return 0; }
+            let n = at(nodes, u.cmd_param);
+            let l_a = size(tpl_del_a);
+            if c0 < l_a { return at(tpl_del_a, c0); }
+            let c1 = c0 - l_a;
+            let l_n = str_len20(n.id);
+            if c1 < l_n { return n.id[clamp(c1, 0, 19)]; }
+            let c2 = c1 - l_n;
+            return if c2 < size(tpl_del_b) { at(tpl_del_b, c2) } else { 0 };
+        }
+
+        // 8: compose wire port -> `,"op":"compose","edits":[{"node":"<dst>","member":"<in>","text":"<in> <- <src>.<out>;"}]}`
+        if u.cmd_kind == 8 {
+            if u.cmd_param < 0 || u.cmd_param >= size(ports) || u.cmd_aux < 0 || u.cmd_aux >= size(ports) { return 0; }
+            let pin = at(ports, u.cmd_param);
+            let pout = at(ports, u.cmd_aux);
+            if pin.node < 0 || pin.node >= size(nodes) || pout.node < 0 || pout.node >= size(nodes) { return 0; }
+            let ndst = at(nodes, pin.node);
+            let nsrc = at(nodes, pout.node);
+
+            let l_a = size(tpl_del_a);
+            if c0 < l_a { return at(tpl_del_a, c0); }
+            let c1 = c0 - l_a;
+            let l_dst = str_len20(ndst.id);
+            if c1 < l_dst { return ndst.id[clamp(c1, 0, 19)]; }
+            let c2 = c1 - l_dst;
+            let l_ma = size(tpl_mem_a);
+            if c2 < l_ma { return at(tpl_mem_a, c2); }
+            let c3 = c2 - l_ma;
+            let l_in = str_len16(pin.name);
+            if c3 < l_in { return pin.name[clamp(c3, 0, 15)]; }
+            let c4 = c3 - l_in;
+            let l_mt = size(tpl_mem_t);
+            if c4 < l_mt { return at(tpl_mem_t, c4); }
+            let c5 = c4 - l_mt;
+            let l_w = l_in + 4 + str_len20(nsrc.id) + 1 + str_len16(pout.name);
+            if c5 < l_w {
+                return wire_clause_char(pin.name, nsrc.id, pout.name, c5);
+            }
+            let c6 = c5 - l_w;
+            return if c6 < size(tpl_end_e) { at(tpl_end_e, c6) } else { 0 };
+        }
+
+        // 9: compose unwire port -> `,"op":"compose","edits":[{"node":"<dst>","member":"<in>","text":null}]}`
+        if u.cmd_kind == 9 {
+            if u.cmd_param < 0 || u.cmd_param >= size(ports) { return 0; }
+            let pin = at(ports, u.cmd_param);
+            if pin.node < 0 || pin.node >= size(nodes) { return 0; }
+            let ndst = at(nodes, pin.node);
+
+            let l_a = size(tpl_del_a);
+            if c0 < l_a { return at(tpl_del_a, c0); }
+            let c1 = c0 - l_a;
+            let l_dst = str_len20(ndst.id);
+            if c1 < l_dst { return ndst.id[clamp(c1, 0, 19)]; }
+            let c2 = c1 - l_dst;
+            let l_ma = size(tpl_mem_a);
+            if c2 < l_ma { return at(tpl_mem_a, c2); }
+            let c3 = c2 - l_ma;
+            let l_in = str_len16(pin.name);
+            if c3 < l_in { return pin.name[clamp(c3, 0, 15)]; }
+            let c4 = c3 - l_in;
+            return if c4 < size(tpl_del_b) { at(tpl_del_b, c4) } else { 0 };
+        }
+
+        // 10: non-destructive live preview node toggle -> `,"op":"preview","node":"<id>"}`
+        if u.cmd_kind == 10 {
+            if u.cmd_param < 0 || u.cmd_param >= size(nodes) { return 0; }
+            let n = at(nodes, u.cmd_param);
+            let l_a = size(tpl_prev_a);
+            if c0 < l_a { return at(tpl_prev_a, c0); }
+            let c1 = c0 - l_a;
+            let l_n = str_len20(n.id);
+            if c1 < l_n { return n.id[clamp(c1, 0, 19)]; }
+            let c2 = c1 - l_n;
+            if c2 == 0 { return 34; }  // '"'
+            if c2 == 1 { return 125; } // '}'
+            return 0;
+        }
+
+        // 11: compose clean unwired node -> emits `@domain(...)` ONLY (zero forced spaghetti wires;
+        //     unreachable draft nodes stay cleanly dormant until the creator connects their ports!).
+        if u.cmd_kind == 11 {
+            if u.cmd_param < 0 || u.cmd_param >= size(kernels) { return 0; }
+            let kr = at(kernels, u.cmd_param);
+            if !kr.valid { return 0; }
+
+            let l_a = size(tpl_add_a);
+            if c0 < l_a { return at(tpl_add_a, c0); }
+            let c1 = c0 - l_a;
+            if c1 < d_seq { return digit_code(u.cmd_seq, c1); }
+            let c2 = c1 - d_seq;
+            if c2 == 0 { return 58; } // ':'
+            if c2 == 1 { return 32; } // ' '
+            let c3 = c2 - 2;
+            let l_kid = str_len24(kr.id);
+            if c3 < l_kid { return kr.id[clamp(c3, 0, 23)]; }
+            let c4 = c3 - l_kid;
+            if c4 == 0 { return 32; }  // ' '
+            if c4 == 1 { return 123; } // '{'
+            if c4 == 2 { return 32; }  // ' '
+            let c5 = c4 - 3;
+
+            // Emit `@domain(...)` if declared, else valid fallback domain for 0-input generators.
+            let has_dom = kr.domain_expr[0] != 0;
+            let l_dom = if has_dom {
+                9 + str_len32(kr.domain_expr) + 2
+            } else if kr.inputs == 0 {
+                if kr.out_is_image { size(tpl_dom_img) } else { size(tpl_dom_row) }
+            } else {
+                0
+            };
+            if c5 < l_dom {
+                return if has_dom {
+                    domain_clause_char(kr.domain_expr, c5)
+                } else if kr.out_is_image {
+                    at(tpl_dom_img, c5)
+                } else {
+                    at(tpl_dom_row, c5)
+                };
+            }
+            let c6 = c5 - l_dom;
+
+            if c6 == 0 { return 125; } // '}'
+            let c7 = c6 - 1;
+            return if c7 < size(tpl_add_end) { at(tpl_add_end, c7) } else { 0 };
+        }
+
+        // 14 / 15: compose node-local parameter edit ->
+        //   `,"op":"compose","edits":[{"node":"<id>","member":"<pname>","text":"<pname> = <val|vec3>;"}]}`
+        if u.cmd_kind == 14 || u.cmd_kind == 15 {
+            if u.cmd_param < 0 || u.cmd_param >= size(nparams) { return 0; }
+            let np = at(nparams, u.cmd_param);
+            if !np.valid || np.node < 0 || np.node >= size(nodes) { return 0; }
+            let nd = at(nodes, np.node);
+
+            let l_a = size(tpl_del_a);
+            if c0 < l_a { return at(tpl_del_a, c0); }
+            let c1 = c0 - l_a;
+            let l_nd = str_len20(nd.id);
+            if c1 < l_nd { return nd.id[clamp(c1, 0, 19)]; }
+            let c2 = c1 - l_nd;
+            let l_ma = size(tpl_mem_a);
+            if c2 < l_ma { return at(tpl_mem_a, c2); }
+            let c3 = c2 - l_ma;
+            let l_pn = str_len16(np.name);
+            if c3 < l_pn { return np.name[clamp(c3, 0, 15)]; }
+            let c4 = c3 - l_pn;
+            let l_mt = size(tpl_mem_t);
+            if c4 < l_mt { return at(tpl_mem_t, c4); }
+            let c5 = c4 - l_mt;
+            // `<pname> = <value>`
+            if c5 < l_pn { return np.name[clamp(c5, 0, 15)]; }
+            let c6 = c5 - l_pn;
+            if c6 == 0 { return 32; } // ' '
+            if c6 == 1 { return 61; } // '='
+            if c6 == 2 { return 32; } // ' '
+            let c7 = c6 - 3;
+
+            if u.cmd_kind == 15 {
+                let is_v4 = np.kind == 5;
+                let lv = if is_v4 { vec4_lit_len(u.cmd_rgba) } else { vec3_lit_len(u.cmd_rgba.rgb) };
+                if c7 < lv { return if is_v4 { vec4_lit_char(u.cmd_rgba, c7) } else { vec3_lit_char(u.cmd_rgba.rgb, c7) }; }
+                let c8 = c7 - lv;
+                return if c8 < size(tpl_end_e) { at(tpl_end_e, c8) } else { 0 };
+            }
+            if np.kind == 2 {
+                let on = u.cmd_value > 0.5;
+                let t_arr = [116, 114, 117, 101];       // "true"
+                let f_arr = [102, 97, 108, 115, 101];   // "false"
+                let lv = if on { 4 } else { 5 };
+                if c7 < lv { return if on { t_arr[clamp(c7, 0, 3)] } else { f_arr[clamp(c7, 0, 4)] }; }
+                let c8 = c7 - lv;
+                return if c8 < size(tpl_end_e) { at(tpl_end_e, c8) } else { 0 };
+            }
+            let places = if np.kind == 1 { 0 } else { 3 };
+            let vw = number_width(u.cmd_value, places);
+            if c7 < vw { return number_code(u.cmd_value, places, c7); }
+            let c8 = c7 - vw;
+            return if c8 < size(tpl_end_e) { at(tpl_end_e, c8) } else { 0 };
+        }
+
+        // 1 / 2 / 3 / 19: scene param mutation (Float / Int / Bool / Vec3 RGB / Vec4 RGBA)
+        if u.cmd_param < 0 || u.cmd_param >= size(params) { return 0; }
+        let p = at(params, u.cmd_param);
+        let n_pm = size(tpl_param);
+        if c0 < n_pm { return at(tpl_param, c0); }
+        let c1 = c0 - n_pm;
+        let name_len = str_len24(p.name);
+        if c1 < name_len { return p.name[clamp(c1, 0, 23)]; }
+        let c2 = c1 - name_len;
+        let n_val = size(tpl_val);
+        if c2 < n_val { return at(tpl_val, c2); }
+        let c3 = c2 - n_val;
+
+        if u.cmd_kind == 19 {
+            let is_v4 = p.kind == 5;
+            let lv = json_vec_len(u.cmd_rgba, is_v4);
+            if c3 < lv { return json_vec_char(u.cmd_rgba, is_v4, c3); }
+            if c3 == lv { return 125; } // '}'
+            return 0;
+        }
+        if u.cmd_kind == 3 {
+            let on = u.cmd_value > 0.5;
+            if on { return if c3 < size(tpl_true) { at(tpl_true, c3) } else { 0 }; }
+            return if c3 < size(tpl_false) { at(tpl_false, c3) } else { 0 };
+        }
+        let places = if u.cmd_kind == 2 { 0 } else { 3 };
+        let vw = number_width(u.cmd_value, places);
+        if c3 < vw { return number_code(u.cmd_value, places, c3); }
+        if c3 == vw { return 125; } // '}'
+        return 0;
+    }
+}

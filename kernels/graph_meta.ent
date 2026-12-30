@@ -1,0 +1,338 @@
+// 100% Pure `.ent` Self-Hosted Graph Enrichment (0.00 ms steady-state GPU cached!):
+//   - Transforms Host's raw, policy-free `RawNodeRow` + `EdgeRow` facts into Studio's enriched `NodeRow`
+//   - Auto-discovers up to 32 collapsible node groups (`sub/node` or `prefix_*`, skipping `n_<digits>`)
+//     and picks each group's natural output/cross-group lead node
+//   - Classifies every node's primary output into Studio's 7 visual data-type preview icons
+//     (`0=IMG, 1=VAL, 2=COL, 3=FLD, 4=AUD, 5=GEO, 6=DAT`) from raw IR `out_type` + `kernel`
+//   - O(1) fast-path for 10,000+ node mega-galaxies (`count > 512`)!
+use "types.ent";
+
+struct NodeKeyRow {
+    key: [Int; 16];
+    has_key: Bool;
+    first_idx: Int;
+    size: Int;
+}
+
+fn gm_lower(ch: Int) -> Int {
+    return if ch >= 65 && ch <= 90 { ch + 32 } else { ch };
+}
+
+fn gm_is_digit(ch: Int) -> Bool {
+    return ch >= 48 && ch <= 57;
+}
+
+fn gm_key_eq(a: [Int; 16], b: [Int; 16]) -> Bool {
+    let diff = loop 16 with d = 0 {
+        let i = index();
+        if a[i] != b[i] { d + 1 } else { d }
+    };
+    return diff == 0 && a[0] != 0;
+}
+
+/// Prefix match of `pat[0..plen]` against `s[0..24]` (exact ASCII).
+fn gm_starts24(s: [Int; 24], pat: [Int; 12], plen: Int) -> Bool {
+    let bad = loop 12 with b = 0 {
+        let i = index();
+        if i >= plen { b } else if s[i] != pat[i] { b + 1 } else { b }
+    };
+    return bad == 0;
+}
+
+/// Exact equality of `s[0..24]` against `pat[0..plen]` (null-terminated at `plen`).
+fn gm_eq24(s: [Int; 24], pat: [Int; 12], plen: Int) -> Bool {
+    if !gm_starts24(s, pat, plen) { return false; }
+    return if plen < 24 { s[clamp(plen, 0, 23)] == 0 } else { true };
+}
+
+/// Substring match of `pat[0..plen]` inside `s[0..24]` (case-sensitive).
+fn gm_contains24(s: [Int; 24], pat: [Int; 8], plen: Int) -> Bool {
+    let hit = loop 20 with ok = 0 {
+        if ok != 0 {
+            1
+        } else {
+            let st = index();
+            if st + plen > 24 || s[st] == 0 {
+                0
+            } else {
+                let bad = loop 8 with b = 0 {
+                    let j = index();
+                    if j >= plen { b } else if s[clamp(st + j, 0, 23)] != pat[j] { b + 1 } else { b }
+                };
+                if bad == 0 { 1 } else { 0 }
+            }
+        }
+    };
+    return hit != 0;
+}
+
+/// Classifies raw IR `out_type` + `kernel` into Studio's 7 visual data-type preview kinds:
+///   0 = Image, 1 = Scalar/Value, 2 = Color/Palette, 3 = Grid/Field/Mask,
+///   4 = Audio/Signal, 5 = Geometry/Camera/Sim, 6 = Tool/UI/Struct.
+fn gm_classify_out_kind(k: [Int; 24], ty: [Int; 24]) -> Int {
+    // "Image"
+    if gm_eq24(ty, [73, 109, 97, 103, 101, 0, 0, 0, 0, 0, 0, 0], 5) { return 0; }
+
+    // Audio / Signal: "sound.", "audio.", "music.", "signal."
+    if gm_starts24(k, [115, 111, 117, 110, 100, 46, 0, 0, 0, 0, 0, 0], 6)
+        || gm_starts24(k, [97, 117, 100, 105, 111, 46, 0, 0, 0, 0, 0, 0], 6)
+        || gm_starts24(k, [109, 117, 115, 105, 99, 46, 0, 0, 0, 0, 0, 0], 6)
+        || gm_starts24(k, [115, 105, 103, 110, 97, 108, 46, 0, 0, 0, 0, 0], 7)
+    {
+        return 4;
+    }
+
+    // Color / Palette: "palette.", "data.color", "data.palette", "Vec3", "Vec4", "Rows<Vec4>", "Rows<Color>"
+    if gm_starts24(k, [112, 97, 108, 101, 116, 116, 101, 46, 0, 0, 0, 0], 8)
+        || gm_starts24(k, [100, 97, 116, 97, 46, 99, 111, 108, 111, 114, 0, 0], 10)
+        || gm_starts24(k, [100, 97, 116, 97, 46, 112, 97, 108, 101, 116, 116, 101], 12)
+        || gm_eq24(ty, [86, 101, 99, 51, 0, 0, 0, 0, 0, 0, 0, 0], 4)
+        || gm_eq24(ty, [86, 101, 99, 52, 0, 0, 0, 0, 0, 0, 0, 0], 4)
+        || gm_eq24(ty, [82, 111, 119, 115, 60, 86, 101, 99, 52, 62, 0, 0], 10)
+        || gm_eq24(ty, [82, 111, 119, 115, 60, 67, 111, 108, 111, 114, 62, 0], 11)
+    {
+        return 2;
+    }
+
+    // Grid / Field / Mask: "Grid<", "mask.", "pattern.", "flow.", "terrain.", "voxel."
+    if gm_starts24(ty, [71, 114, 105, 100, 60, 0, 0, 0, 0, 0, 0, 0], 5)
+        || gm_starts24(k, [109, 97, 115, 107, 46, 0, 0, 0, 0, 0, 0, 0], 5)
+        || gm_starts24(k, [112, 97, 116, 116, 101, 114, 110, 46, 0, 0, 0, 0], 8)
+        || gm_starts24(k, [102, 108, 111, 119, 46, 0, 0, 0, 0, 0, 0, 0], 5)
+        || gm_starts24(k, [116, 101, 114, 114, 97, 105, 110, 46, 0, 0, 0, 0], 8)
+        || gm_starts24(k, [118, 111, 120, 101, 108, 46, 0, 0, 0, 0, 0, 0], 6)
+    {
+        return 3;
+    }
+
+    // Geometry / Camera / Sim: "orbit.", "mesh.", "geometry.", "sim.", "physics.", "world.", "shape."
+    if gm_starts24(k, [111, 114, 98, 105, 116, 46, 0, 0, 0, 0, 0, 0], 6)
+        || gm_starts24(k, [109, 101, 115, 104, 46, 0, 0, 0, 0, 0, 0, 0], 5)
+        || gm_starts24(k, [103, 101, 111, 109, 101, 116, 114, 121, 46, 0, 0, 0], 9)
+        || gm_starts24(k, [115, 105, 109, 46, 0, 0, 0, 0, 0, 0, 0, 0], 4)
+        || gm_starts24(k, [112, 104, 121, 115, 105, 99, 115, 46, 0, 0, 0, 0], 8)
+        || gm_starts24(k, [119, 111, 114, 108, 100, 46, 0, 0, 0, 0, 0, 0], 6)
+        || gm_starts24(k, [115, 104, 97, 112, 101, 46, 0, 0, 0, 0, 0, 0], 6)
+        || gm_contains24(ty, [67, 97, 109, 101, 114, 97, 0, 0], 6)
+        || gm_contains24(ty, [66, 111, 100, 121, 0, 0, 0, 0], 4)
+        || gm_contains24(ty, [80, 97, 114, 116, 105, 99, 108, 101], 8)
+        || gm_contains24(ty, [77, 101, 115, 104, 0, 0, 0, 0], 4)
+        || gm_contains24(ty, [82, 97, 121, 0, 0, 0, 0, 0], 3)
+    {
+        return 5;
+    }
+
+    // Tool / UI / Struct Rows: "tool.", "ui.", "text.", "data.pen", non-scalar "Rows<...>"
+    let is_rows = gm_starts24(ty, [82, 111, 119, 115, 60, 0, 0, 0, 0, 0, 0, 0], 5);
+    let is_scalar_rows = gm_eq24(ty, [82, 111, 119, 115, 60, 70, 108, 111, 97, 116, 62, 0], 11)
+        || gm_eq24(ty, [82, 111, 119, 115, 60, 68, 111, 117, 98, 108, 101, 62], 12)
+        || gm_eq24(ty, [82, 111, 119, 115, 60, 73, 110, 116, 62, 0, 0, 0], 9)
+        || gm_eq24(ty, [82, 111, 119, 115, 60, 76, 111, 110, 103, 62, 0, 0], 10)
+        || gm_eq24(ty, [82, 111, 119, 115, 60, 66, 111, 111, 108, 62, 0, 0], 10);
+    if gm_starts24(k, [116, 111, 111, 108, 46, 0, 0, 0, 0, 0, 0, 0], 5)
+        || gm_starts24(k, [117, 105, 46, 0, 0, 0, 0, 0, 0, 0, 0, 0], 3)
+        || gm_starts24(k, [116, 101, 120, 116, 46, 0, 0, 0, 0, 0, 0, 0], 5)
+        || gm_starts24(k, [100, 97, 116, 97, 46, 112, 101, 110, 0, 0, 0, 0], 8)
+        || (is_rows && !is_scalar_rows)
+    {
+        return 6;
+    }
+
+    return 1;
+}
+
+/// Extracts a natural collapsible group key (`sub/node` or `prefix_name`), ignoring `n_<digits>` draft nodes.
+fn gm_extract_key(id: [Int; 20]) -> [Int; 16] {
+    let empty = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let slash_pos = loop 20 with p = -1 {
+        if p >= 0 { p } else if id[index()] == 47 { index() } else { -1 }
+    };
+    let under_pos = loop 20 with p = -1 {
+        if p >= 0 { p } else if id[index()] == 95 { index() } else { -1 }
+    };
+    let cut = if slash_pos > 0 {
+        slash_pos
+    } else if under_pos > 0 {
+        // Ignore freshly spawned `n_<digits>` draft nodes.
+        let is_draft = if under_pos == 1 && id[0] == 110 && id[2] != 0 {
+            let non_dig = loop 18 with nd = 0 {
+                let ci = 2 + index();
+                let ch = id[ci];
+                if ch == 0 { nd } else if !gm_is_digit(ch) { nd + 1 } else { nd }
+            };
+            non_dig == 0
+        } else {
+            false
+        };
+        if is_draft { -1 } else { under_pos }
+    } else {
+        -1
+    };
+    if cut <= 0 { return empty; }
+    let lim = min(cut, 16);
+    return [
+        if 0 < lim { id[0] } else { 0 }, if 1 < lim { id[1] } else { 0 },
+        if 2 < lim { id[2] } else { 0 }, if 3 < lim { id[3] } else { 0 },
+        if 4 < lim { id[4] } else { 0 }, if 5 < lim { id[5] } else { 0 },
+        if 6 < lim { id[6] } else { 0 }, if 7 < lim { id[7] } else { 0 },
+        if 8 < lim { id[8] } else { 0 }, if 9 < lim { id[9] } else { 0 },
+        if 10 < lim { id[10] } else { 0 }, if 11 < lim { id[11] } else { 0 },
+        if 12 < lim { id[12] } else { 0 }, if 13 < lim { id[13] } else { 0 },
+        if 14 < lim { id[14] } else { 0 }, if 15 < lim { id[15] } else { 0 }
+    ];
+}
+
+/// Pass 1 (cached `0.00 ms` steady-state): computes each node's group key, first member index, and group size.
+kernel studio.node_keys@1 {
+    requires { field.read; field.write; }
+    input raw: Rows<RawNodeRow>;
+    output result: Rows<NodeKeyRow>;
+    compute {
+        let i = element();
+        let n = size(raw);
+        let empty = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        if n > 512 || n < 2 || i < 0 || i >= n {
+            return NodeKeyRow { key: empty, has_key: false, first_idx: -1, size: 0 };
+        }
+        let rn = at(raw, i);
+        if !rn.valid {
+            return NodeKeyRow { key: empty, has_key: false, first_idx: -1, size: 0 };
+        }
+        let my_k = gm_extract_key(rn.id);
+        if my_k[0] == 0 {
+            return NodeKeyRow { key: empty, has_key: false, first_idx: -1, size: 0 };
+        }
+        let stats = loop n with acc = ivec2(i, 0) {
+            let j = index();
+            let other = at(raw, j);
+            if other.valid && gm_key_eq(gm_extract_key(other.id), my_k) {
+                ivec2(min(acc.x, j), acc.y + 1)
+            } else {
+                acc
+            }
+        };
+        return NodeKeyRow { key: my_k, has_key: true, first_idx: stats.x, size: stats.y };
+    }
+}
+
+kernel studio.zero_cross@1 {
+    requires { field.read; field.write; }
+    input raw: Rows<RawNodeRow>;
+    output result: Rows<Int>;
+    compute {
+        let _ = size(raw);
+        return 0;
+    }
+}
+
+/// Pass 2 (O(E) parallel GPU scatter, cached `0.00 ms` steady-state): flags nodes with outgoing cross-group edges.
+kernel studio.node_cross_out@1 {
+    requires { field.read; field.write; }
+    input edges: Rows<EdgeRow>;
+    input keys: Rows<NodeKeyRow>;
+    input empty: Rows<Int>;
+    output result: Rows<Int>;
+    struct CrossDrop { at: Int; v: Int; }
+    scatter over edges into empty with sum {
+        let none = CrossDrop { at: -1, v: 0 };
+        let n = size(keys);
+        if n > 512 || n < 2 { return none; }
+        let e = sample(edges);
+        if !e.valid || e.from < 0 || e.from >= n || e.to < 0 || e.to >= n { return none; }
+        let kf = at(keys, e.from);
+        if kf.size < 2 { return none; }
+        let kt = at(keys, e.to);
+        if kt.size < 2 || kf.first_idx != kt.first_idx {
+            return CrossDrop { at: e.from, v: 1 };
+        }
+        return none;
+    }
+}
+
+/// Pass 3 (cached `0.00 ms` steady-state): produces Studio's enriched `NodeRow` with canonical groups,
+/// natural output/cross-group lead nodes, and pure-`.ent` data-type classifications!
+kernel studio.enrich_nodes@1 {
+    requires { field.read; field.write; }
+    input raw: Rows<RawNodeRow>;
+    input keys: Rows<NodeKeyRow>;
+    input cross_out: Rows<Int>;
+    output result: Rows<NodeRow>;
+    compute {
+        let i = element();
+        let n = size(raw);
+        let rn = at(raw, i);
+        let empty_gn = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let okind = if rn.valid { gm_classify_out_kind(rn.kernel, rn.out_type) } else { 0 };
+
+        if !rn.valid || n > 512 || n < 2 {
+            return NodeRow {
+                index: rn.index,
+                valid: rn.valid,
+                id: rn.id,
+                kernel: rn.kernel,
+                inputs: rn.inputs,
+                outputs: rn.outputs,
+                first_port: rn.first_port,
+                port_span: rn.port_span,
+                group: -1,
+                group_lead: -1,
+                group_size: 0,
+                group_name: empty_gn,
+                group_count: 0,
+                out_kind: okind,
+                is_stateful: rn.is_stateful,
+                is_output: rn.is_output,
+                thumb_slot: rn.thumb_slot,
+                ms: rn.ms
+            };
+        }
+
+        let mk = at(keys, i);
+        // Single O(N) pass: count total valid groups, compute my canonical group ID (0..31),
+        // and pick my group's winning lead (output > cross-group out > last member)!
+        let info = loop n with acc = ivec4(0, 0, -1, -1) {
+            let j = index();
+            let kj = at(keys, j);
+            let is_rep = kj.size >= 2 && kj.first_idx == j;
+            let next_tot = if is_rep && acc.x < 32 { acc.x + 1 } else { acc.x };
+            let next_before = if is_rep && mk.size >= 2 && j < mk.first_idx { acc.y + 1 } else { acc.y };
+            let in_mine = mk.size >= 2 && kj.size >= 2 && kj.first_idx == mk.first_idx;
+            let score = if in_mine {
+                (if at(raw, j).is_output { 20000 } else { 0 })
+                    + (if at(cross_out, j) > 0 { 10000 } else { 0 })
+                    + j
+            } else {
+                -1
+            };
+            let better = in_mine && score > acc.w;
+            ivec4(
+                next_tot,
+                next_before,
+                if better { j } else { acc.z },
+                if better { score } else { acc.w }
+            )
+        };
+
+        let gid = if mk.size >= 2 && info.y < 32 { info.y } else { -1 };
+        return NodeRow {
+            index: rn.index,
+            valid: rn.valid,
+            id: rn.id,
+            kernel: rn.kernel,
+            inputs: rn.inputs,
+            outputs: rn.outputs,
+            first_port: rn.first_port,
+            port_span: rn.port_span,
+            group: gid,
+            group_lead: if gid >= 0 { info.z } else { -1 },
+            group_size: if gid >= 0 { mk.size } else { 0 },
+            group_name: if gid >= 0 { mk.key } else { empty_gn },
+            group_count: info.x,
+            out_kind: okind,
+            is_stateful: rn.is_stateful,
+            is_output: rn.is_output,
+            thumb_slot: rn.thumb_slot,
+            ms: rn.ms
+        };
+    }
+}

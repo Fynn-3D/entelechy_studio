@@ -1,0 +1,171 @@
+// Floating Node Nebula Canvas Overlays (ECS-driven):
+//   - Searchable & categorized `+ Add Node` Kernel Picker (`cards[32..37]` chips + `cards[38..63]` rows)
+//   - Minimalist Group Focus Spotlight exit pill (`◉ <group_name> ×`)
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+
+/// Floating frosted-glass searchable & categorized `+ Add Node` Kernel Picker reading ECS `cards[32..63]`.
+fn draw_add_kernel_menu(
+    atlas: Grid<Float as unorm8>,
+    labels: Rows<Int>,
+    cards: Rows<UiCard>,
+    st: StatusRow,
+    kernels: Rows<KernelRow>,
+    u: UiState,
+    th: ThemePalette,
+    canvas: Rect,
+    s: Float,
+    breath: Float,
+    q: Vec2
+) -> Vec4 {
+    if !u.add_menu_open { return clear(); }
+    let menu = add_menu_rect(canvas, s);
+    let k = ui_scale(s);
+    if !near_rect(menu, q, 14.0 * k) { return clear(); }
+
+    let sh = shadow(menu, 8.0 * k, vec2(0.0, 4.0 * k), 14.0 * k, 0.50, q);
+    let bg = fill(menu, 8.0 * k, vec4(th.card_rgb, 0.95), q);
+    let bd = outline(menu, 8.0 * k, 1.0, vec4(th.accent.rgb, 0.65), q);
+    let shell = over(over(sh, bg), bd);
+    if !contains(menu, q) { return shell; }
+
+    let k_count = max(0, min(st.kernel_count, size(kernels)));
+    let match_cnt = max(0, at(cards, 38).aux_idx);
+
+    let hdr_lbl = ttf_slot(
+        atlas, labels,
+        if st.editable { 38 } else { 43 },
+        if st.editable { 8 } else { 7 },
+        q, vec2(menu.lo.x + 8.0 * k, menu.lo.y + 5.0 * k), 10.5 * k,
+        if st.editable { th.accent } else { th.state_accent }
+    );
+    let ch_cnt = 9.5 * k;
+    let cw_cnt = float(digit_count(match_cnt)) * ttf_advance(ch_cnt);
+    let hdr_cnt = ttf_int(atlas, match_cnt, q, vec2(menu.hi.x - 8.0 * k - cw_cnt, menu.lo.y + 5.5 * k), ch_cnt, th.accent2);
+
+    let sbox = add_menu_search_rect(menu, s);
+    let search_px = if contains(sbox, q) {
+        let sbg = fill(sbox, 4.5 * k, vec4(th.track_rgb, 0.92), q);
+        let sbd = outline(sbox, 4.5 * k, 1.0, vec4(th.accent.rgb, if u.add_qlen > 0 { 0.72 } else { 0.36 }), q);
+        let ch_s = 10.5 * k;
+        let ty = rect_middle(sbox).y - ch_s * 0.5;
+        let tx = sbox.lo.x + 7.0 * k;
+        let stxt = if u.add_qlen > 0 {
+            ttf_arr12(atlas, u.add_query, 12, q, vec2(tx, ty), ch_s, th.ink)
+        } else {
+            ttf_slot(atlas, labels, 47, 6, q, vec2(tx, ty), ch_s, vec4(th.dim.rgb, 0.70))
+        };
+        let caret_x = tx + float(u.add_qlen) * ttf_advance(ch_s) + 1.0 * k;
+        let caret = if abs(q.x - caret_x) < 0.7 * k && q.y >= sbox.lo.y + 4.0 * k && q.y <= sbox.hi.y - 4.0 * k {
+            vec4(th.accent.rgb, 0.45 + 0.55 * breath)
+        } else {
+            clear()
+        };
+        over(over(over(sbg, sbd), stxt), caret)
+    } else {
+        clear()
+    };
+
+    // ECS-driven Dynamic Category Filter Chips (`cards[32..37]`)
+    let cat_hit = uc_pick_slice(cards, 32, 6, q);
+    let cats_px = if cat_hit >= 0 {
+        let cc = at(cards, cat_hit);
+        let ci = cc.target_idx;
+        let cr = uc_v2r(cc.rect);
+        let active = cc.flags != 0;
+        let hov = u.hover_kind == 47 && u.hover_index == ci;
+        let cbg = fill(cr, 3.5 * k, if active { vec4(th.accent.rgb, 0.28) } else if hov { vec4(th.btn_hover_rgb, 0.75) } else { vec4(th.btn_rgb, 0.50) }, q);
+        let cbd = outline(cr, 3.5 * k, 1.0, if active { vec4(th.accent.rgb, 0.85) } else { vec4(th.border_rgb, 0.22) }, q);
+        let ch_c = 8.5 * k;
+        let ty = rect_middle(cr).y - ch_c * 0.5;
+        let clbl = if ci == 0 {
+            ttf_slot(atlas, labels, 46, 3, q, vec2(cr.lo.x + 5.0 * k, ty), ch_c, if active { th.ink } else { th.dim })
+        } else if cc.aux_idx >= 0 && cc.aux_idx < k_count {
+            ttf_arr12(atlas, at(kernels, cc.aux_idx).category, 5, q, vec2(cr.lo.x + 4.0 * k, ty), ch_c, if active { th.ink } else { th.dim })
+        } else {
+            clear()
+        };
+        over(over(cbg, cbd), clbl)
+    } else {
+        clear()
+    };
+
+    // ECS-driven Filtered Kernel Rows (`cards[38..63]`)
+    let list = add_menu_list_rect(menu, s);
+    let row_px = if !contains(list, q) {
+        clear()
+    } else if match_cnt == 0 {
+        ttf_slot(atlas, labels, 15, 8, q, vec2(list.lo.x + 6.0 * k, list.lo.y + 6.0 * k), 10.5 * k, th.dim)
+    } else {
+        let r_hit = uc_pick_slice(cards, 38, 26, q);
+        if r_hit >= 0 {
+            let rc = at(cards, r_hit);
+            let real_k = rc.target_idx;
+            if real_k >= 0 && real_k < k_count {
+                let rr = uc_v2r(rc.rect);
+                let kr = at(kernels, real_k);
+                let hov = u.hover_kind == 40 && u.hover_index == real_k;
+                let rbg = fill(rr, 4.5 * k, if hov { vec4(th.accent.rgb, 0.24) } else { vec4(th.btn_rgb, 0.52) }, q);
+                let rbd = if hov { outline(rr, 4.5 * k, 1.0, vec4(th.accent.rgb, 0.78), q) } else { clear() };
+                let ch = 10.0 * k;
+                let ty = rect_middle(rr).y - ch * 0.5;
+                let kid = ttf_arr24(atlas, kr.id, 22, q, vec2(rr.lo.x + 6.0 * k, ty), ch, if hov { th.ink } else { vec4(th.ink.rgb, 0.92) });
+                let badge = ttf_int(atlas, kr.inputs, q, vec2(rr.hi.x - 14.0 * k, ty), ch, th.accent2);
+                over(over(over(rbg, rbd), kid), badge)
+            } else {
+                clear()
+            }
+        } else {
+            clear()
+        }
+    };
+
+    return over(over(over(shell, over(hdr_lbl, hdr_cnt)), over(search_px, cats_px)), row_px);
+}
+
+/// Minimalist floating top-left Group Focus Spotlight pill (`◉ <group_name> ×`) for effortless exit.
+fn draw_focus_spotlight_pill(
+    atlas: Grid<Float as unorm8>,
+    nodes: Rows<NodeRow>,
+    n_count: Int,
+    u: UiState,
+    th: ThemePalette,
+    canvas: Rect,
+    s: Float,
+    q: Vec2
+) -> Vec4 {
+    let fg = active_spotlight_group(u);
+    if fg < 0 || u.focus_fade <= 0.04 { return clear(); }
+    let pill = focus_pill_rect(canvas, s);
+    if !contains(pill, q) { return clear(); }
+    let k = ui_scale(s);
+    let hov = u.hover_kind == 49;
+    let rep_idx = loop min(n_count, 512) with found = -1 {
+        if found >= 0 { found } else { let ni = index(); if at(nodes, ni).group == fg { ni } else { -1 } }
+    };
+    if rep_idx < 0 { return clear(); }
+    let rep = at(nodes, rep_idx);
+    let bg = fill(pill, 0.0, vec4(th.card_rgb, if hov { 0.94 } else { 0.84 }), q);
+    let bd = outline(pill, 0.0, 1.0, vec4(th.accent.rgb, if hov { 0.92 } else { 0.62 }), q);
+    let mid_y = rect_middle(pill).y;
+    let dot = over(
+        ring(vec2(pill.lo.x + 11.0 * k, mid_y), 3.6 * k, 1.0 * k, th.accent2, q),
+        disc(vec2(pill.lo.x + 11.0 * k, mid_y), 1.6 * k, th.accent2, q)
+    );
+    let ch = 10.0 * k;
+    let lbl = ttf_arr16(atlas, rep.group_name, 10, q, vec2(pill.lo.x + 20.0 * k, mid_y - ch * 0.5), ch, th.ink);
+    let xc = vec2(pill.hi.x - 11.0 * k, mid_y);
+    let xr = 2.8 * k;
+    let xcol = if hov { th.accent } else { th.dim };
+    let xbtn = over(
+        segment(xc + vec2(-xr, -xr), xc + vec2(xr, xr), 1.15 * k, xcol, q),
+        segment(xc + vec2(xr, -xr), xc + vec2(-xr, xr), 1.15 * k, xcol, q)
+    );
+    let res = over(over(over(bg, bd), dot), over(lbl, xbtn));
+    return vec4(res.rgb, res.a * saturate(u.focus_fade));
+}

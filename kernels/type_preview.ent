@@ -1,0 +1,212 @@
+// Universal Data-Type Preview Renderer (0.00 ms GPU SDF + Live Image Atlas):
+//   - `out_kind == 0` with `thumb_slot >= 0`: real live crisp 96x72 GPU render (`thumbs` atlas)
+//   - `out_kind == 0` fused/uncached: sleek `IMG` GPU-pass aperture preview (never flickers!)
+//   - `out_kind == 1`: `VAL` Scalar/Math waveform curve
+//   - `out_kind == 2`: `COL` Color/Palette multi-swatch chromatic bar
+//   - `out_kind == 3`: `FLD` Grid/Mask/SDF topographic contour field
+//   - `out_kind == 4`: `AUD` Audio/Signal symmetric waveform spectrum
+//   - `out_kind == 5`: `GEO` 3D Geometry/Camera/Sim orbital wireframe
+//   - `out_kind == 6`: `DAT` Tool/UI/Struct schema rows
+use "text.entpkg";
+use "ui.entpkg";
+use "types.ent";
+use "workbench.ent";
+use "theme.ent";
+use "font.ent";
+
+/// Renders a crisp 3-char data-type tag (`IMG`/`VAL`/`COL`/`FLD`/`AUD`/`GEO`/`DAT`) at bottom-right.
+fn draw_type_corner_tag(
+    atlas: Grid<Float as unorm8>,
+    kind: Int,
+    box_r: Rect,
+    tag_col: Vec4,
+    q: Vec2
+) -> Vec4 {
+    let bsz = rect_size(box_r);
+    // Keep mini Outliner thumbnails (< 26px tall) clean & iconic without cramped corner letters.
+    if min(bsz.x, bsz.y) < 26.0 { return clear(); }
+    let ch = clamp(min(bsz.x, bsz.y) * 0.22, 5.5, 9.5);
+    let adv = ttf_advance(ch);
+    let tw = 3.0 * adv + 5.0;
+    let th_h = ch + 3.0;
+    let tr = Rect {
+        lo: vec2(box_r.hi.x - tw - 2.5, box_r.hi.y - th_h - 2.0),
+        hi: vec2(box_r.hi.x - 2.5, box_r.hi.y - 2.0)
+    };
+    if !contains(tr, q) { return clear(); }
+    let bg = fill(tr, 0.0, vec4(0.024, 0.022, 0.036, 0.84), q);
+    let bd = outline(tr, 0.0, 0.75, vec4(tag_col.rgb, 0.55), q);
+    // ASCII triplets for each data type:
+    let arr = match kind {
+        0 => [73, 77, 71, 0, 0, 0, 0, 0], // IMG
+        1 => [86, 65, 76, 0, 0, 0, 0, 0], // VAL
+        2 => [67, 79, 76, 0, 0, 0, 0, 0], // COL
+        3 => [70, 76, 68, 0, 0, 0, 0, 0], // FLD
+        4 => [65, 85, 68, 0, 0, 0, 0, 0], // AUD
+        5 => [71, 69, 79, 0, 0, 0, 0, 0], // GEO
+        _ => [68, 65, 84, 0, 0, 0, 0, 0]  // DAT
+    };
+    let txt = ttf_arr8(atlas, arr, q, vec2(tr.lo.x + 2.5, tr.lo.y + 1.5), ch, tag_col);
+    return over(over(bg, bd), txt);
+}
+
+/// Curated swatch color for `COL` palette preview bars (`slot = 0..5`, varied gently by `seed`).
+fn palette_preview_rgb(slot: Int, seed: Int) -> Vec3 {
+    let idx = (slot + seed) % 6;
+    return match idx {
+        0 => vec3(0.95, 0.34, 0.44), // rose crimson
+        1 => vec3(0.98, 0.68, 0.24), // warm amber
+        2 => vec3(0.32, 0.88, 0.58), // emerald mint
+        3 => vec3(0.28, 0.74, 0.98), // sky cyan
+        4 => vec3(0.62, 0.44, 0.98), // soul violet
+        _ => vec3(0.92, 0.88, 0.96)  // ivory mist
+    };
+}
+
+/// Renders either the live GPU thumbnail (`out_kind == 0 && thumb_slot >= 0`) OR a crisp
+/// 0.00ms GPU vector preview card tailored to the node's exact data type (`0..6`).
+fn draw_type_preview(
+    atlas: Grid<Float as unorm8>,
+    n: NodeRow,
+    thumbs: Image,
+    box_r: Rect,
+    border_col: Vec4,
+    th: ThemePalette,
+    q: Vec2
+) -> Vec4 {
+    if !contains(box_r, q) { return clear(); }
+
+    // Live GPU image tile when ready (zero flicker, crisp pixel-art magnification!).
+    if n.out_kind == 0 && n.thumb_slot >= 0 && n.thumb_slot < 32 {
+        return sample_thumb_atlas(thumbs, n.thumb_slot, box_r, 0.0, border_col, q);
+    }
+
+    let bsz = max(vec2(1.0, 1.0), rect_size(box_r));
+    let uv = (q - box_r.lo) / bsz;
+    let c = rect_middle(box_r);
+    let m = min(bsz.x, bsz.y);
+    let bg_rgb = mix(vec3(0.036, 0.034, 0.052), th.card_rgb * 0.72, 0.45);
+    let base = fill(box_r, 0.0, vec4(bg_rgb, 0.96), q);
+    let bd = outline(box_r, 0.0, 1.0, border_col, q);
+
+    // 2: COL (Color / Palette) — 6-swatch chromatic palette strip!
+    if n.out_kind == 2 {
+        let pad = max(2.0, m * 0.10);
+        let inner = Rect { lo: box_r.lo + vec2(pad, pad), hi: box_r.hi - vec2(pad, pad) };
+        let sw_px = if contains(inner, q) {
+            let iu = saturate((q.x - inner.lo.x) / max(1.0, rect_size(inner).x));
+            let slot = clamp(int(floor(iu * 6.0)), 0, 5);
+            let local_u = iu * 6.0 - float(slot);
+            let sep = local_u < 0.08 || local_u > 0.92;
+            let col = palette_preview_rgb(slot, max(0, n.index));
+            let grad = mix(col * 1.08, col * 0.78, saturate((q.y - inner.lo.y) / max(1.0, rect_size(inner).y)));
+            vec4(if sep { bg_rgb } else { grad }, 1.0)
+        } else {
+            clear()
+        };
+        let tag = draw_type_corner_tag(atlas, 2, box_r, vec4(0.98, 0.78, 0.36, 0.95), q);
+        return over(over(over(base, sw_px), tag), bd);
+    }
+
+    // 3: FLD (Grid / Mask / SDF / Pattern) — topographic contour isolines + subtle crosshair!
+    if n.out_kind == 3 {
+        let p = (uv - vec2(0.5, 0.5)) * vec2(bsz.x / max(1.0, m), 1.0);
+        let f = length(p - vec2(-0.14, -0.06)) * 0.85 + length(p - vec2(0.18, 0.08)) * 0.55;
+        let bands = abs(fract(f * 5.2) - 0.5);
+        let iso = smoothstep(0.14, 0.02, bands);
+        let glow = exp(-(f * f) * 4.2) * 0.34;
+        let axis = if abs(uv.x - 0.5) * bsz.x < 0.6 || abs(uv.y - 0.5) * bsz.y < 0.6 { 0.14 } else { 0.0 };
+        let fg_rgb = mix(th.accent.rgb, th.accent2.rgb, saturate(1.0 - f * 1.4));
+        let fld_px = vec4(fg_rgb, saturate(iso * 0.62 + glow + axis));
+        let tag = draw_type_corner_tag(atlas, 3, box_r, th.accent2, q);
+        return over(over(over(base, fld_px), tag), bd);
+    }
+
+    // 4: AUD (Audio / Signal / Music) — symmetric harmonic waveform bars!
+    if n.out_kind == 4 {
+        let bar_cnt = 13.0;
+        let bi = floor(uv.x * bar_cnt);
+        let bf = fract(uv.x * bar_cnt);
+        let env = sin((bi + 0.5) / bar_cnt * 3.1415926);
+        let wave = abs(sin((bi + float(n.index % 5)) * 1.45)) * 0.65 + 0.25;
+        let amp = env * wave * 0.42;
+        let dy = abs(uv.y - 0.5);
+        let in_bar = bf > 0.24 && bf < 0.76 && dy <= amp;
+        let axis = abs(q.y - c.y) < 0.6;
+        let bcol = mix(th.state_accent.rgb, th.accent2.rgb, saturate(bi / bar_cnt));
+        let aud_px = if in_bar {
+            vec4(bcol, mix(0.95, 0.45, dy / max(0.02, amp)))
+        } else if axis {
+            vec4(th.border_rgb, 0.34)
+        } else {
+            clear()
+        };
+        let tag = draw_type_corner_tag(atlas, 4, box_r, th.state_accent, q);
+        return over(over(over(base, aud_px), tag), bd);
+    }
+
+    // 5: GEO (3D Geometry / Mesh / Camera / Sim) — isometric diamond wireframe + orbital ring!
+    if n.out_kind == 5 {
+        let rx = m * 0.30;
+        let ry = m * 0.22;
+        let top = c + vec2(0.0, -m * 0.32);
+        let bot = c + vec2(0.0, m * 0.32);
+        let lft = c + vec2(-rx, 0.0);
+        let rgt = c + vec2(rx, 0.0);
+        let t = max(0.85, m * 0.026);
+        let lc = vec4(th.accent2.rgb, 0.80);
+        let lc2 = vec4(th.accent.rgb, 0.48);
+        let e1 = over(segment(top, lft, t, lc, q), segment(top, rgt, t, lc, q));
+        let e2 = over(segment(bot, lft, t, lc, q), segment(bot, rgt, t, lc, q));
+        let mid = over(segment(lft, rgt, t * 0.85, lc2, q), segment(top, bot, t * 0.8, lc2, q));
+        let orb = ring(c, ry * 1.45, t * 0.7, vec4(th.accent.rgb, 0.30), q);
+        let vtx = over(over(disc(top, t * 1.5, th.ink, q), disc(bot, t * 1.5, th.ink, q)), over(disc(lft, t * 1.4, th.accent2, q), disc(rgt, t * 1.4, th.accent2, q)));
+        let geo_px = over(over(orb, over(over(e1, e2), mid)), vtx);
+        let tag = draw_type_corner_tag(atlas, 5, box_r, th.accent2, q);
+        return over(over(over(base, geo_px), tag), bd);
+    }
+
+    // 6: DAT (Tool / UI / Struct / Table) — clean 3-row structured schema bars!
+    if n.out_kind == 6 {
+        let rows_px = loop 3 with acc = clear() {
+            let ri = index();
+            let y0 = box_r.lo.y + bsz.y * (0.18 + float(ri) * 0.24);
+            let rh = max(2.5, bsz.y * 0.14);
+            let frac_w = if ri == 0 { 0.72 } else if ri == 1 { 0.56 } else { 0.44 };
+            let r_pip = Rect { lo: vec2(box_r.lo.x + bsz.x * 0.10, y0), hi: vec2(box_r.lo.x + bsz.x * 0.17, y0 + rh) };
+            let r_bar = Rect { lo: vec2(box_r.lo.x + bsz.x * 0.22, y0), hi: vec2(box_r.lo.x + bsz.x * (0.22 + frac_w * 0.62), y0 + rh) };
+            let pcol = if ri == 0 { th.accent } else if ri == 1 { th.accent2 } else { th.state_accent };
+            let row_draw = over(fill(r_pip, 0.0, pcol, q), fill(r_bar, 0.0, vec4(th.ink.rgb, 0.24 + float(2 - ri) * 0.08), q));
+            over(acc, row_draw)
+        };
+        let tag = draw_type_corner_tag(atlas, 6, box_r, th.accent, q);
+        return over(over(over(base, rows_px), tag), bd);
+    }
+
+    // 0 (Fused/Uncached IMG): subtle shader-grid checkerboard + luminous frame emblem!
+    if n.out_kind == 0 {
+        let gx = int(floor((q.x - box_r.lo.x) / max(4.0, m * 0.16)));
+        let gy = int(floor((q.y - box_r.lo.y) / max(4.0, m * 0.16)));
+        let chk = if ((gx + gy) % 2) == 0 { 0.048 } else { 0.068 };
+        let chk_px = vec4(chk, chk, chk + 0.012, 1.0);
+        let t = max(0.85, m * 0.028);
+        let fr = Rect { lo: c - vec2(m * 0.30, m * 0.22), hi: c + vec2(m * 0.30, m * 0.22) };
+        let f_bd = outline(fr, 0.0, t, vec4(th.accent.rgb, 0.58), q);
+        let sun = disc(c + vec2(m * 0.12, -m * 0.08), m * 0.075, vec4(th.accent2.rgb, 0.85), q);
+        let m1 = segment(c + vec2(-m * 0.22, m * 0.15), c + vec2(-m * 0.04, -m * 0.04), t, vec4(th.ink.rgb, 0.58), q);
+        let m2 = segment(c + vec2(-m * 0.04, -m * 0.04), c + vec2(m * 0.10, m * 0.11), t, vec4(th.ink.rgb, 0.58), q);
+        let m3 = segment(c + vec2(m * 0.04, m * 0.06), c + vec2(m * 0.22, m * 0.15), t, vec4(th.ink.rgb, 0.58), q);
+        let tag = draw_type_corner_tag(atlas, 0, box_r, th.accent2, q);
+        return over(over(over(chk_px, over(over(f_bd, sun), over(over(m1, m2), m3))), tag), bd);
+    }
+
+    // 1: VAL (Scalar / Math / Numeric) — crisp luminous smooth curve over hairline axis!
+    let curve_y = 0.5 - sin((uv.x - 0.12) * 6.2831853 + float(n.index % 4) * 0.7) * 0.28;
+    let d_curve = abs(uv.y - curve_y) * bsz.y;
+    let glow_c = exp(-(d_curve * d_curve) / max(1.5, m * 0.12)) * 0.36;
+    let core_c = smoothstep(max(1.3, m * 0.04), 0.3, d_curve);
+    let axis_y = if abs(q.y - c.y) < 0.6 { 0.18 } else { 0.0 };
+    let val_px = vec4(mix(th.accent.rgb, th.accent2.rgb, uv.x), saturate(core_c * 0.92 + glow_c + axis_y));
+    let tag = draw_type_corner_tag(atlas, 1, box_r, th.accent, q);
+    return over(over(over(base, val_px), tag), bd);
+}
