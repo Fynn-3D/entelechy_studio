@@ -8,6 +8,8 @@ use "types.ent";
 use "layout.ent";
 use "theme.ent";
 use "dock_chassis.ent";
+use "json_scan.ent";
+use "pixel_pen_sem.ent";
 use "pixel_pen.ent";
 
 /// Persistent state of the Pluggable `PROTO` Preset (flat chassis fields + mounted `proto.entpkg` + Pixel Atom Pen).
@@ -133,7 +135,7 @@ kernel chassis.state_step@1 {
         let blocked = prev.drag_mode != 0 || dc1.drag_mode != 0 || dc1.hover_wid >= 0;
         let next_pen = pixel_pen_step(
             prev.pen, ws, area, st, !dc1.drawer_collapsed, !dc1.drawer_collapsed, blocked, prev.proto.focus,
-            q, clicked, button(1), ctrl, k_p, press_esc, s
+            q, clicked, button(1), ctrl, key(16), k_p, press_esc, -1, [0; 20], false, s
         );
         let pen_took_bus = next_pen.hover_kind == 1 || next_pen.hover_kind == 2;
         let next_proto = proto_panel_step(

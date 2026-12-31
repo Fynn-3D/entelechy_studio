@@ -11,6 +11,8 @@ use "font.ent";
 use "pie_menu.ent";
 use "search.ent";
 use "studio_prims.ent";
+use "json_scan.ent";
+use "pixel_pen_sem.ent";
 use "pixel_pen.ent";
 
 /// Emits floating overlay primitives on JIT (`base = 0` or `64`, time-independent!).

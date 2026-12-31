@@ -1,0 +1,135 @@
+//! Pluggable Entelechy Studio — Standalone `TIMELINE` & Optical F-Curve Cartridge (`timeline.esn`):
+//! Bottom-docked frosted-glass multi-track parameter sequencer built purely in `.ent`/`.esn`:
+//!   - Uses ONLY the Host's canonical `Time` primitive (`status.time` + `pause { paused, time, step }`)
+//!   - 4 independent parameter tracks × 8 keyframes with Smooth / Linear / Ease / Step interpolation
+//!   - Instant toggle between Dope Sheet (`DOPE`) and Pure-GPU Optical Bezier F-Curve (`CURVE`)
+//!   - Press `I` (or `+KEY`) to keyframe any scene param, or `DEMO` for a 1-click live breathing curve;
+//!     emits up to 4 simultaneous `param` updates per frame over `to protocol` with zero scene edits!
+//!   - Minimal 2-table reflection subscription (`status`, `params` -> 7 unused tables skipped at `0.00 ms`!)
+//!
+//! Mount over any live world (`eden`, `mesh`, `stage`, or any `.entc` capsule!) with:
+//!   entelechy-player <world.esn|world.entc> --shell ./entelechy_studio/timeline.esn --window 1280x720
+//! Toggle live with F12.
+
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "proto.entpkg";
+use "kernels/types.ent";
+use "kernels/layout.ent";
+use "kernels/theme.ent";
+use "kernels/font.ent";
+use "kernels/icon_atlas.ent";
+use "kernels/glass.ent";
+use "kernels/studio_prims.ent";
+use "kernels/emit_chrome.ent";
+use "kernels/dock_chassis.ent";
+use "kernels/workbench.ent";
+use "kernels/json_scan.ent";
+use "kernels/pixel_pen_sem.ent";
+use "kernels/timeline.ent";
+use "kernels/timeline_chassis.ent";
+use "kernels/timeline_view.ent";
+
+input world: Image = stage;
+input status: Rows<TlStatusRow> = "__world__/status.json";
+input params: Rows<ParamRow> = "__world__/params.json";
+
+node ascii: studio.ascii_codes@1 { domain = 95; }
+node ttf: font "assets/CascadiaMono.ttf" { codes <- ascii.result; }
+node font_atlas: studio.font_bake@1 {
+    glyphs <- ttf.glyphs;
+    outlines <- ttf.outlines;
+    metrics <- ttf.metrics;
+    domain = vec2(384, 216);
+}
+node icon_atlas: studio.icon_bake@1 { domain = vec2(512, 128); }
+
+node ui_init: tchassis.state_init@1 { domain = 1; }
+node widgets_pre: tchassis.widgets@1 {
+    ui <~ ui_state.result from ui_init.result;
+    status <- status;
+    domain = 24;
+}
+node ui_state: tchassis.state_step@1 {
+    previous <~ ui_state.result from ui_init.result;
+    widgets <- widgets_pre.result;
+    status <- status;
+    params <- params;
+    domain = 1;
+}
+node workspace: tchassis.workspace@1 {
+    ui <- ui_state.result;
+    domain = 1;
+}
+node widgets: tchassis.widgets@1 {
+    ui <- ui_state.result;
+    status <- status;
+    domain = 24;
+}
+
+node blur_h: tchassis.blur_h@1 {
+    world <- world;
+    workspace <- workspace.result;
+    ui <- ui_state.result;
+    domain = max(vec2(64, 64), floor(window() / vec2(256, 4)) * vec2(64, 1));
+}
+node blur_v: tchassis.blur_v@1 {
+    blur_h <- blur_h.result;
+    workspace <- workspace.result;
+    ui <- ui_state.result;
+    domain = size(blur_h);
+}
+
+node route: tchassis.route@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    domain = 7;
+}
+// 5-row multi-command protocol stream: row 0 = transport/seek, rows 1..4 = 4 animated param tracks!
+node cmd: tchassis.cmd@1 {
+    ui <- ui_state.result;
+    params <- params;
+    domain = 5;
+}
+
+node prims_c: tchassis.emit_chrome@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    status <- status;
+    widgets <- widgets.result;
+    domain = 64;
+}
+node prims_p: tchassis.emit_panel@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    status <- status;
+    params <- params;
+    domain = 64;
+}
+node prims_all: ui_ecs.prim_merge2@1 {
+    a <- prims_c.result;
+    b <- prims_p.result;
+    domain = 128;
+}
+node tile_bins: ui_ecs.tile_bin@1 {
+    prims <- prims_all.result;
+    domain = max(vec2(1, 1), ceil(window() / 32));
+}
+
+node view: tchassis.view@1 {
+    world <- world;
+    glass_bg <- blur_v.result;
+    font_atlas <- font_atlas.result;
+    icon_atlas <- icon_atlas.result;
+    tile_bins <- tile_bins.result;
+    prims <- prims_all.result;
+    params <- params;
+    workspace <- workspace.result;
+    ui <- ui_state.result;
+    domain = window();
+}
+
+output result <- view.result;
+output stage_route <- route.result to stage;
+output proto_cmd <- cmd.result to protocol;

@@ -12,6 +12,8 @@ use "font.ent";
 use "icon_atlas.ent";
 use "glass.ent";
 use "dock_chassis.ent";
+use "json_scan.ent";
+use "pixel_pen_sem.ent";
 use "pixel_pen.ent";
 use "chassis.ent";
 

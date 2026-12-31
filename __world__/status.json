@@ -9,6 +9,7 @@
     "can_redo": false,
     "preview_node": -1,
     "frame": 420,
+    "time": 7.0,
     "fps": 144.0,
     "frame_ms": 1.84,
     "cpu_ms": 0.85,

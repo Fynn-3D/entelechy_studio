@@ -550,6 +550,12 @@ kernel studio.emit_chrome@1 {
             if u.hover_kind == 77 {
                 return up_text_packed(vec2(hx, ty), ch, min(20, max_c), ivec4(up_pack4(84, 65, 66, 32), up_pack4(79, 82, 32, 67), up_pack4(76, 73, 67, 75), up_pack4(32, 67, 79, 77)), ivec4(up_pack4(80, 76, 69, 84), 0, 0, 0), hclip, th.accent2);
             }
+            if u.pen.hover_kind == 4 && u.pen.sem_node_idx >= 0 {
+                return up_text_packed(vec2(hx, ty), ch, min(19, max_c), ivec4(up_pack4(74, 85, 77, 80), up_pack4(32, 84, 79, 32), up_pack4(83, 79, 85, 82), up_pack4(67, 69, 32, 78)), ivec4(up_pack4(79, 68, 69, 0), 0, 0, 0), hclip, th.accent2);
+            }
+            if u.pen.active {
+                return up_text_packed(vec2(hx, ty), ch, min(24, max_c), ivec4(up_pack4(67, 76, 73, 67), up_pack4(75, 32, 80, 73), up_pack4(78, 32, 47, 32), up_pack4(83, 72, 73, 70)), ivec4(up_pack4(84, 43, 67, 76), up_pack4(75, 32, 74, 77), 0, 0), hclip, vec4(1.0, 0.690, 0.0, 1.0));
+            }
             if has_nf {
                 return up_text_packed(vec2(hx, ty), ch, min(20, max_c), up_pack_arr20_t0(nf.id), up_pack_arr20_t1(nf.id), hclip, if st.preview_node == nf_idx { th.accent2 } else { th.ink });
             }

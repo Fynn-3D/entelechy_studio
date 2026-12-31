@@ -10,6 +10,7 @@
 //!   entelechy-player <world.esn|world.entc> --shell ./entelechy_studio
 //! Toggle live with F12.
 
+use "geometry.entpkg";
 use "text.entpkg";
 use "ui.entpkg";
 use "ui_ecs.entpkg";
@@ -26,7 +27,10 @@ use "kernels/card_eval.ent";
 use "kernels/ui_cards_ecs.ent";
 use "kernels/ui_ecs.ent";
 use "kernels/glass.ent";
+use "kernels/json_scan.ent";
+use "kernels/pixel_pen_sem.ent";
 use "kernels/pixel_pen.ent";
+use "kernels/node_handle3d.ent";
 use "kernels/nebula_layout.ent";
 use "kernels/nebula_raster.ent";
 use "kernels/pie_menu.ent";
@@ -137,6 +141,7 @@ node ui_state: studio.state_step@1 {
     kernels <- kernels;
     swatches <- swatches;
     proto_log <- proto_log;
+    reply <- reply;
     poses <~ nebula.result from neb_init.result;
     prev_pick_key <~ pick_probe.result from empty_pick_key.result;
     search_hits <~ search_hits.result from empty_search_hits.result;
@@ -535,6 +540,9 @@ node view: studio.view@1 {
     proto_log <- proto_log;
     reply <- reply;
     perf_hist <- perf_hist.result;
+    status <- status;
+    nodes <- nodes.result;
+    params <- params;
     workspace <- workspace.result;
     ui <- ui_state.result;
     domain = window();

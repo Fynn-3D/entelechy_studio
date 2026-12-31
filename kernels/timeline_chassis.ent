@@ -1,0 +1,201 @@
+// Pluggable Studio Docking Chassis — Standalone `TIMELINE` & F-Curve Preset (`timeline_chassis.ent`):
+// Default bottom-docked (`dock_edge = 2`) frosted-glass Sequencer emitting up to 5 simultaneous
+// protocol rows (`row 0`: transport/seek, `rows 1..4`: live F-Curve animated scene parameters!).
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "proto.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "dock_chassis.ent";
+use "pixel_pen_sem.ent";
+use "timeline.ent";
+
+struct TlChassisState {
+    dock_edge: Int;
+    drawer_extent: Float;
+    drawer_collapsed: Bool;
+    split_viewport: Bool;
+    hdr_icons_open: Bool;
+    hdr_icon_scroll: Float;
+    theme_id: Int;
+    glass_opacity: Float;
+
+    prev_down: Bool;
+    prev_z: Bool;
+    prev_y: Bool;
+    prev_s: Bool;
+    drag_mode: Int;
+    drag_moved: Bool;
+    drag_anchor: Vec2;
+    drag_orig: Float;
+    drag_preview_edge: Int;
+    hover_kind: Int;
+    hover_wid: Int;
+
+    cmd_seq: Int;
+    cmd_kind: Int;
+    capture_ptr: Bool;
+    capture_kbd: Bool;
+    cursor_id: Int;
+
+    tl: TimelineState;
+}
+
+fn tc_to_dock(c: TlChassisState) -> DockChassis {
+    return DockChassis {
+        dock_edge: c.dock_edge, drawer_extent: c.drawer_extent, drawer_collapsed: c.drawer_collapsed,
+        split_viewport: c.split_viewport, hdr_icons_open: c.hdr_icons_open, hdr_icon_scroll: c.hdr_icon_scroll,
+        theme_id: c.theme_id, glass_opacity: c.glass_opacity,
+        prev_down: c.prev_down, prev_z: c.prev_z, prev_y: c.prev_y, prev_s: c.prev_s,
+        drag_mode: c.drag_mode, drag_moved: c.drag_moved, drag_anchor: c.drag_anchor, drag_orig: c.drag_orig,
+        drag_preview_edge: c.drag_preview_edge, hover_kind: c.hover_kind, hover_wid: c.hover_wid,
+        cmd_seq: c.cmd_seq, cmd_kind: c.cmd_kind,
+        capture_ptr: c.capture_ptr, capture_kbd: c.capture_kbd, cursor_id: c.cursor_id
+    };
+}
+
+fn tc_from_dock(dc: DockChassis, tl: TimelineState) -> TlChassisState {
+    return TlChassisState {
+        dock_edge: dc.dock_edge, drawer_extent: dc.drawer_extent, drawer_collapsed: dc.drawer_collapsed,
+        split_viewport: dc.split_viewport, hdr_icons_open: dc.hdr_icons_open, hdr_icon_scroll: dc.hdr_icon_scroll,
+        theme_id: dc.theme_id, glass_opacity: dc.glass_opacity,
+        prev_down: dc.prev_down, prev_z: dc.prev_z, prev_y: dc.prev_y, prev_s: dc.prev_s,
+        drag_mode: dc.drag_mode, drag_moved: dc.drag_moved, drag_anchor: dc.drag_anchor, drag_orig: dc.drag_orig,
+        drag_preview_edge: dc.drag_preview_edge, hover_kind: dc.hover_kind, hover_wid: dc.hover_wid,
+        cmd_seq: dc.cmd_seq, cmd_kind: dc.cmd_kind,
+        capture_ptr: dc.capture_ptr, capture_kbd: dc.capture_kbd, cursor_id: dc.cursor_id,
+        tl: tl
+    };
+}
+
+kernel tchassis.workspace@1 {
+    requires { field.read; field.write; input.read; }
+    input ui: Rows<TlChassisState>;
+    output result: Rows<UiWorkspace>;
+    compute { return dock_chassis_workspace(max(window(), vec2(320.0, 180.0)), scale(), tc_to_dock(at(ui, 0))); }
+}
+
+kernel tchassis.widgets@1 {
+    requires { field.read; field.write; input.read; }
+    input ui: Rows<TlChassisState>;
+    input status: Rows<TlStatusRow>;
+    output result: Rows<UiWidget>;
+    compute { return dock_chassis_widget_slot(element(), tc_to_dock(at(ui, 0)), tl_status_to_base(at(status, 0)), max(window(), vec2(320.0, 180.0)), scale()); }
+}
+
+kernel tchassis.state_init@1 {
+    requires { field.write; }
+    output result: Rows<TlChassisState>;
+    compute {
+        // Default bottom-docked cinematic sequencer (`dock_edge = 2`, `224 px` tall)
+        let dc = DockChassis { ..dock_chassis_init(), dock_edge: 2, drawer_extent: 224.0 };
+        return tc_from_dock(dc, timeline_init());
+    }
+}
+
+kernel tchassis.state_step@1 {
+    requires { field.read; field.write; input.read; time.read; }
+    input previous: Rows<TlChassisState>;
+    input widgets: Rows<UiWidget>;
+    input status: Rows<TlStatusRow>;
+    input params: Rows<ParamRow>;
+    output result: Rows<TlChassisState>;
+    compute {
+        let prev = at(previous, 0);
+        let st = at(status, 0);
+        let base_st = tl_status_to_base(st);
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let q = pointer();
+        let down = pointer_down();
+        let clicked = down && !prev.prev_down;
+        let released = !down && prev.prev_down;
+        let wy = wheel().y;
+
+        let ctrl = key(17) || key(91);
+        let k_z = key(90); let k_y = key(89); let k_s = key(83);
+        let press_z = ctrl && k_z && !prev.prev_z;
+        let press_y = ctrl && k_y && !prev.prev_y;
+        let press_s = ctrl && k_s && !prev.prev_s;
+
+        let dc0 = tc_to_dock(prev);
+        let ws = dock_chassis_workspace(win, s, dc0);
+        let dc1 = dock_chassis_step(dc0, widgets, base_st, win, s, q, down, clicked, released, wy, k_z, k_y, k_s, press_z, press_y, press_s);
+
+        let area = dock_chassis_plugin_area(ws.body, s);
+        let blocked = prev.drag_mode != 0 || dc1.drag_mode != 0 || dc1.hover_wid >= 0;
+        let in_drawer = !dc1.drawer_collapsed && contains(ws.drawer, q);
+        let tl1 = timeline_step(
+            prev.tl, area, st, params, !dc1.drawer_collapsed, blocked,
+            q, down, clicked, time(),
+            in_drawer && key(32), !ctrl && key(73), !ctrl && (key(46) || key(8)), in_drawer && key(9),
+            in_drawer && key(37), in_drawer && key(39), s
+        );
+
+        let any_emit = tl1.emit_mask[0] != 0 || tl1.emit_mask[1] != 0 || tl1.emit_mask[2] != 0 || tl1.emit_mask[3] != 0;
+        let fired = dc1.cmd_kind != 0 || tl1.tr_cmd != 0 || any_emit;
+        let p_cur = if tl1.drag_mode == 1 { 4 } else if tl1.drag_mode == 2 { 3 } else if tl1.hover_btn != 0 || tl1.hover_kf_tr >= 0 { 1 } else { 0 };
+        let dc2 = dock_chassis_finalize(dc1, widgets, win, s, q, tl1.drag_mode != 0, false, p_cur, false, fired);
+        return tc_from_dock(dc2, tl1);
+    }
+}
+
+/// Multi-row Creation Protocol emitter (`domain = 5`):
+///   row 0    = Header / Transport / Seek (`pause`)
+///   rows 1..4 = Up to 4 simultaneous animated `param` tracks!
+kernel tchassis.cmd@1 {
+    requires { field.read; field.write; }
+    input ui: Rows<TlChassisState>;
+    input params: Rows<ParamRow>;
+    output result: Rows<StudioProtoCmd>;
+    compute {
+        let slot = element();
+        let c = at(ui, 0);
+        let z20 = [0; 20]; let z24 = [0; 24]; let z96 = [0; 96]; let z128 = [0; 128];
+        let empty = StudioProtoCmd {
+            id: 0, op: [0; 16], name: z24, node: z20, member: z24, kernel: z24, text: z96, raw: z128,
+            value_kind: 0, value: 0.0, vec: vec4(0.0, 0.0, 0.0, 1.0), enabled: false, clear: false, list: false
+        };
+        if slot == 0 {
+            if c.cmd_kind != 0 {
+                let hc = dock_chassis_header_cmd(tc_to_dock(c));
+                return StudioProtoCmd {
+                    id: hc.id, op: hc.op, name: hc.name, node: hc.node, member: hc.member,
+                    kernel: hc.kernel, text: hc.text, raw: widen_raw64_128(hc.raw),
+                    value_kind: hc.value_kind, value: hc.value, vec: hc.vec,
+                    enabled: hc.enabled, clear: hc.clear, list: hc.list
+                };
+            }
+            if c.tl.tr_cmd != 0 {
+                return StudioProtoCmd { ..empty, id: c.cmd_seq, raw: tl_pause_raw(c.tl.tr_cmd, c.tl.tr_paused, c.tl.tr_seek) };
+            }
+            return empty;
+        }
+        let tr = slot - 1;
+        if tr >= 0 && tr < 4 && c.tl.emit_mask[tr] != 0 {
+            let pi = c.tl.t_param[tr];
+            if pi >= 0 && pi < size(params) {
+                let p = at(params, pi);
+                return StudioProtoCmd {
+                    ..empty,
+                    id: c.cmd_seq * 8 + slot,
+                    op: proto_op_name(0),
+                    name: p.name,
+                    value_kind: if p.kind == 1 { 1 } else { 0 },
+                    value: c.tl.emit_val[tr]
+                };
+            }
+        }
+        return empty;
+    }
+}
+
+kernel tchassis.route@1 {
+    requires { field.read; field.write; input.read; }
+    input ui: Rows<TlChassisState>;
+    input workspace: Rows<UiWorkspace>;
+    output result: Rows<Float>;
+    compute { return dock_chassis_route_slot(tc_to_dock(at(ui, 0)), at(workspace, 0), element()); }
+}

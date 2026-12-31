@@ -1,0 +1,585 @@
+// Pure-`.ent` Multi-Track Parameter Timeline & Optical F-Curve Engine (`timeline.ent`):
+// Zero animation logic in Host Rust: uses only the canonical `Time` primitive (`status.time` +
+// `pause { paused, time, step }`) and streams interpolated `param` curves live over `to protocol`
+// (`domain = 5`: row 0 transport + rows 1..4 simultaneous parameter tracks!).
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "proto.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+use "workbench.ent";
+
+/// Extended StatusRow reading the Host's canonical `Time` primitive (`time: Float`).
+struct TlStatusRow {
+    loaded: Bool;
+    editable: Bool;
+    paused: Bool;
+    dirty: Bool;
+    thumbs_enabled: Bool;
+    can_undo: Bool;
+    can_redo: Bool;
+    preview_node: Int;
+    frame: Int;
+    time: Float;
+    fps: Float;
+    frame_ms: Float;
+    cpu_ms: Float;
+    gpu_ms: Float;
+    wait_ms: Float;
+    present_ms: Float;
+    node_count: Int;
+    edge_count: Int;
+    param_count: Int;
+    port_count: Int;
+    kernel_count: Int;
+    node_param_count: Int;
+    swatch_count: Int;
+    proto_log_count: Int;
+    world_w: Int;
+    world_h: Int;
+    scene: [Int; 24];
+    backend: [Int; 8];
+    status: [Int; 40];
+}
+
+fn tl_status_to_base(s: TlStatusRow) -> StatusRow {
+    return StatusRow {
+        loaded: s.loaded, editable: s.editable, paused: s.paused, dirty: s.dirty,
+        thumbs_enabled: s.thumbs_enabled, can_undo: s.can_undo, can_redo: s.can_redo,
+        preview_node: s.preview_node, frame: s.frame, fps: s.fps, frame_ms: s.frame_ms,
+        cpu_ms: s.cpu_ms, gpu_ms: s.gpu_ms, wait_ms: s.wait_ms, present_ms: s.present_ms,
+        node_count: s.node_count, edge_count: s.edge_count, param_count: s.param_count,
+        port_count: s.port_count, kernel_count: s.kernel_count, node_param_count: s.node_param_count,
+        swatch_count: s.swatch_count, proto_log_count: s.proto_log_count,
+        world_w: s.world_w, world_h: s.world_h,
+        scene: s.scene, backend: s.backend, status: s.status
+    };
+}
+
+/// Persistent state of the 4-Track × 8-Keyframe pure-`.ent` Timeline & F-Curve Sequencer.
+struct TimelineState {
+    inited: Bool;
+    duration: Float;         // timeline span in seconds (5 / 10 / 20 / 60)
+    playhead: Float;         // current playhead in [0, duration]
+    playing: Bool;
+    loop_on: Bool;
+    speed: Float;            // 0.25 / 0.5 / 1.0 / 2.0
+    interp: Int;             // 0=SMOOTH, 1=LINEAR, 2=EASE, 3=STEP
+    curve_mode: Bool;        // false=DOPE SHEET, true=OPTICAL F-CURVE
+    last_shell_t: Float;
+
+    // 4 parameter tracks (`t_param[tr]` = index into `params`, `-1` if unbound)
+    t_param: [Int; 4];
+    t_armed: [Int; 4];       // 1 = live-drives scene param, 0 = muted
+    t_count: [Int; 4];       // keyframe count `0..8` per track
+    kf_t: [Float; 32];       // keyframe timestamp [tr * 8 + k]
+    kf_v: [Float; 32];       // keyframe value [tr * 8 + k]
+    last_sent: [Float; 4];   // last emitted param value per track
+    emit_mask: [Int; 4];     // 1 = emit param row this frame
+    emit_val: [Float; 4];    // evaluated value to emit this frame
+
+    sel_track: Int;          // active track `0..3`
+    sel_kf: Int;             // selected keyframe `0..7` or `-1`
+    drag_mode: Int;          // 0=none, 1=scrub playhead, 2=drag keyframe
+    hover_btn: Int;          // 0=none, 1=rewind, 2=step-, 3=play, 4=step+, 5=loop, 6=dur, 7=interp, 8=mode, 9=add_key, 10=del_key, 11=demo, 20..23=track hdr, 30..33=arm dot
+    hover_kf_tr: Int;
+    hover_kf_idx: Int;
+
+    // Edge-triggered hotkeys
+    prev_space: Bool;
+    prev_i: Bool;
+    prev_del: Bool;
+    prev_tab: Bool;
+    prev_left: Bool;
+    prev_right: Bool;
+
+    // Transport command intent (row 0): 0=none, 1=pause_toggle, 2=seek, 3=step_back, 4=step_fwd
+    tr_cmd: Int;
+    tr_paused: Bool;
+    tr_seek: Float;
+}
+
+fn timeline_init() -> TimelineState {
+    return TimelineState {
+        inited: false,
+        duration: 10.0,
+        playhead: 0.0,
+        playing: false,
+        loop_on: true,
+        speed: 1.0,
+        interp: 0,
+        curve_mode: false,
+        last_shell_t: -1.0,
+        t_param: [-1, -1, -1, -1],
+        t_armed: [1, 1, 1, 1],
+        t_count: [0, 0, 0, 0],
+        kf_t: [0.0; 32],
+        kf_v: [0.0; 32],
+        last_sent: [-99999.0; 4],
+        emit_mask: [0; 4],
+        emit_val: [0.0; 4],
+        sel_track: 0,
+        sel_kf: -1,
+        drag_mode: 0,
+        hover_btn: 0,
+        hover_kf_tr: -1,
+        hover_kf_idx: -1,
+        prev_space: false, prev_i: false, prev_del: false, prev_tab: false, prev_left: false, prev_right: false,
+        tr_cmd: 0, tr_paused: false, tr_seek: 0.0
+    };
+}
+
+// ---------------------------------------------------------------- layout geometry inside drawer body
+
+fn tl_toolbar_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    return Rect { lo: area.lo, hi: vec2(area.hi.x, area.lo.y + 24.0 * k) };
+}
+
+fn tl_btn_rect(area: Rect, id: Int, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let y0 = area.lo.y + 2.0 * k;
+    let y1 = area.lo.y + 22.0 * k;
+    let x0 = area.lo.x;
+    if id == 1 { return Rect { lo: vec2(x0, y0), hi: vec2(x0 + 22.0 * k, y1) }; }              // |< Rewind
+    if id == 2 { return Rect { lo: vec2(x0 + 25.0 * k, y0), hi: vec2(x0 + 47.0 * k, y1) }; }   // <  Step -1
+    if id == 3 { return Rect { lo: vec2(x0 + 50.0 * k, y0), hi: vec2(x0 + 76.0 * k, y1) }; }   // > / || Play
+    if id == 4 { return Rect { lo: vec2(x0 + 79.0 * k, y0), hi: vec2(x0 + 101.0 * k, y1) }; }  // >  Step +1
+    if id == 5 { return Rect { lo: vec2(x0 + 106.0 * k, y0), hi: vec2(x0 + 144.0 * k, y1) }; } // LOOP
+    if id == 6 { return Rect { lo: vec2(x0 + 148.0 * k, y0), hi: vec2(x0 + 186.0 * k, y1) }; } // 10s
+    if id == 7 { return Rect { lo: vec2(x0 + 190.0 * k, y0), hi: vec2(x0 + 236.0 * k, y1) }; } // SMOOTH
+    if id == 8 { return Rect { lo: vec2(x0 + 240.0 * k, y0), hi: vec2(x0 + 292.0 * k, y1) }; } // CURVE/DOPE
+    if id == 9 { return Rect { lo: vec2(x0 + 298.0 * k, y0), hi: vec2(x0 + 346.0 * k, y1) }; } // +KEY (I)
+    if id == 10 { return Rect { lo: vec2(x0 + 350.0 * k, y0), hi: vec2(x0 + 388.0 * k, y1) }; } // DEL
+    if id == 11 { return Rect { lo: vec2(x0 + 392.0 * k, y0), hi: vec2(x0 + 440.0 * k, y1) }; } // DEMO
+    return Rect { lo: vec2(0.0, 0.0), hi: vec2(0.0, 0.0) };
+}
+
+fn tl_header_w(area: Rect, s: Float) -> Float {
+    let k = ui_scale(s);
+    return clamp(rect_size(area).x * 0.22, 108.0 * k, 168.0 * k);
+}
+
+fn tl_ruler_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let hw = tl_header_w(area, s);
+    let y0 = area.lo.y + 28.0 * k;
+    return Rect { lo: vec2(area.lo.x + hw + 6.0 * k, y0), hi: vec2(area.hi.x, y0 + 20.0 * k) };
+}
+
+fn tl_canvas_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let rr = tl_ruler_rect(area, s);
+    return Rect { lo: vec2(rr.lo.x, rr.hi.y + 2.0 * k), hi: vec2(area.hi.x, max(rr.hi.y + 44.0 * k, area.hi.y)) };
+}
+
+fn tl_track_hdr_rect(area: Rect, tr: Int, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let cr = tl_canvas_rect(area, s);
+    let lh = max(18.0 * k, rect_size(cr).y / 4.0);
+    let y0 = cr.lo.y + float(tr) * lh;
+    return Rect { lo: vec2(area.lo.x, y0 + 1.5 * k), hi: vec2(area.lo.x + tl_header_w(area, s), y0 + lh - 1.5 * k) };
+}
+
+fn tl_track_arm_rect(area: Rect, tr: Int, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let r = tl_track_hdr_rect(area, tr, s);
+    return Rect { lo: vec2(r.lo.x + 3.0 * k, r.lo.y + 2.0 * k), hi: vec2(r.lo.x + 19.0 * k, r.hi.y - 2.0 * k) };
+}
+
+fn tl_time_to_x(cr: Rect, dur: Float, t: Float) -> Float {
+    return mix(cr.lo.x + 6.0, cr.hi.x - 6.0, saturate(t / max(0.1, dur)));
+}
+
+fn tl_x_to_time(cr: Rect, dur: Float, x: Float) -> Float {
+    return saturate((x - (cr.lo.x + 6.0)) / max(1.0, rect_size(cr).x - 12.0)) * max(0.1, dur);
+}
+
+// ---------------------------------------------------------------- pure `.ent` F-Curve evaluator
+
+/// Evaluates track `tr` (`0..3`) at timestamp `t` using `tl.interp` (`0=SMOOTH, 1=LINEAR, 2=EASE, 3=STEP`).
+fn tl_eval_track(tl: TimelineState, tr: Int, t: Float) -> Float {
+    let cnt = clamp(tl.t_count[clamp(tr, 0, 3)], 0, 8);
+    if cnt <= 0 { return 0.0; }
+    let base = clamp(tr, 0, 3) * 8;
+    if cnt == 1 || t <= tl.kf_t[base] { return tl.kf_v[base]; }
+    if t >= tl.kf_t[base + cnt - 1] { return tl.kf_v[base + cnt - 1]; }
+
+    var seg = 0;
+    loop 7 {
+        let i = index();
+        if i + 1 < cnt && t >= tl.kf_t[base + i] { seg = i; }
+    }
+    let t0 = tl.kf_t[base + seg];
+    let t1 = tl.kf_t[base + seg + 1];
+    let v0 = tl.kf_v[base + seg];
+    let v1 = tl.kf_v[base + seg + 1];
+    let u = saturate((t - t0) / max(0.0001, t1 - t0));
+    if tl.interp == 3 { return v0; }                                              // STEP
+    if tl.interp == 1 { return mix(v0, v1, u); }                                  // LINEAR
+    if tl.interp == 2 {
+        // Smootherstep quintic ease-in-out
+        let e = u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
+        return mix(v0, v1, e);
+    }
+    // Catmull-Rom / cubic Hermite smooth curve (continuous C1 velocity across keyframes!)
+    let prev_v = if seg > 0 { tl.kf_v[base + seg - 1] } else { v0 };
+    let next_v = if seg + 2 < cnt { tl.kf_v[base + seg + 2] } else { v1 };
+    let m0 = (v1 - prev_v) * 0.5;
+    let m1 = (next_v - v0) * 0.5;
+    let u2 = u * u;
+    let u3 = u2 * u;
+    return (2.0 * u3 - 3.0 * u2 + 1.0) * v0 + (u3 - 2.0 * u2 + u) * m0
+        + (-2.0 * u3 + 3.0 * u2) * v1 + (u3 - u2) * m1;
+}
+
+/// Inserts or updates a keyframe `(t, val)` in sorted order on track `tr`.
+fn tl_insert_kf(tl: TimelineState, tr: Int, t: Float, val: Float) -> TimelineState {
+    let tid = clamp(tr, 0, 3);
+    let base = tid * 8;
+    var cnt = clamp(tl.t_count[tid], 0, 8);
+    var kt = tl.kf_t;
+    var kv = tl.kf_v;
+
+    // Update existing keyframe if within 0.08s
+    var replaced = -1;
+    loop 8 {
+        let i = index();
+        if i < cnt && abs(kt[base + i] - t) < 0.08 {
+            kt[base + i] = t;
+            kv[base + i] = val;
+            replaced = i;
+            break;
+        }
+    }
+    var picked = replaced;
+    if replaced < 0 {
+        if cnt < 8 {
+            var ins = cnt;
+            loop 8 {
+                let i = index();
+                if i < cnt && t < kt[base + i] { ins = i; break; }
+            }
+            // Shift right from end down to `ins`
+            var j = cnt;
+            loop 8 {
+                if j <= ins { break; }
+                kt[base + j] = kt[base + j - 1];
+                kv[base + j] = kv[base + j - 1];
+                j -= 1;
+            }
+            kt[base + ins] = t;
+            kv[base + ins] = val;
+            cnt += 1;
+            picked = ins;
+        } else {
+            kt[base + 7] = t;
+            kv[base + 7] = val;
+            picked = 7;
+        }
+    }
+    var ncnt = tl.t_count;
+    ncnt[tid] = cnt;
+    return TimelineState { ..tl, t_count: ncnt, kf_t: kt, kf_v: kv, sel_track: tid, sel_kf: picked };
+}
+
+/// Deletes keyframe `ki` on track `tr`.
+fn tl_delete_kf(tl: TimelineState, tr: Int, ki: Int) -> TimelineState {
+    let tid = clamp(tr, 0, 3);
+    let cnt = clamp(tl.t_count[tid], 0, 8);
+    if ki < 0 || ki >= cnt { return tl; }
+    let base = tid * 8;
+    var kt = tl.kf_t;
+    var kv = tl.kf_v;
+    var j = ki;
+    loop 8 {
+        if j + 1 >= cnt { break; }
+        kt[base + j] = kt[base + j + 1];
+        kv[base + j] = kv[base + j + 1];
+        j += 1;
+    }
+    var ncnt = tl.t_count;
+    ncnt[tid] = cnt - 1;
+    return TimelineState { ..tl, t_count: ncnt, kf_t: kt, kf_v: kv, sel_kf: min(ki, cnt - 2) };
+}
+
+/// Auto-binds up to 4 numeric scene params (`kind == 0 || kind == 1`) onto tracks `0..3`.
+fn tl_autobind_tracks(params: Rows<ParamRow>, p_count: Int) -> [Int; 4] {
+    var tp = [-1, -1, -1, -1];
+    let lim = min(max(0, min(p_count, size(params))), 64);
+    var slot = 0;
+    loop lim {
+        let i = index();
+        if slot >= 4 { break; }
+        let p = at(params, i);
+        if p.valid && (p.kind == 0 || p.kind == 1) {
+            tp[slot] = i;
+            slot += 1;
+        }
+    }
+    return tp;
+}
+
+/// Builds `{"op":"pause","time":<sec>}` or `{"op":"pause","paused":<b >}` into 128-byte `raw`.
+fn tl_pause_raw(tr_cmd: Int, paused: Bool, seek_t: Float) -> [Int; 128] {
+    var raw = [0; 128];
+    if tr_cmd == 1 {
+        let t_str = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 112, 97, 117, 115, 101, 100, 34, 58, 116, 114, 117, 101, 125];
+        let f_str = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 112, 97, 117, 115, 101, 100, 34, 58, 102, 97, 108, 115, 101, 125];
+        if paused { loop 28 { let i = index(); raw[i] = t_str[i]; } }
+        else { loop 29 { let i = index(); raw[i] = f_str[i]; } }
+        return raw;
+    }
+    if tr_cmd == 3 {
+        let s_m = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 115, 116, 101, 112, 34, 58, 45, 49, 125];
+        loop 24 { let i = index(); raw[i] = s_m[i]; }
+        return raw;
+    }
+    if tr_cmd == 4 {
+        let s_p = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 115, 116, 101, 112, 34, 58, 49, 125];
+        loop 23 { let i = index(); raw[i] = s_p[i]; }
+        return raw;
+    }
+    if tr_cmd == 2 {
+        // `{"op":"pause","time":<val>}`
+        let pre = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 116, 105, 109, 101, 34, 58]; // 21
+        loop 21 { let i = index(); raw[i] = pre[i]; }
+        let nw = min(12, number_width(max(0.0, seek_t), 2));
+        loop 12 {
+            let i = index();
+            if i < nw { raw[21 + i] = number_code(max(0.0, seek_t), 2, i); }
+        }
+        raw[21 + nw] = 125; // '}'
+    }
+    return raw;
+}
+
+/// Steps one frame of the pure-`.ent` Timeline & F-Curve engine.
+fn timeline_step(
+    prev: TimelineState,
+    area: Rect,
+    st: TlStatusRow,
+    params: Rows<ParamRow>,
+    drawer_open: Bool,
+    blocked: Bool,
+    q: Vec2,
+    down: Bool,
+    clicked: Bool,
+    now_t: Float,
+    k_space: Bool, k_i: Bool, k_del: Bool, k_tab: Bool, k_left: Bool, k_right: Bool,
+    s: Float
+) -> TimelineState {
+    let p_count = max(0, min(st.param_count, size(params)));
+    let tp = if !prev.inited { tl_autobind_tracks(params, p_count) } else { prev.t_param };
+    let dt = if prev.last_shell_t >= 0.0 { clamp(now_t - prev.last_shell_t, 0.0, 0.1) } else { 0.0 };
+
+    let p_space = k_space && !prev.prev_space;
+    let p_i = k_i && !prev.prev_i;
+    let p_del = k_del && !prev.prev_del;
+    let p_tab = k_tab && !prev.prev_tab;
+    let p_left = k_left && !prev.prev_left;
+    let p_right = k_right && !prev.prev_right;
+
+    let ruler = tl_ruler_rect(area, s);
+    let canvas = tl_canvas_rect(area, s);
+    let k = ui_scale(s);
+
+    // Hit-test toolbar buttons, track headers, arm toggles & keyframe diamonds
+    var hbtn = 0;
+    var hkf_tr = -1;
+    var hkf_i = -1;
+    if drawer_open && !blocked {
+        loop 11 {
+            let id = 1 + index();
+            if hbtn == 0 && contains(tl_btn_rect(area, id, s), q) { hbtn = id; }
+        }
+        loop 4 {
+            let tr = index();
+            if hbtn == 0 && contains(tl_track_arm_rect(area, tr, s), q) { hbtn = 30 + tr; }
+            else if hbtn == 0 && contains(tl_track_hdr_rect(area, tr, s), q) { hbtn = 20 + tr; }
+        }
+        if hbtn == 0 && contains(canvas, q) {
+            let lh = max(18.0 * k, rect_size(canvas).y / 4.0);
+            loop 4 {
+                let tr = index();
+                let cnt = clamp(prev.t_count[tr], 0, 8);
+                let pi = tp[tr];
+                let rng = if pi >= 0 && pi < p_count { param_ui_range(at(params, pi)) } else { vec3(0.0, 1.0, 0.01) };
+                loop 8 {
+                    let ki = index();
+                    if ki < cnt && hkf_tr < 0 {
+                        let kx = tl_time_to_x(canvas, prev.duration, prev.kf_t[tr * 8 + ki]);
+                        let ky = if prev.curve_mode {
+                            let frac = saturate((prev.kf_v[tr * 8 + ki] - rng.x) / max(0.0001, rng.y - rng.x));
+                            mix(canvas.hi.y - 8.0 * k, canvas.lo.y + 8.0 * k, frac)
+                        } else {
+                            canvas.lo.y + (float(tr) + 0.5) * lh
+                        };
+                        if length(q - vec2(kx, ky)) <= 9.0 * k { hkf_tr = tr; hkf_i = ki; }
+                    }
+                }
+            }
+        }
+    }
+
+    let click_btn = !blocked && clicked && hbtn > 0;
+    let click_rew = click_btn && hbtn == 1;
+    let click_sm = (click_btn && hbtn == 2) || (!blocked && p_left);
+    let click_play = (click_btn && hbtn == 3) || (!blocked && p_space);
+    let click_sp = (click_btn && hbtn == 4) || (!blocked && p_right);
+    let click_loop = click_btn && hbtn == 5;
+    let click_dur = click_btn && hbtn == 6;
+    let click_interp = click_btn && hbtn == 7;
+    let click_mode = (click_btn && hbtn == 8) || (!blocked && p_tab);
+    let click_add_kf = (click_btn && hbtn == 9) || (!blocked && p_i);
+    let click_del_kf = (click_btn && hbtn == 10) || (!blocked && p_del);
+    let click_demo = click_btn && hbtn == 11;
+    let click_trk = click_btn && hbtn >= 20 && hbtn <= 23;
+    let click_arm = click_btn && hbtn >= 30 && hbtn <= 33;
+
+    let start_kf_drag = !blocked && clicked && hkf_tr >= 0;
+    let start_scrub = !blocked && clicked && hbtn == 0 && !start_kf_drag && (contains(ruler, q) || contains(canvas, q));
+    let next_drag = if !down { 0 } else if start_kf_drag { 2 } else if start_scrub { 1 } else { prev.drag_mode };
+
+    let next_dur = if click_dur {
+        if prev.duration < 7.0 { 10.0 } else if prev.duration < 15.0 { 20.0 } else if prev.duration < 40.0 { 60.0 } else { 5.0 }
+    } else { prev.duration };
+    let next_loop = if click_loop { !prev.loop_on } else { prev.loop_on };
+    let next_interp = if click_interp { (prev.interp + 1) % 4 } else { prev.interp };
+    let next_curve = if click_mode { !prev.curve_mode } else { prev.curve_mode };
+
+    // Playhead update (smooth local playback, live ruler scrubbing, or Host `status.time` init)
+    let want_play = if !prev.inited { !st.paused } else if click_play { !prev.playing } else if click_sm || click_sp { false } else { prev.playing };
+    let base_ph = if !prev.inited {
+        let m = st.time - floor(st.time / max(0.1, next_dur)) * max(0.1, next_dur);
+        clamp(m, 0.0, next_dur)
+    } else { prev.playhead };
+    let stepped_ph = if next_drag == 1 {
+        tl_x_to_time(canvas, next_dur, q.x)
+    } else if click_rew {
+        0.0
+    } else if click_sm {
+        max(0.0, base_ph - (1.0 / 60.0))
+    } else if click_sp {
+        min(next_dur, base_ph + (1.0 / 60.0))
+    } else if want_play {
+        let adv = base_ph + dt * prev.speed;
+        if adv > next_dur { if next_loop { adv - next_dur } else { next_dur } } else { adv }
+    } else { base_ph };
+
+    // Track selection & arm toggle
+    var next_arm = prev.t_armed;
+    if click_arm { let ti = hbtn - 30; next_arm[ti] = if next_arm[ti] != 0 { 0 } else { 1 }; }
+    var next_tp = tp;
+    let next_sel_tr = if start_kf_drag { hkf_tr } else if click_trk { hbtn - 20 } else { prev.sel_track };
+    if click_trk && next_sel_tr == prev.sel_track && p_count > 1 {
+        // Clicking an already-selected track cycles it to the next numeric scene parameter!
+        let cur_p = next_tp[next_sel_tr];
+        var nxt = cur_p;
+        loop 64 {
+            let step_i = (max(0, cur_p) + 1 + index()) % max(1, p_count);
+            if step_i < size(params) && at(params, step_i).valid && (at(params, step_i).kind == 0 || at(params, step_i).kind == 1) {
+                nxt = step_i;
+                break;
+            }
+        }
+        next_tp[next_sel_tr] = nxt;
+    }
+
+    var st1 = TimelineState {
+        ..prev,
+        inited: true,
+        duration: next_dur,
+        playhead: stepped_ph,
+        playing: want_play,
+        loop_on: next_loop,
+        interp: next_interp,
+        curve_mode: next_curve,
+        last_shell_t: now_t,
+        t_param: next_tp,
+        t_armed: next_arm,
+        sel_track: next_sel_tr,
+        sel_kf: if start_kf_drag { hkf_i } else if click_trk { -1 } else { prev.sel_kf },
+        drag_mode: next_drag,
+        hover_btn: hbtn,
+        hover_kf_tr: hkf_tr,
+        hover_kf_idx: hkf_i,
+        prev_space: k_space, prev_i: k_i, prev_del: k_del, prev_tab: k_tab, prev_left: k_left, prev_right: k_right
+    };
+
+    // Dragging selected keyframe horizontally (retime) & vertically in Curve mode (sculpt value!)
+    if next_drag == 2 && st1.sel_kf >= 0 && st1.sel_kf < st1.t_count[st1.sel_track] {
+        let tid = st1.sel_track;
+        let ki = st1.sel_kf;
+        let base = tid * 8;
+        let pi = st1.t_param[tid];
+        let rng = if pi >= 0 && pi < p_count { param_ui_range(at(params, pi)) } else { vec3(0.0, 1.0, 0.01) };
+        let lo_t = if ki > 0 { st1.kf_t[base + ki - 1] + 0.05 } else { 0.0 };
+        let hi_t = if ki + 1 < st1.t_count[tid] { st1.kf_t[base + ki + 1] - 0.05 } else { next_dur };
+        var kt = st1.kf_t;
+        var kv = st1.kf_v;
+        kt[base + ki] = clamp(tl_x_to_time(canvas, next_dur, q.x), lo_t, max(lo_t, hi_t));
+        if st1.curve_mode {
+            let fy = saturate((canvas.hi.y - 8.0 * k - q.y) / max(1.0, rect_size(canvas).y - 16.0 * k));
+            kv[base + ki] = mix(rng.x, rng.y, fy);
+        }
+        st1 = TimelineState { ..st1, kf_t: kt, kf_v: kv };
+    }
+
+    // Insert Keyframe (`I` / `+KEY`), Delete Keyframe (`Del`), or 1-Click Demo Arc (`DEMO`)
+    let act_p = st1.t_param[st1.sel_track];
+    if click_add_kf && act_p >= 0 && act_p < p_count {
+        st1 = tl_insert_kf(st1, st1.sel_track, st1.playhead, at(params, act_p).value);
+    } else if click_del_kf && st1.sel_kf >= 0 {
+        st1 = tl_delete_kf(st1, st1.sel_track, st1.sel_kf);
+    } else if click_demo && act_p >= 0 && act_p < p_count {
+        let p = at(params, act_p);
+        let rng = param_ui_range(p);
+        let lo_v = mix(rng.x, p.value, 0.35);
+        let hi_v = mix(p.value, rng.y, 0.75);
+        st1 = tl_insert_kf(st1, st1.sel_track, 0.0, lo_v);
+        st1 = tl_insert_kf(st1, st1.sel_track, next_dur * 0.5, hi_v);
+        st1 = tl_insert_kf(st1, st1.sel_track, next_dur, lo_v);
+        var arm_d = st1.t_armed;
+        arm_d[st1.sel_track] = 1;
+        st1 = TimelineState { ..st1, t_armed: arm_d, curve_mode: true };
+    }
+
+    // Transport command (row 0)
+    let tr_cmd = if click_play { 1 }
+        else if click_rew || next_drag == 1 { 2 }
+        else if click_sm { 3 }
+        else if click_sp { 4 }
+        else { 0 };
+
+    // Evaluate all 4 armed parameter tracks & mark changed values for live `to protocol` emission!
+    var emask = [0; 4];
+    var evals = [0.0; 4];
+    var lsent = st1.last_sent;
+    let drive_now = want_play || next_drag != 0 || click_rew || click_sm || click_sp || click_demo;
+    loop 4 {
+        let tr = index();
+        let pi = st1.t_param[tr];
+        if drive_now && st1.t_armed[tr] != 0 && st1.t_count[tr] >= 2 && pi >= 0 && pi < p_count {
+            let v = tl_eval_track(st1, tr, st1.playhead);
+            evals[tr] = v;
+            if abs(v - lsent[tr]) > 0.0015 {
+                emask[tr] = 1;
+                lsent[tr] = v;
+            }
+        }
+    }
+
+    return TimelineState {
+        ..st1,
+        last_sent: lsent,
+        emit_mask: emask,
+        emit_val: evals,
+        tr_cmd: tr_cmd,
+        tr_paused: !want_play,
+        tr_seek: st1.playhead
+    };
+}

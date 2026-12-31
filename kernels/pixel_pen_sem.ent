@@ -1,0 +1,163 @@
+// Pure-`.ent` Semantic Pixel Atom Pen Discovery, 128-Byte Protocol Emitter & Reply Parser:
+// Zero 3D/product code in Rust Host: discovers target `native.rasterize`/`native.cover` Surface nodes
+// directly from `__world__/nodes.json`, emits standard `attention(..., nodes:["<node>.surface"])`,
+// and parses returned primitive `id`, `depth`, and `normal` directly from `input reply: Rows<Int>`.
+use "text.entpkg";
+use "proto.entpkg";
+use "types.ent";
+use "json_scan.ent";
+
+/// Auto-discovers the primary screen-space `Surface` node (`native.rasterize` / `native.cover`)
+/// purely inside `.ent` from `nodes`. Returns `ivec2(node_idx, has_surface_port)` (`x = -1` if none).
+fn pen_discover_surface_node(nodes: Rows<NodeRow>, n_count: Int) -> IVec2 {
+    let lim = min(max(0, min(n_count, size(nodes))), 512);
+    if lim <= 0 { return ivec2(-1, 0); }
+    let pat_rast: [Int; 16] = [110, 97, 116, 105, 118, 101, 46, 114, 97, 115, 116, 101, 114, 105, 122, 101]; // "native.rasterize"
+    let pat_cov:  [Int; 16] = [110, 97, 116, 105, 118, 101, 46, 99, 111, 118, 101, 114, 0, 0, 0, 0];          // "native.cover"
+    let pat_main: [Int; 8]  = [109, 97, 105, 110, 0, 0, 0, 0];       // "main"
+    let pat_shad: [Int; 8]  = [115, 104, 97, 100, 111, 119, 0, 0];   // "shadow"
+    let pat_refl: [Int; 8]  = [114, 101, 102, 108, 0, 0, 0, 0];      // "refl"
+    let pat_gbuf: [Int; 8]  = [103, 98, 117, 102, 0, 0, 0, 0];       // "gbuf"
+
+    var best_idx = -1;
+    var best_score = 0;
+    var best_surf = 0;
+    loop lim {
+        let i = index();
+        let n = at(nodes, i);
+        if n.valid {
+            let is_rast = str24_starts(n.kernel, pat_rast, 16);
+            let is_cov = !is_rast && str24_starts(n.kernel, pat_cov, 12);
+            if is_rast || is_cov {
+                var sc = if is_rast { 100 } else { 90 };
+                if str20_contains(n.id, pat_main, 4) { sc += 30; }
+                if str20_contains(n.id, pat_gbuf, 4) { sc += 20; }
+                if str20_contains(n.id, pat_shad, 6) { sc -= 60; }
+                if str20_contains(n.id, pat_refl, 4) { sc -= 50; }
+                if sc > best_score {
+                    best_score = sc;
+                    best_idx = i;
+                    best_surf = if is_rast { 1 } else { 0 };
+                }
+            }
+        }
+    }
+    return ivec2(best_idx, best_surf);
+}
+
+/// Parses `"probe" -> "nodes" -> { "id", "depth", "normal.{x,y,z}" }` directly from `reply`.
+fn pen_parse_semantic_reply(prev: PixelPenState, reply: Rows<Int>) -> PixelPenState {
+    if prev.pin_count <= 0 || size(reply) < 32 { return prev; }
+    let k_probe: [Int; 16] = [112, 114, 111, 98, 101, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // "probe"
+    let p_probe = json_find_key(reply, k_probe, 5, 0);
+    if p_probe < 0 { return prev; }
+
+    let k_nodes: [Int; 16] = [110, 111, 100, 101, 115, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // "nodes"
+    let p_nodes = json_find_key(reply, k_nodes, 5, p_probe);
+    if p_nodes < 0 { return prev; }
+
+    let k_val: [Int; 16] = [118, 97, 108, 117, 101, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];   // "value"
+    let p_val = json_find_key(reply, k_val, 5, p_nodes);
+    let base = if p_val >= 0 { p_val } else { p_nodes };
+
+    let k_id:    [Int; 16] = [105, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];                 // "id"
+    let k_depth: [Int; 16] = [100, 101, 112, 116, 104, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];           // "depth"
+    let k_nx:    [Int; 16] = [110, 111, 114, 109, 97, 108, 46, 120, 0, 0, 0, 0, 0, 0, 0, 0];       // "normal.x"
+    let k_ny:    [Int; 16] = [110, 111, 114, 109, 97, 108, 46, 121, 0, 0, 0, 0, 0, 0, 0, 0];       // "normal.y"
+    let k_nz:    [Int; 16] = [110, 111, 114, 109, 97, 108, 46, 122, 0, 0, 0, 0, 0, 0, 0, 0];       // "normal.z"
+
+    let p_id = json_find_key(reply, k_id, 2, base);
+    let p_dp = json_find_key(reply, k_depth, 5, base);
+    if p_id < 0 && p_dp < 0 { return prev; }
+
+    let prim_id = if p_id >= 0 { json_parse_int(reply, p_id) } else { -1 };
+    let depth = if p_dp >= 0 { json_parse_float(reply, p_dp) } else { 0.0 };
+    let p_nx = json_find_key(reply, k_nx, 8, base);
+    let p_ny = json_find_key(reply, k_ny, 8, base);
+    let p_nz = json_find_key(reply, k_nz, 8, base);
+    let nrm = vec3(
+        if p_nx >= 0 { json_parse_float(reply, p_nx) } else { 0.0 },
+        if p_ny >= 0 { json_parse_float(reply, p_ny) } else { 1.0 },
+        if p_nz >= 0 { json_parse_float(reply, p_nz) } else { 0.0 }
+    );
+    return PixelPenState {
+        ..prev,
+        sem_hit_valid: true,
+        sem_prim_id: prim_id,
+        sem_depth: depth,
+        sem_normal: nrm
+    };
+}
+
+/// Character at offset `k` of `{"op":"attention","at":[<px>,<py>],"probe":true,"pin":true}`
+/// or with `,"nodes":["<node>.surface"]` when a semantic surface node was discovered (<= 112 bytes).
+fn pen_sem_json_ch(pen: PixelPenState, k: Int) -> Int {
+    let pre = [
+        123, 34, 111, 112, 34, 58, 34, 97, 116, 116, 101, 110, 116, 105, 111, 110,
+        34, 44, 34, 97, 116, 34, 58, 91
+    ];
+    if k < 24 { return pre[clamp(k, 0, 23)]; }
+    let wx = digit_count(pen.last_px);
+    let k1 = k - 24;
+    if k1 < wx { return digit_code(pen.last_px, k1); }
+    let k2 = k1 - wx;
+    if k2 == 0 { return 44; } // ','
+    let k3 = k2 - 1;
+    let wy = digit_count(pen.last_py);
+    if k3 < wy { return digit_code(pen.last_py, k3); }
+    let k4 = k3 - wy;
+    let mid = [
+        93, 44, 34, 112, 114, 111, 98, 101, 34, 58, 116, 114, 117, 101,
+        44, 34, 112, 105, 110, 34, 58, 116, 114, 117, 101
+    ]; // `],"probe":true,"pin":true` (25 chars)
+    if k4 < 25 { return mid[clamp(k4, 0, 24)]; }
+
+    let nlen = if pen.sem_node_idx >= 0 { str20_len(pen.sem_node_id) } else { 0 };
+    let k5 = k4 - 25;
+    if nlen <= 0 {
+        return if k5 == 0 { 125 } else { 0 }; // '}'
+    }
+    let npref = [44, 34, 110, 111, 100, 101, 115, 34, 58, 91, 34]; // `,"nodes":["` (11 chars)
+    if k5 < 11 { return npref[clamp(k5, 0, 10)]; }
+    let k6 = k5 - 11;
+    if k6 < nlen { return pen.sem_node_id[clamp(k6, 0, 19)]; }
+    let k7 = k6 - nlen;
+    if pen.sem_port_surface {
+        let surf = [46, 115, 117, 114, 102, 97, 99, 101, 34, 93, 125]; // `.surface"]}` (11 chars)
+        return if k7 >= 0 && k7 < 11 { surf[clamp(k7, 0, 10)] } else { 0 };
+    }
+    let end3 = [34, 93, 125]; // `"]}` (3 chars)
+    return if k7 >= 0 && k7 < 3 { end3[clamp(k7, 0, 2)] } else { 0 };
+}
+
+/// Converts a 64-byte `ProtoCmd.raw` into a 128-byte `StudioProtoCmd.raw`.
+fn widen_raw64_128(r: [Int; 64]) -> [Int; 128] {
+    var out = [0; 128];
+    loop 64 {
+        let i = index();
+        out[i] = r[i];
+    }
+    return out;
+}
+
+/// Emits 128-byte `raw` buffer for a Semantic Pixel Atom Pen pin or clear command.
+fn pixel_pen_sem_raw(pen: PixelPenState) -> [Int; 128] {
+    var raw = [0; 128];
+    if pen.cmd_kind == 1 {
+        loop 128 {
+            let k = index();
+            let ch = pen_sem_json_ch(pen, k);
+            if ch == 0 { break; }
+            raw[k] = ch;
+        }
+        return raw;
+    }
+    if pen.cmd_kind == 2 {
+        let clr = [
+            123, 34, 111, 112, 34, 58, 34, 97, 116, 116, 101, 110, 116, 105, 111, 110,
+            34, 44, 34, 109, 97, 114, 107, 34, 58, 110, 117, 108, 108, 125
+        ];
+        loop 30 { let k = index(); raw[k] = clr[k]; }
+    }
+    return raw;
+}

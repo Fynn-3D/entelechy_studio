@@ -15,6 +15,8 @@ use "theme.ent";
 use "font.ent";
 use "icon_atlas.ent";
 use "glass.ent";
+use "json_scan.ent";
+use "pixel_pen_sem.ent";
 
 // ---------------------------------------------------------------- exact world-pixel <-> screen bijection
 
@@ -107,7 +109,7 @@ fn pen_clear_rect(area: Rect, s: Float) -> Rect {
 
 // ---------------------------------------------------------------- interaction step & protocol command
 
-/// Steps one frame of the Pixel Atom Pen (toggle, world-pixel clicking, pin ring buffer, clear).
+/// Steps one frame of the Semantic Pixel Atom Pen (toggle, world-pixel clicking, pin ring buffer, semantic jump, clear).
 fn pixel_pen_step(
     prev: PixelPenState,
     ws: UiWorkspace,
@@ -121,8 +123,12 @@ fn pixel_pen_step(
     clicked: Bool,
     rmb_down: Bool,
     ctrl: Bool,
+    shift: Bool,
     k_p: Bool,
     press_esc: Bool,
+    sem_idx: Int,
+    sem_id: [Int; 20],
+    sem_surf: Bool,
     s: Float
 ) -> PixelPenState {
     let press_p = ctrl && k_p && !prev.prev_p;
@@ -137,8 +143,10 @@ fn pixel_pen_step(
 
     let tog_r = pen_toggle_rect(area, s);
     let clr_r = pen_clear_rect(area, s);
+    let rd_r = pen_readout_rect(area, s);
     let tog_ok = bus_visible && rect_size(tog_r).x >= 14.0;
     let clr_ok = bus_visible && prev.pin_count > 0 && rect_size(clr_r).x >= 12.0;
+    let rd_ok = bus_visible && prev.pin_count > 0 && sem_idx >= 0 && pen_show_readout(area, s) && rect_size(rd_r).x >= 20.0;
 
     let world_px = if !in_drawer && !in_reopen {
         pen_screen_to_world_px(q, ws.world_viewport, world_sz)
@@ -148,15 +156,18 @@ fn pixel_pen_step(
 
     let hk = if !blocked && tog_ok && contains(tog_r, q) { 1 }
         else if !blocked && clr_ok && contains(clr_r, q) { 2 }
+        else if !blocked && rd_ok && contains(rd_r, q) { 4 }
         else if !blocked && prev.active && world_px.x >= 0 { 3 }
         else { 0 };
 
     let click_tog = !blocked && clicked && hk == 1;
     let click_clr = !blocked && clicked && hk == 2;
+    let click_jump = !blocked && clicked && hk == 4 && sem_idx >= 0;
     let disarm = prev.active && (rmb_clicked || (press_esc && !proto_focused));
     let next_active = if click_tog || press_p { !prev.active } else if disarm { false } else { prev.active };
 
-    let drop_pin = !blocked && prev.active && !disarm && !click_tog && !click_clr && clicked && hk == 3 && world_px.x >= 0;
+    let drop_pin = !blocked && prev.active && !disarm && !click_tog && !click_clr && !click_jump && clicked && hk == 3 && world_px.x >= 0;
+    let jump_node = if click_jump || (drop_pin && shift && sem_idx >= 0) { sem_idx } else { -1 };
 
     var nx = prev.pin_x;
     var ny = prev.pin_y;
@@ -191,6 +202,7 @@ fn pixel_pen_step(
     }
 
     let ckind = if drop_pin { 1 } else if click_clr { 2 } else { 0 };
+    let keep_sem = !click_clr && !drop_pin && prev.sem_hit_valid;
     return PixelPenState {
         active: next_active,
         pin_count: ncnt,
@@ -203,55 +215,25 @@ fn pixel_pen_step(
         hover_kind: hk,
         prev_p: k_p,
         prev_rmb: rmb_down,
-        cmd_kind: ckind
+        cmd_kind: ckind,
+        sem_node_idx: sem_idx,
+        sem_node_id: sem_id,
+        sem_port_surface: sem_surf,
+        sem_hit_valid: keep_sem,
+        sem_prim_id: if keep_sem { prev.sem_prim_id } else { -1 },
+        sem_depth: if keep_sem { prev.sem_depth } else { 0.0 },
+        sem_normal: if keep_sem { prev.sem_normal } else { vec3(0.0, 1.0, 0.0) },
+        jump_node: jump_node
     };
 }
 
-/// Character at offset `k` of `{"op":"attention","at":[<px>,<py>],"probe":true,"pin":true}` (`<= 61` bytes).
-fn pen_pin_json_ch(px: Int, py: Int, k: Int) -> Int {
-    let pre = [
-        123, 34, 111, 112, 34, 58, 34, 97, 116, 116, 101, 110, 116, 105, 111, 110,
-        34, 44, 34, 97, 116, 34, 58, 91
-    ];
-    if k < 24 { return pre[clamp(k, 0, 23)]; }
-    let wx = digit_count(px);
-    let k1 = k - 24;
-    if k1 < wx { return digit_code(px, k1); }
-    let k2 = k1 - wx;
-    if k2 == 0 { return 44; } // ','
-    let k3 = k2 - 1;
-    let wy = digit_count(py);
-    if k3 < wy { return digit_code(py, k3); }
-    let k4 = k3 - wy;
-    let suf = [
-        93, 44, 34, 112, 114, 111, 98, 101, 34, 58, 116, 114, 117, 101,
-        44, 34, 112, 105, 110, 34, 58, 116, 114, 117, 101, 125
-    ];
-    return if k4 >= 0 && k4 < 26 { suf[clamp(k4, 0, 25)] } else { 0 };
-}
-
-/// Emits typed `ProtoCmd` for a Pixel Atom Pen pin or clear action.
+/// Emits 64-byte `ProtoCmd` for standalone `proto.esn` Pixel Atom Pen actions.
 fn pixel_pen_cmd(pen: PixelPenState, seq_id: Int) -> ProtoCmd {
-    if pen.cmd_kind == 1 {
-        var raw = [0; 64];
-        loop 64 {
-            let k = index();
-            let ch = pen_pin_json_ch(pen.last_px, pen.last_py, k);
-            if ch == 0 { break; }
-            raw[k] = ch;
-        }
-        return ProtoCmd { ..proto_cmd_empty(), id: seq_id, raw: raw };
-    }
-    if pen.cmd_kind == 2 {
-        let raw: [Int; 64] = [
-            123, 34, 111, 112, 34, 58, 34, 97, 116, 116, 101, 110, 116, 105, 111, 110,
-            34, 44, 34, 109, 97, 114, 107, 34, 58, 110, 117, 108, 108, 125, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-        ];
-        return ProtoCmd { ..proto_cmd_empty(), id: seq_id, raw: raw };
-    }
-    return proto_cmd_empty();
+    if pen.cmd_kind == 0 { return proto_cmd_empty(); }
+    let r128 = pixel_pen_sem_raw(pen);
+    var raw = [0; 64];
+    loop 64 { let k = index(); raw[k] = r128[k]; }
+    return ProtoCmd { ..proto_cmd_empty(), id: seq_id, raw: raw };
 }
 
 // ---------------------------------------------------------------- bus-bar `UiPrim` slots (`28..35` in `emit_chrome`)
@@ -342,8 +324,10 @@ fn pixel_pen_chrome_slot(
     if pen.pin_count > 0 {
         let last_id = pen.pin_id[clamp(pen.pin_count - 1, 0, 7)];
         if id == 30 {
-            let bd = if pen.active { vec4(gold.rgb, 0.58) } else { vec4(th.border_rgb, 0.26) };
-            return up_rect(rr, area4, 2.5 * k, vec4(th.card_rgb, mix(0.46, 0.84, op)), 1.0, bd);
+            let hov_rd = pen.hover_kind == 4 && pen.sem_node_idx >= 0;
+            let bg = if hov_rd { vec4(th.accent2.rgb, 0.24) } else { vec4(th.card_rgb, mix(0.46, 0.84, op)) };
+            let bd = if hov_rd { th.accent2 } else if pen.active || pen.sem_hit_valid { vec4(gold.rgb, 0.62) } else { vec4(th.border_rgb, 0.26) };
+            return up_rect(rr, area4, 2.5 * k, bg, 1.0, bd);
         }
         if id == 31 {
             // Custom GPU live swatch (`tag = 9`): samples `at(world, ivec2(last_px, last_py))`!
@@ -449,6 +433,41 @@ fn pen_draw_pin(
         out = over(out, over(over(bg, bd), txt));
     }
     return out;
+}
+
+/// Optional pure-GPU semantic sub-badge below latest pin (`T#<prim_id>`) when `Surface` hit parsed!
+fn pen_draw_sem_badge(
+    atlas: Grid<Float as unorm8>,
+    pc: Vec2,
+    prim_id: Int,
+    vis_hi_x: Float,
+    accent2: Vec4,
+    k: Float,
+    q: Vec2
+) -> Vec4 {
+    if prim_id < 0 || abs(q.x - pc.x) > 104.0 * k || abs(q.y - pc.y) > 36.0 * k { return clear(); }
+    let ch = 9.8 * k;
+    let adv = ttf_advance(ch);
+    let dn = digit_count(prim_id);
+    let len = min(10, dn + 2);
+    let pw = float(len) * adv + 9.0 * k;
+    let ph = 14.0 * k;
+    let flip_l = pc.x + 11.0 * k + pw > vis_hi_x - 4.0 * k;
+    let bx = if flip_l { pc.x - 11.0 * k - pw } else { pc.x + 11.0 * k };
+    let by = pc.y + 4.0 * k;
+    let r = Rect { lo: vec2(floor(bx), floor(by)), hi: vec2(floor(bx + pw), floor(by + ph)) };
+    if !near_rect(r, q, 1.5) { return clear(); }
+    var c = [0; 16];
+    c[0] = 84; c[1] = 35; // "T#"
+    loop 8 {
+        let i = index();
+        if i < dn { c[2 + i] = digit_code(prim_id, i); }
+    }
+    let t0 = ivec4(up_pack4(c[0], c[1], c[2], c[3]), up_pack4(c[4], c[5], c[6], c[7]), up_pack4(c[8], c[9], 0, 0), 0);
+    let bg = fill(r, 3.0 * k, vec4(0.035, 0.045, 0.070, 0.90), q);
+    let bd = outline(r, 3.0 * k, 1.0, vec4(accent2.rgb, 0.85), q);
+    let txt = pen_draw_packed_text(atlas, vec2(r.lo.x + 4.5 * k, rect_middle(r).y - ch * 0.5), ch, len, t0, accent2, q);
+    return over(over(bg, bd), txt);
 }
 
 /// Evaluates the live 120 FPS pure-GPU 9x9 Optical Pixel Loupe + Crosshair when armed over the world.
@@ -599,6 +618,9 @@ fn pixel_pen_eval_viewport(
                 let pc = pen_world_px_to_screen(pen.pin_x[i], pen.pin_y[i], vp, src_sz);
                 let pin_px = pen_draw_pin(atlas, pc, pen.pin_id[i], i == cnt - 1, vis.hi.x, t_now, k, q);
                 acc = over(acc, pin_px);
+                if i == cnt - 1 && pen.sem_hit_valid && pen.sem_prim_id >= 0 {
+                    acc = over(acc, pen_draw_sem_badge(atlas, pc, pen.sem_prim_id, vis.hi.x, th.accent2, k, q));
+                }
             }
         }
     }

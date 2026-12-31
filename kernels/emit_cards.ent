@@ -229,9 +229,12 @@ fn emit_param_card_sub(
     if sub == 2 {
         if !show_badge { return up_empty(); }
         let ch_b = 9.6 * k;
-        let blen = ec_kind_len(p.kind);
+        let is_v3 = p.kind == 4;
+        let blen = if is_v3 { 4 } else { ec_kind_len(p.kind) };
+        let bt0 = if is_v3 { ivec4(up_pack4(86, 69, 67, 51), 0, 0, 0) } else { ec_kind_t0(p.kind) };
+        let bcol = if is_v3 { vec4(1.0, 0.72, 0.14, 1.0) } else { tcol };
         let org = vec2(rect_middle(br).x - float(blen) * ttf_advance(ch_b) * 0.5, rect_middle(br).y - ch_b * 0.5);
-        return up_text_packed(org, ch_b, blen, ec_kind_t0(p.kind), ivec4(0, 0, 0, 0), clip, vec4(tcol.rgb, 0.94));
+        return up_text_packed(org, ch_b, blen, bt0, ivec4(0, 0, 0, 0), clip, vec4(bcol.rgb, 0.96));
     }
     if sub == 3 {
         return up_text_packed(vec2(name_x, name_y), ch, max_nc, up_pack_arr24_t0(p.name), up_pack_arr24_t1(p.name), clip, th.ink);
@@ -267,6 +270,21 @@ fn emit_param_card_sub(
             return up_text_packed(org, ch_b, slen, t0, ivec4(0, 0, 0, 0), clip, if on { th.on_accent } else { th.dim });
         }
         return up_empty();
+    }
+
+    if p.kind == 4 || p.kind == 5 {
+        // Spatial Vec3 coordinate readout (`X` Red, `Y` Green, `Z` Blue) synced live with 3D Viewport Handle!
+        let live_v3 = if is_node && (u.h3d.dragging || u.h3d.modal) && u.h3d.param_idx == idx {
+            u.h3d.cur_val
+        } else {
+            vec3(p.x, p.y, p.z)
+        };
+        let vy = card.hi.y - 17.5 * k;
+        let col_w = max(44.0 * k, (rect_size(card).x - 20.0 * k) / 3.0);
+        let ci = sub - 5;
+        let cv = if ci == 0 { live_v3.x } else if ci == 1 { live_v3.y } else { live_v3.z };
+        let cc = if ci == 0 { vec4(0.98, 0.34, 0.40, 1.0) } else if ci == 1 { vec4(0.28, 0.90, 0.50, 1.0) } else { vec4(0.32, 0.64, 1.00, 1.0) };
+        return up_text_packed(vec2(card.lo.x + 10.0 * k + col_w * float(ci), vy), 11.4 * k, number_width(cv, 2), up_pack_float(cv, 2), ivec4(0, 0, 0, 0), clip, cc);
     }
 
     let places = if p.kind == 1 { 0 } else { 2 };

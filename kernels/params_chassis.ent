@@ -98,7 +98,7 @@ fn params_to_uistate(c: ParamsChassisState) -> UiState {
         split_ratio: 0.5, split_collapsed: 1, pane_a_tab: 0, pane_b_tab: 0,
         pane_a_scroll: 0.0, pane_b_scroll: c.list_scroll, inspect_scroll: 0.0,
         proto_scroll: 0.0, proto_log_scroll: 0.0, proto_split: 0.48, proto_filter: 0, proto_sel_seq: 0,
-        proto_focus: false, proto_buf: [0; 64], proto_len: 0, pen: pixel_pen_init(),
+        proto_focus: false, proto_buf: [0; 64], proto_len: 0, pen: pixel_pen_init(), h3d: h3d_init(),
         layout_mode: 0, layout_epoch: 0, nebula_ticks: 0, cam_pos: vec2(0.0, 0.0), cam_zoom: 1.0,
         snap_enabled: false, thumbs_enabled: false, prev_st_thumbs: false, groups_inited: false,
         group_folded: [0; 32], focus_group: -1, focus_last_group: -1, focus_fade: 0.0,

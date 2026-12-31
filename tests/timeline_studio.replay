@@ -1,0 +1,84 @@
+# Pluggable Timeline & Optical GPU F-Curve Cartridge (`timeline.esn`) End-to-End Replay:
+# Verifies bottom-docked sequencer, `TlStatusRow.time` ingestion, 4-track auto-binding,
+# `I` / `+KEY` keyframe insertion, 1-click `DEMO` breathing curve, `DOPE <-> CURVE` toggle,
+# ruler scrubbing emitting BOTH `pause { time }` (row 0) AND live F-Curve `param` (row 1)!
+scene ../timeline.esn
+window 1280 720 1
+
+# Frame 0: bottom-docked (`dock_edge = 2`), auto-bound 4 numeric tracks (`0, 1, 2, -1`), time = 7.0s
+pointer 600 300 up
+frame 0.000
+expect ui_state.result[0].dock_edge = 2
+expect ui_state.result[0].drawer_collapsed = false
+expect ui_state.result[0].tl.t_param.0 = 0
+expect ui_state.result[0].tl.t_param.1 = 1
+expect ui_state.result[0].tl.t_param.2 = 2
+expect ui_state.result[0].tl.playhead = 7.0
+expect ui_state.result[0].tl.curve_mode = false
+
+# 1. Click `|<` Rewind (18, 538) -> playhead snaps to 0.0s & emits `{"op":"pause","time":0.00}` on row 0
+pointer 18 538 down
+frame 0.016
+expect ui_state.result[0].tl.playhead = 0.0
+expect ui_state.result[0].tl.tr_cmd = 2
+expect cmd.result[0].raw.0 = 123
+expect cmd.result[0].raw.7 = 112
+pointer 18 538 up
+frame 0.032
+
+# 2. Press `I` (key 73) -> inserts keyframe #0 on active track 0 (`exposure` = 1.35)
+key 73 down
+frame 0.048
+expect ui_state.result[0].tl.t_count.0 = 1
+key 73 up
+frame 0.064
+
+# 3. Click `DEMO` (362, 538) -> seeds 3-point breathing curve & switches to Optical GPU F-Curve mode!
+pointer 362 538 down
+frame 0.080
+expect ui_state.result[0].tl.t_count.0 = 3
+expect ui_state.result[0].tl.curve_mode = true
+expect ui_state.result[0].tl.emit_mask.0 = 1
+expect cmd.result[1].op.0 = 112
+expect cmd.result[1].op.1 = 97
+pointer 362 538 up
+frame 0.096
+
+# 4. Scrub playhead ruler to middle `(714, 560)` -> emits BOTH `pause { time }` (row 0) AND updated `exposure` (row 1)!
+pointer 714 560 down
+frame 0.112
+expect ui_state.result[0].tl.drag_mode = 1
+expect ui_state.result[0].tl.playhead > 4.5
+expect ui_state.result[0].tl.playhead < 5.5
+expect ui_state.result[0].tl.tr_cmd = 2
+expect ui_state.result[0].tl.emit_mask.0 = 1
+expect cmd.result[1].value > 2.0
+pointer 714 560 up
+frame 0.128
+
+# 5. Toggle `CURVE -> DOPE` (235, 538), cycle duration `10s -> 20s` (150, 538), cycle interp `SMTH -> LIN` (190, 538)
+pointer 235 538 down
+frame 0.144
+expect ui_state.result[0].tl.curve_mode = false
+pointer 235 538 up
+frame 0.160
+
+pointer 150 538 down
+frame 0.176
+expect ui_state.result[0].tl.duration = 20.0
+pointer 150 538 up
+frame 0.192
+
+pointer 190 538 down
+frame 0.208
+expect ui_state.result[0].tl.interp = 1
+pointer 190 538 up
+frame 0.224
+
+# 6. Click Play/Pause `||` (62, 538) -> pauses world (`playing = false`, emits `pause { paused: true }`)
+pointer 62 538 down
+frame 0.240
+expect ui_state.result[0].tl.playing = false
+expect ui_state.result[0].tl.tr_cmd = 1
+pointer 62 538 up
+frame 0.256
