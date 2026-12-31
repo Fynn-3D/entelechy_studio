@@ -419,10 +419,11 @@ fn eval_probe(world: Image, box_r: Rect, vp: Rect, pp: Vec4, th: ThemePalette, q
     return clear();
 }
 
-fn eval_debug_scope(perf_hist: Rows<Float>, box_r: Rect, pp: Vec4, th: ThemePalette, now: Float, q: Vec2) -> Vec4 {
+fn eval_debug_scope(perf_hist: Rows<Vec2>, box_r: Rect, pp: Vec4, th: ThemePalette, now: Float, q: Vec2) -> Vec4 {
     if !contains(box_r, q) { return clear(); }
     let y_max = max(0.1, pp.x);
     let k = max(0.5, pp.z);
+    let has_gpu = pp.w > 0.5;
     let sz = max(vec2(1.0, 1.0), rect_size(box_r));
     let u = saturate((q.x - box_r.lo.x) / sz.x);
     let v = saturate((box_r.hi.y - q.y) / sz.y);
@@ -450,36 +451,59 @@ fn eval_debug_scope(perf_hist: Rows<Float>, box_r: Rect, pp: Vec4, th: ThemePale
         px = over(px, vec4(th.state_accent.rgb, c60 * 0.46));
     }
 
-    // 60-sample rolling waveform with slope-corrected analytical SDF thickness & thermal bloom
+    // 60-sample dual-trace waveform (`x` = GPU/primary ms, `y` = CPU ms) with analytical SDF thickness
     let n_lim = max(2, min(size(perf_hist), 60));
     let fx = u * float(n_lim - 1);
     let i0 = clamp(int(floor(fx)), 0, n_lim - 1);
     let i1 = clamp(i0 + 1, 0, n_lim - 1);
     let frac = fx - float(i0);
-    let s0 = at(perf_hist, i0);
-    let s1 = at(perf_hist, i1);
-    let ms_val = mix(s0, s1, frac);
-    let y_cur = mix(box_r.hi.y, box_r.lo.y, saturate(ms_val / y_max));
-    let y0 = mix(box_r.hi.y, box_r.lo.y, saturate(s0 / y_max));
-    let y1 = mix(box_r.hi.y, box_r.lo.y, saturate(s1 / y_max));
+    let p0 = at(perf_hist, i0);
+    let p1 = at(perf_hist, i1);
     let seg_dx = max(1.0, sz.x / float(n_lim - 1));
+
+    // Secondary trace (CPU work time, violet) drawn beneath GPU primary wave when hardware GPU clocking is active
+    if has_gpu {
+        let cpu_val = mix(p0.y, p1.y, frac);
+        let yc_cur = mix(box_r.hi.y, box_r.lo.y, saturate(cpu_val / y_max));
+        let yc0 = mix(box_r.hi.y, box_r.lo.y, saturate(p0.y / y_max));
+        let yc1 = mix(box_r.hi.y, box_r.lo.y, saturate(p1.y / y_max));
+        let c_slope = (yc1 - yc0) / seg_dx;
+        let dc_px = abs(q.y - yc_cur) / sqrt(1.0 + c_slope * c_slope);
+        if q.y >= yc_cur {
+            let depth_c = saturate((q.y - yc_cur) / max(1.0, box_r.hi.y - yc_cur));
+            px = over(px, vec4(th.accent.rgb, mix(0.14, 0.01, depth_c)));
+        }
+        let c_halo = exp(-(dc_px * dc_px) / max(1.0, 10.0 * k * k)) * 0.28;
+        let c_core = cover(dc_px - 0.90 * k);
+        px = over(px, vec4(th.accent.rgb, c_halo));
+        px = over(px, vec4(mix(th.accent.rgb, th.ink.rgb, 0.20), c_core * 0.88));
+        let last_cpu = at(perf_hist, n_lim - 1).y;
+        let cpu_head = vec2(box_r.hi.x - 2.5 * k, mix(box_r.hi.y, box_r.lo.y, saturate(last_cpu / y_max)));
+        px = over(px, disc(cpu_head, 1.7 * k, vec4(th.accent.rgb, 0.92), q));
+    }
+
+    let ms_val = mix(p0.x, p1.x, frac);
+    let y_cur = mix(box_r.hi.y, box_r.lo.y, saturate(ms_val / y_max));
+    let y0 = mix(box_r.hi.y, box_r.lo.y, saturate(p0.x / y_max));
+    let y1 = mix(box_r.hi.y, box_r.lo.y, saturate(p1.x / y_max));
     let slope = (y1 - y0) / seg_dx;
     let d_px = abs(q.y - y_cur) / sqrt(1.0 + slope * slope);
 
     let warn_rgb = vec3(1.0, 0.30, 0.38);
+    let base_rgb = if has_gpu { th.accent2.rgb } else { th.accent.rgb };
     let beam_rgb = if ms_val <= 8.333 {
-        mix(th.accent2.rgb, th.accent.rgb, saturate(ms_val / 8.333) * 0.35)
+        mix(base_rgb, th.accent.rgb, saturate(ms_val / 8.333) * 0.28)
     } else if ms_val <= 16.667 {
-        mix(th.accent.rgb, th.state_accent.rgb, saturate((ms_val - 8.333) / 8.334))
+        mix(base_rgb, th.state_accent.rgb, saturate((ms_val - 8.333) / 8.334))
     } else {
         mix(th.state_accent.rgb, warn_rgb, saturate((ms_val - 16.667) / 10.0))
     };
 
-    // Translucent area fill below waveform curve
+    // Translucent area fill below primary waveform curve
     if q.y >= y_cur {
         let depth = saturate((q.y - y_cur) / max(1.0, box_r.hi.y - y_cur));
         let scan = 0.88 + 0.12 * sin(q.y * 1.6);
-        let fill_a = mix(0.28, 0.03, depth) * scan;
+        let fill_a = mix(0.26, 0.03, depth) * scan;
         px = over(px, vec4(beam_rgb, fill_a));
     }
 
@@ -489,8 +513,8 @@ fn eval_debug_scope(perf_hist: Rows<Float>, box_r: Rect, pp: Vec4, th: ThemePale
     px = over(px, vec4(beam_rgb, halo));
     px = over(px, vec4(mix(beam_rgb, th.ink.rgb, 0.28), core * 0.98));
 
-    // Pulsing live head reticle on the rightmost sample
-    let last_ms = at(perf_hist, n_lim - 1);
+    // Pulsing live head reticle on the rightmost primary sample
+    let last_ms = at(perf_hist, n_lim - 1).x;
     let head_p = vec2(box_r.hi.x - 2.5 * k, mix(box_r.hi.y, box_r.lo.y, saturate(last_ms / y_max)));
     let pulse = 0.5 + 0.5 * sin(now * 5.0);
     let hd = length(q - head_p);
@@ -517,7 +541,7 @@ kernel studio.view@1 {
     input proto_log: Rows<ProtoLogRow>;
     input proto_tx: Rows<Int>;
     input reply: Rows<Int>;
-    input perf_hist: Rows<Float>;
+    input perf_hist: Rows<Vec2>;
     input workspace: Rows<UiWorkspace>;
     input ui: Rows<UiState>;
     output result: Image;

@@ -117,14 +117,14 @@ fn st_probe_loupe(box_r: Rect, vp: Rect, ptr: Vec2, s: Float, clip: Vec4) -> UiP
     );
 }
 
-fn st_debug_scope(box_r: Rect, clip: Vec4, y_max: Float, cur_ms: Float, k: Float) -> UiPrim {
+fn st_debug_scope(box_r: Rect, clip: Vec4, y_max: Float, cur_ms: Float, k: Float, has_gpu: Bool) -> UiPrim {
     let z = vec4(0.0, 0.0, 0.0, 0.0);
     return up_custom(
         vec4(box_r.lo.x, box_r.lo.y, box_r.hi.x, box_r.hi.y),
         clip,
         st_tag_debug_scope(),
         z, z, z, z, z,
-        vec4(y_max, cur_ms, k, 0.0),
+        vec4(y_max, cur_ms, k, if has_gpu { 1.0 } else { 0.0 }),
         ivec4(0, 0, 0, 0),
         0,
         0

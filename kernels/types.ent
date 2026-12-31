@@ -24,6 +24,11 @@ struct StatusRow {
     frame: Int;
     fps: Float;
     frame_ms: Float;
+    cpu_ms: Float;
+    gpu_ms: Float;
+    wait_ms: Float;
+    present_ms: Float;
+    shell_ms: Float;
     node_count: Int;
     edge_count: Int;
     param_count: Int;
@@ -163,6 +168,7 @@ struct TimingRow {
     id: [Int; 20];
     ms: Float;
     pct: Float;
+    on_gpu: Bool;
 }
 
 /// Minimal Nebula-only rasterization key projected from `UiState` + `StatusRow` (`domain = 1` JIT).
@@ -443,6 +449,15 @@ fn node_live_ms(timings: Rows<TimingRow>, idx: Int, fallback_ms: Float) -> Float
         if tr.valid && tr.node_index == idx { return tr.ms; }
     }
     return fallback_ms;
+}
+
+/// O(1) lookup of whether node `idx`'s live timing came from hardware GPU timestamps.
+fn node_on_gpu(timings: Rows<TimingRow>, idx: Int) -> Bool {
+    if idx >= 0 && idx < size(timings) {
+        let tr = at(timings, idx);
+        if tr.valid && tr.node_index == idx { return tr.on_gpu; }
+    }
+    return false;
 }
 
 /// Pure `.ent` UI slider range solver (`vec3(lo, hi, step)`):

@@ -396,7 +396,7 @@ kernel studio.ui_cards_emit@1 {
                     target_idx: mi + 1, aux_idx: -1, flags: 0, total_h: 0.0
                 };
             }
-            if id < 54 {
+            if id < 53 {
                 let slot = id - 40;
                 let list_r = debug_list_rect(pa_area, s);
                 if u.pane_a_tab == 2 {

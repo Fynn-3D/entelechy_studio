@@ -14,7 +14,7 @@ kernel studio.emit_pane_a@1 {
     input status: Rows<StatusRow>;
     input nodes: Rows<NodeRow>;
     input timings: Rows<TimingRow>;
-    input perf_hist: Rows<Float>;
+    input perf_hist: Rows<Vec2>;
     input widgets: Rows<UiWidget>;
     input cards: Rows<UiCard>;
     param base: Int = 0;
