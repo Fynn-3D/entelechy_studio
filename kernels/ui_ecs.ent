@@ -357,24 +357,24 @@ kernel studio.ui_emit@1 {
         }
         // 49: `PROTO` RX JSON viewer vertical gradient scrollbar (aux = 6)
         if id == 49 {
-            let rx_r = proto_rx_rect(pb_area, s);
+            let rx_r = proto_rx_rect(pb_area, s, u.proto_split);
             let rx_vh = max(16.0 * k, rect_size(rx_r).y - 10.0 * k);
             let max_s = if pb_vis && u.pane_b_tab == 2 { max(0.0, at(cards, 0).total_h - rx_vh) } else { 0.0 };
             return UiWidget {
                 valid: true, visible: pb_vis && u.pane_b_tab == 2 && max_s > 1.0, enabled: true, active: false,
-                rect: ui_r2v(proto_rx_scrollbar_rect(pb_area, s)), clip: pb4,
+                rect: ui_r2v(proto_rx_scrollbar_rect(pb_area, s, u.proto_split)), clip: pb4,
                 z: 62, region: 5, kind: 7, glyph: 0, action: 60, aux: 6, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: u.proto_scroll, val1: max_s, val2: rx_vh
             };
         }
         // 50: `PROTO` live event timeline vertical gradient scrollbar (aux = 7)
         if id == 50 {
-            let log_r = proto_log_rect(pb_area, s);
+            let log_r = proto_log_rect(pb_area, s, u.proto_split);
             let log_vh = max(16.0 * k, rect_size(log_r).y);
             let max_s = if pb_vis && u.pane_b_tab == 2 { max(0.0, at(cards, 11).total_h - log_vh) } else { 0.0 };
             return UiWidget {
                 valid: true, visible: pb_vis && u.pane_b_tab == 2 && max_s > 1.0, enabled: true, active: false,
-                rect: ui_r2v(proto_log_scrollbar_rect(pb_area, s)), clip: pb4,
+                rect: ui_r2v(proto_log_scrollbar_rect(pb_area, s, u.proto_split)), clip: pb4,
                 z: 62, region: 5, kind: 7, glyph: 0, action: 60, aux: 7, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: u.proto_log_scroll, val1: max_s, val2: log_vh
             };

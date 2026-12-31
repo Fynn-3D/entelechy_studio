@@ -561,14 +561,29 @@ fn proto_clear_btn_rect(area: Rect, s: Float) -> Rect {
     return Rect { lo: vec2(max(area.lo.x + 71.0 * k, area.hi.x - 20.0 * k), y0), hi: vec2(area.hi.x, area.hi.y) };
 }
 
-/// Scrollable Human + AI + File-Reload live protocol event timeline container.
-fn proto_log_rect(area: Rect, s: Float) -> Rect {
+/// Scrollable Human + AI + File-Reload live protocol event timeline container (resizable via `split`).
+fn proto_log_rect(area: Rect, s: Float, split: Float) -> Rect {
     let k = ui_scale(s);
     let y0 = area.lo.y + 25.0 * k;
     let body_hi = max(y0 + 36.0 * k, proto_prompt_y0(area, s) - 5.0 * k);
     let rem = max(0.0, body_hi - y0);
-    let lh = clamp(rem * 0.42, min(rem * 0.48, 56.0 * k), 168.0 * k);
+    let sash_gap = 8.0 * k;
+    let min_lh = min(rem * 0.42, 38.0 * k);
+    let max_lh = max(min_lh, rem - sash_gap - min(rem * 0.45, 72.0 * k));
+    let lh = clamp(rem * clamp(split, 0.16, 0.84), min_lh, max_lh);
     return Rect { lo: vec2(area.lo.x, y0), hi: vec2(area.hi.x, min(body_hi, y0 + lh)) };
+}
+
+/// Center Y of the horizontal breathing split sash between PROTO stream and Inspector.
+fn proto_split_y(area: Rect, s: Float, split: Float) -> Float {
+    return proto_log_rect(area, s, split).hi.y + 4.0 * ui_scale(s);
+}
+
+/// Generous 10px vertical hit band for dragging the PROTO stream/inspector split sash.
+fn proto_split_hit_rect(area: Rect, s: Float, split: Float) -> Rect {
+    let k = ui_scale(s);
+    let cy = proto_split_y(area, s, split);
+    return Rect { lo: vec2(area.lo.x, cy - 5.0 * k), hi: vec2(area.hi.x, cy + 5.0 * k) };
 }
 
 fn proto_log_row_pitch(s: Float) -> Float { return 21.0 * ui_scale(s); }
@@ -579,9 +594,9 @@ fn proto_log_row_rect(log_r: Rect, s: Float, row_i: Int, scroll: Float) -> Rect 
     return Rect { lo: vec2(log_r.lo.x + 3.0 * k, y0), hi: vec2(max(log_r.lo.x + 6.0 * k, log_r.hi.x - 3.0 * k), y0 + 19.0 * k) };
 }
 
-fn proto_log_scrollbar_rect(area: Rect, s: Float) -> Rect {
+fn proto_log_scrollbar_rect(area: Rect, s: Float, split: Float) -> Rect {
     let k = ui_scale(s);
-    let lr = proto_log_rect(area, s);
+    let lr = proto_log_rect(area, s, split);
     return Rect {
         lo: vec2(area.hi.x + 2.0 * k, lr.lo.y + 2.0 * k),
         hi: vec2(area.hi.x + 8.5 * k, max(lr.lo.y + 4.0 * k, lr.hi.y - 2.0 * k))
@@ -589,24 +604,24 @@ fn proto_log_scrollbar_rect(area: Rect, s: Float) -> Rect {
 }
 
 /// Top request section of the unified `TX / RX` Inspector card.
-fn proto_tx_rect(area: Rect, s: Float) -> Rect {
+fn proto_tx_rect(area: Rect, s: Float, split: Float) -> Rect {
     let k = ui_scale(s);
-    let y0 = proto_log_rect(area, s).hi.y + 5.0 * k;
+    let y0 = proto_log_rect(area, s, split).hi.y + 8.0 * k;
     let body_hi = max(y0 + 30.0 * k, proto_prompt_y0(area, s) - 5.0 * k);
     return Rect { lo: vec2(area.lo.x, y0), hi: vec2(area.hi.x, min(body_hi - 24.0 * k, y0 + 46.0 * k)) };
 }
 
 /// Bottom scrollable reply section fused seamlessly into the same Inspector card.
-fn proto_rx_rect(area: Rect, s: Float) -> Rect {
+fn proto_rx_rect(area: Rect, s: Float, split: Float) -> Rect {
     let k = ui_scale(s);
-    let y0 = proto_tx_rect(area, s).hi.y;
+    let y0 = proto_tx_rect(area, s, split).hi.y;
     let body_hi = max(y0 + 24.0 * k, proto_prompt_y0(area, s) - 5.0 * k);
     return Rect { lo: vec2(area.lo.x, y0), hi: vec2(area.hi.x, body_hi) };
 }
 
-fn proto_rx_scrollbar_rect(area: Rect, s: Float) -> Rect {
+fn proto_rx_scrollbar_rect(area: Rect, s: Float, split: Float) -> Rect {
     let k = ui_scale(s);
-    let rx = proto_rx_rect(area, s);
+    let rx = proto_rx_rect(area, s, split);
     return Rect {
         lo: vec2(area.hi.x + 2.0 * k, rx.lo.y + 4.0 * k),
         hi: vec2(area.hi.x + 8.5 * k, max(rx.lo.y + 6.0 * k, rx.hi.y - 4.0 * k))

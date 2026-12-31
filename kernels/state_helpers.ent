@@ -345,13 +345,13 @@ fn step_studio_scrolls(
     let d_in = if sb_active && sb_slot == 2 {
         ui_scrollbar_drag_v(scrollbar_track_rect(ws.pane_b_area, s), prev_u.inspect_scroll, prev_u.drag_value, prev_u.drag_anchor.y, insp_max_s, rect_size(ws.pane_b_area).y, s, sb_start, q)
     } else { prev_u.inspect_scroll };
-    let rx_vh = max(16.0 * k, rect_size(proto_rx_rect(ws.pane_b_area, s)).y - 10.0 * k);
+    let rx_vh = max(16.0 * k, rect_size(proto_rx_rect(ws.pane_b_area, s, prev_u.proto_split)).y - 10.0 * k);
     let d_pr = if sb_active && sb_slot == 6 {
-        ui_scrollbar_drag_v(proto_rx_scrollbar_rect(ws.pane_b_area, s), prev_u.proto_scroll, prev_u.drag_value, prev_u.drag_anchor.y, proto_max_s, rx_vh, s, sb_start, q)
+        ui_scrollbar_drag_v(proto_rx_scrollbar_rect(ws.pane_b_area, s, prev_u.proto_split), prev_u.proto_scroll, prev_u.drag_value, prev_u.drag_anchor.y, proto_max_s, rx_vh, s, sb_start, q)
     } else { prev_u.proto_scroll };
-    let log_vh = max(16.0 * k, rect_size(proto_log_rect(ws.pane_b_area, s)).y);
+    let log_vh = max(16.0 * k, rect_size(proto_log_rect(ws.pane_b_area, s, prev_u.proto_split)).y);
     let d_pl = if sb_active && sb_slot == 7 {
-        ui_scrollbar_drag_v(proto_log_scrollbar_rect(ws.pane_b_area, s), prev_u.proto_log_scroll, prev_u.drag_value, prev_u.drag_anchor.y, proto_log_max_s, log_vh, s, sb_start, q)
+        ui_scrollbar_drag_v(proto_log_scrollbar_rect(ws.pane_b_area, s, prev_u.proto_split), prev_u.proto_log_scroll, prev_u.drag_value, prev_u.drag_anchor.y, proto_log_max_s, log_vh, s, sb_start, q)
     } else { prev_u.proto_log_scroll };
 
     let next_hdr = if !prev_u.hdr_icons_open || hdr_max_hs <= 1.0 { 0.0 }
@@ -412,7 +412,7 @@ fn resolve_studio_cursor(
 ) -> Int {
     let hw_cursor = if h_wid >= 0 && h_wid < size(widgets) { at(widgets, h_wid).cursor } else { 0 };
     let is_ew = (next_drag_mode == 2 && is_side_dock(next_dock_edge)) || (next_drag_mode == 3 && ws.split_horiz) || hw_cursor == 4;
-    let is_ns = (next_drag_mode == 2 && !is_side_dock(next_dock_edge)) || (next_drag_mode == 3 && !ws.split_horiz) || hw_cursor == 5;
+    let is_ns = (next_drag_mode == 2 && !is_side_dock(next_dock_edge)) || (next_drag_mode == 3 && !ws.split_horiz) || next_drag_mode == 14 || hk == 78 || hw_cursor == 5;
     let is_clickable = next_pie_open || hw_cursor == 1
         || hk == 31 || hk == 40 || hk == 45 || hk == 47 || hk == 48 || hk == 52 || hk == 56 || hk == 58 || hk == 59
         || hk == 63 || hk == 65 || hk == 66 || hk == 67 || hk == 68 || hk == 69 || hk == 70

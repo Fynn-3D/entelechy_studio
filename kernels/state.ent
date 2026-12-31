@@ -29,7 +29,7 @@ kernel studio.state_init@1 {
             theme_id: 0, glass_opacity: 0.62,
             split_ratio: 0.56, split_collapsed: 0, pane_a_tab: 0, pane_b_tab: 0,
             pane_a_scroll: 0.0, pane_b_scroll: 0.0, inspect_scroll: 0.0,
-            proto_scroll: 0.0, proto_log_scroll: 0.0, proto_filter: 0, proto_sel_seq: 0,
+            proto_scroll: 0.0, proto_log_scroll: 0.0, proto_split: 0.42, proto_filter: 0, proto_sel_seq: 0,
             proto_focus: false, proto_buf: proto_empty64(), proto_len: 0,
             layout_mode: 1, layout_epoch: 0, nebula_ticks: 0,
             cam_pos: vec2(0.0, 0.0), cam_zoom: 0.78, snap_enabled: true,
@@ -220,7 +220,7 @@ kernel studio.state_step@1 {
         let over_pb_list = !prev_u.drawer_collapsed && prev_u.split_collapsed != 2 && prev_u.pane_b_tab == 0 && !next_pie_open && contains(ws.pane_b, q);
         let over_inspect = !prev_u.drawer_collapsed && prev_u.split_collapsed != 2 && prev_u.pane_b_tab == 1 && !next_pie_open && contains(ws.pane_b, q);
         let over_proto = !prev_u.drawer_collapsed && prev_u.split_collapsed != 2 && prev_u.pane_b_tab == 2 && !next_pie_open && contains(ws.pane_b, q);
-        let over_proto_log = over_proto && contains(proto_log_rect(pb_area, s), q);
+        let over_proto_log = over_proto && contains(proto_log_rect(pb_area, s, prev_u.proto_split), q);
         let over_proto_rx = over_proto && !over_proto_log;
 
         // `+ Add Node` search & category state
@@ -300,9 +300,9 @@ kernel studio.state_step@1 {
             max(0.0, 132.0 * k + sel_ex + total_node_params_height(params, p_count, np_count, next_selected, prev_u, s) + 12.0 * 26.0 * k - rect_size(pb_area).y)
         } else { 0.0 };
 
-        let rx_vh_s = max(16.0 * k, rect_size(proto_rx_rect(pb_area, s)).y - 10.0 * k);
+        let rx_vh_s = max(16.0 * k, rect_size(proto_rx_rect(pb_area, s, prev_u.proto_split)).y - 10.0 * k);
         let proto_max_scroll = if prev_u.pane_b_tab == 2 { max(0.0, at(cards, 0).total_h - rx_vh_s) } else { 0.0 };
-        let proto_log_max_scroll = if prev_u.pane_b_tab == 2 { max(0.0, at(cards, 11).total_h - rect_size(proto_log_rect(pb_area, s)).y) } else { 0.0 };
+        let proto_log_max_scroll = if prev_u.pane_b_tab == 2 { max(0.0, at(cards, 11).total_h - rect_size(proto_log_rect(pb_area, s, prev_u.proto_split)).y) } else { 0.0 };
         let click_proto_filter = ui_clicked && hk == 67 && hi >= 0 && hi < 4;
         let next_proto_filter = if click_proto_filter { hi } else { prev_u.proto_filter };
 
@@ -541,7 +541,7 @@ kernel studio.state_step@1 {
             else if ui_clicked {
                 if start_space_pan { 6 } else if sb_start { 12 } else if start_cutter { 11 } else if start_marquee { 10 }
                 else if click_p_color { 13 } else if click_slider { 1 } else if click_np_slider { 9 }
-                else if hk == 3 { 2 } else if hk == 22 { 3 } else if hk == 19 { 4 } else if click_op_bar { 5 }
+                else if hk == 3 { 2 } else if hk == 22 { 3 } else if hk == 78 { 14 } else if hk == 19 { 4 } else if click_op_bar { 5 }
                 else if click_node && !k_shift { 7 } else if hk == 42 && !k_alt && hi >= 0 && hi < port_count { 8 } else { 0 }
             }
             else if (prev_u.drag_mode == 1 && !keep_slider) || (prev_u.drag_mode == 9 && !keep_np) || (prev_u.drag_mode == 13 && !keep_p_color) { 0 }
@@ -577,6 +577,11 @@ kernel studio.state_step@1 {
             else if next_drag_mode == 3 { if raw_ratio < 0.09 { 1 } else if raw_ratio > 0.91 { 2 } else { 0 } }
             else { prev_u.split_collapsed };
         let next_split_ratio = if next_drag_mode == 3 && raw_ratio >= 0.09 && raw_ratio <= 0.91 { clamp(raw_ratio, 0.16, 0.84) } else { prev_u.split_ratio };
+        let p_body_y0 = pb_area.lo.y + 25.0 * k;
+        let p_body_hi = max(p_body_y0 + 36.0 * k, proto_prompt_y0(pb_area, s) - 5.0 * k);
+        let next_proto_split = if is_dbl_click && hk == 78 { 0.42 }
+            else if next_drag_mode == 14 { clamp((q.y - p_body_y0) / max(1.0, p_body_hi - p_body_y0), 0.16, 0.84) }
+            else { prev_u.proto_split };
 
         let fit_u = UiState { ..prev_u, group_folded: next_group_folded, focus_group: next_focus_group, focus_fade: if next_focus_group >= 0 { 1.0 } else { 0.0 } };
         let fit_view = if fit_clicked || layout_clicked || init_auto_fold { compute_neb_fit(neb_canvas, nodes, poses, fit_u, n_count) } else { vec3(0.0, 0.0, zoomed_cam_zoom) };
@@ -660,7 +665,7 @@ kernel studio.state_step@1 {
             pane_a_tab: next_pane_a_tab, pane_b_tab: next_pane_b_tab,
             pane_a_scroll: sc.pa_s, pane_b_scroll: sc.pb_s, inspect_scroll: sc.insp_s,
             proto_scroll: if click_proto_unpin || dbg_proto_op || pi.fire || click_proto_row { 0.0 } else { sc.proto_s },
-            proto_log_scroll: sc.proto_log_s, proto_filter: next_proto_filter, proto_sel_seq: next_proto_sel_seq,
+            proto_log_scroll: sc.proto_log_s, proto_split: next_proto_split, proto_filter: next_proto_filter, proto_sel_seq: next_proto_sel_seq,
             proto_focus: pi.focus, proto_buf: pi.buf, proto_len: pi.len,
             layout_mode: next_layout_mode, layout_epoch: next_layout_epoch, nebula_ticks: next_nebula_ticks,
             cam_pos: next_cam_pos, cam_zoom: next_cam_zoom, snap_enabled: next_snap,

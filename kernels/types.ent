@@ -253,6 +253,7 @@ struct UiState {
     inspect_scroll: Float;
     proto_scroll: Float;
     proto_log_scroll: Float;
+    proto_split: Float;
     proto_filter: Int;        // 0 = ALL, 1 = AI, 2 = UI, 3 = FS
     proto_sel_seq: Int;       // 0 = LIVE latest, >0 = pinned event seq
     proto_focus: Bool;

@@ -180,7 +180,7 @@ kernel studio.ui_cards_emit@1 {
             //   11..14 = top bus source filter pills ALL/AI/UI/FS (slot 11 `total_h = log_tot_h`, `aux_idx = match_cnt`)
             //   15..30 = 16 visible sliding-window timeline rows (`action = 68`)
             if u.pane_b_tab == 2 {
-                let rx_r = proto_rx_rect(pb_area, s);
+                let rx_r = proto_rx_rect(pb_area, s, u.proto_split);
                 let ch_rx = 13.0 * k;
                 let line_h = 16.4 * k;
                 let cols = max(12, int(floor(max(1.0, rect_size(rx_r).x - 24.0 * k) / ttf_advance(ch_rx))));
@@ -211,6 +211,15 @@ kernel studio.ui_cards_emit@1 {
                         rect: uc_r2v(pr), aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(pb_area),
                         pane: 7, action: 77, aux_action: 0,
                         target_idx: op_id, aux_idx: si, flags: if si == 0 { 1 } else { 0 }, total_h: rx_tot_h
+                    };
+                }
+                if id == 5 {
+                    let sr = proto_split_hit_rect(pb_area, s, u.proto_split);
+                    return UiCard {
+                        valid: true, visible: true,
+                        rect: uc_r2v(sr), aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(pb_area),
+                        pane: 7, action: 78, aux_action: 0,
+                        target_idx: 0, aux_idx: -1, flags: 0, total_h: rx_tot_h
                     };
                 }
                 if id < 8 { return uc_empty_card(); }
@@ -245,7 +254,7 @@ kernel studio.ui_cards_emit@1 {
                         if proto_row_matches(at(proto_log, index()), u.proto_filter) { cnt + 1 } else { cnt }
                     }
                 } else { 0 };
-                let log_r = proto_log_rect(pb_area, s);
+                let log_r = proto_log_rect(pb_area, s, u.proto_split);
                 let pitch = proto_log_row_pitch(s);
                 let log_tot_h = float(match_cnt) * pitch + 6.0 * k;
 

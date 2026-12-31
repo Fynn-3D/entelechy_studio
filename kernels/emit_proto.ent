@@ -203,7 +203,7 @@ fn emit_proto_slot(
     }
 
     // ---- 15..112: Live Human + AI + FS Co-Creation Stream (`cards[15..30]` x 6)
-    let log_r = proto_log_rect(area, s);
+    let log_r = proto_log_rect(area, s, u.proto_split);
     let log4 = ui_r2v(log_r);
     if slot == 15 {
         return up_rect(log_r, area4, 3.0 * k, vec4(th.card_rgb * 0.82, mix(0.56, 0.90, op)), 1.0, vec4(th.border_rgb, 0.22));
@@ -271,10 +271,17 @@ fn emit_proto_slot(
         return up_text_packed(vec2(rr.hi.x - 5.0 * k - mw, ty), ch_r, number_width(row.ms, 1), up_pack_float(row.ms, 1), ivec4(0, 0, 0, 0), log4, th.accent2);
     }
 
+    // ---- 119: Draggable Horizontal Breathing Split Sash (Stream <-> Inspector)
+    if slot == 119 {
+        let cy = proto_split_y(area, s, u.proto_split);
+        let sr = Rect { lo: vec2(area.lo.x, cy - 4.0 * k), hi: vec2(area.hi.x, cy + 4.0 * k) };
+        return up_sash(sr, cy, false, false, breath, u.hover_kind == 78, u.drag_mode == 14, k, area4);
+    }
+
     // ---- 120..135: Unified Optical `TX / RX` Inspector Card (fused Request + scrollable Reply)
     if slot >= 120 && slot <= 135 {
-        let tx_r = proto_tx_rect(area, s);
-        let rx_r = proto_rx_rect(area, s);
+        let tx_r = proto_tx_rect(area, s, u.proto_split);
+        let rx_r = proto_rx_rect(area, s, u.proto_split);
         let insp_r = Rect { lo: tx_r.lo, hi: rx_r.hi };
         let insp4 = ui_r2v(insp_r);
         let use_row = (pinned || live_ext) && active_idx >= 0;

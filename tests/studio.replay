@@ -604,6 +604,16 @@ pointer 1245 477 down
 frame 2.704
 expect ui_state.result[0].proto_sel_seq = 0
 pointer 1245 477 up
+frame 2.710
+# Drag PROTO stream/inspector split sash (y=568 -> y=612) -> `drag_mode = 14`, `proto_split > 0.55`, cursor NS (5)
+pointer 950 568 down
+frame 2.714
+expect ui_state.result[0].drag_mode = 14
+expect route.result[6] = 5.0
+pointer 950 612 down
+frame 2.718
+expect ui_state.result[0].proto_split > 0.55
+pointer 950 612 up
 frame 2.720
 
 # Unified Pane A Tab 1 (`DEBUG` Optical Profiler + Outliner at 94, 455 — awake-gated 0.000 ms when closed!):
