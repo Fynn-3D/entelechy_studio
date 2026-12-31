@@ -327,7 +327,7 @@ fn step_studio_scrolls(
     let d_in = if sb_active && sb_slot == 2 {
         ui_scrollbar_drag_v(scrollbar_track_rect(ws.pane_b_area, s), prev_u.inspect_scroll, prev_u.drag_value, prev_u.drag_anchor.y, insp_max_s, rect_size(ws.pane_b_area).y, s, sb_start, q)
     } else { prev_u.inspect_scroll };
-    let rx_vh = max(16.0 * k, rect_size(proto_rx_rect(ws.pane_b_area, s)).y - 20.0 * k);
+    let rx_vh = max(16.0 * k, rect_size(proto_rx_rect(ws.pane_b_area, s)).y - 10.0 * k);
     let d_pr = if sb_active && sb_slot == 6 {
         ui_scrollbar_drag_v(proto_rx_scrollbar_rect(ws.pane_b_area, s), prev_u.proto_scroll, prev_u.drag_value, prev_u.drag_anchor.y, proto_max_s, rx_vh, s, sb_start, q)
     } else { prev_u.proto_scroll };

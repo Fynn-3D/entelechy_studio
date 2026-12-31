@@ -358,7 +358,7 @@ kernel studio.ui_emit@1 {
         // 49: `PROTO` RX JSON viewer vertical gradient scrollbar (aux = 6)
         if id == 49 {
             let rx_r = proto_rx_rect(pb_area, s);
-            let rx_vh = max(16.0 * k, rect_size(rx_r).y - 20.0 * k);
+            let rx_vh = max(16.0 * k, rect_size(rx_r).y - 10.0 * k);
             let max_s = if pb_vis && u.pane_b_tab == 2 { max(0.0, at(cards, 0).total_h - rx_vh) } else { 0.0 };
             return UiWidget {
                 valid: true, visible: pb_vis && u.pane_b_tab == 2 && max_s > 1.0, enabled: true, active: false,

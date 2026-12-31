@@ -537,39 +537,21 @@ expect ui_state.result[0].pane_a_tab = 0
 pointer 120 622 up
 frame 2.288
 
-# Pane B Tab 1 (`PROTO` at 814, 455 — right next to `INSPECT`):
-# Switch tab -> click `STATUS` chip (780, 506) -> click `PROVE` chip (920, 525, targets selected node 3) ->
-# focus console (820, 546), type "catalog", press Enter -> emits live Creation Protocol JSON (`cmd_kind = 21`) -> Clear (`×` at 1263, 546) ->
-# filter timeline by `AI` (773, 568) -> click AI `compose` row 0 (860, 589 -> pins seq 3) -> click again to unpin (LIVE) ->
-# filter `ALL` (740, 568) -> click `FS` hot-reload row 1 (860, 607 -> pins seq 2) -> click `STATUS` chip -> returns to LIVE (`proto_sel_seq = 0`)!
+# Pane B Tab 1 (`PROTO` Minimalist Human + AI Bus at 814, 455 — right next to `INSPECT`):
+# Switch tab -> focus bottom prompt (820, 684), type "catalog", press Enter -> emits live Creation Protocol JSON (`cmd_kind = 21`) -> Clear (`×` at 1263, 684) ->
+# filter bus by `AI` (770, 477) -> click AI `compose` row 0 (860, 500 -> pins seq 3) -> click again to unpin (LIVE) ->
+# filter `ALL` (739, 477) -> click `FS` hot-reload row 1 (860, 518 -> pins seq 2) -> click `#2` unpin pill (1245, 477) -> returns to LIVE (`proto_sel_seq = 0`)!
 pointer 814 455 down
 frame 2.304
 expect ui_state.result[0].pane_b_tab = 2
 pointer 814 455 up
 frame 2.320
 
-pointer 780 506 down
-frame 2.336
-expect ui_state.result[0].cmd_kind = 20
-expect ui_state.result[0].cmd_param = 0
-expect cmd.result[0] = 123
-pointer 780 506 up
-frame 2.352
-
-pointer 920 525 down
-frame 2.368
-expect ui_state.result[0].cmd_kind = 20
-expect ui_state.result[0].cmd_param = 5
-expect ui_state.result[0].cmd_aux = 3
-expect cmd.result[0] = 123
-pointer 920 525 up
-frame 2.384
-
-pointer 820 546 down
+pointer 820 684 down
 frame 2.400
 expect ui_state.result[0].proto_focus = true
 expect route.result[6] = 6.0
-pointer 820 546 up
+pointer 820 684 up
 frame 2.416
 type "cat"
 frame 2.432
@@ -584,42 +566,41 @@ expect ui_state.result[0].cmd_kind = 21
 expect cmd.result[0] = 123
 key 13 up
 frame 2.496
-pointer 1263 546 down
+pointer 1263 684 down
 frame 2.512
 expect ui_state.result[0].proto_len = 0
-pointer 1263 546 up
+pointer 1263 684 up
 frame 2.528
 
-pointer 773 568 down
+pointer 770 477 down
 frame 2.544
 expect ui_state.result[0].proto_filter = 1
-pointer 773 568 up
+pointer 770 477 up
 frame 2.560
-pointer 860 589 down
+pointer 860 500 down
 frame 2.576
 expect ui_state.result[0].proto_sel_seq = 3
-pointer 860 589 up
+pointer 860 500 up
 frame 2.592
-pointer 860 589 down
+pointer 860 500 down
 frame 2.608
 expect ui_state.result[0].proto_sel_seq = 0
-pointer 860 589 up
+pointer 860 500 up
 frame 2.624
-pointer 740 568 down
+pointer 739 477 down
 frame 2.640
 expect ui_state.result[0].proto_filter = 0
-pointer 740 568 up
+pointer 739 477 up
 frame 2.656
-pointer 860 607 down
+pointer 860 518 down
 frame 2.672
 expect ui_state.result[0].proto_sel_seq = 2
-pointer 860 607 up
+pointer 860 518 up
 frame 2.688
-pointer 780 506 down
+pointer 1245 477 down
 frame 2.704
 expect ui_state.result[0].proto_sel_seq = 0
-expect ui_state.result[0].cmd_kind = 20
-pointer 780 506 up
+pointer 1245 477 up
 frame 2.720
 
 # Unified Pane A Tab 1 (`DEBUG` Optical Profiler + Outliner at 94, 455 — awake-gated 0.000 ms when closed!):

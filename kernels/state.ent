@@ -299,7 +299,7 @@ kernel studio.state_step@1 {
             max(0.0, 132.0 * k + sel_ex + total_node_params_height(params, p_count, np_count, next_selected, prev_u, s) + 12.0 * 26.0 * k - rect_size(pb_area).y)
         } else { 0.0 };
 
-        let rx_vh_s = max(16.0 * k, rect_size(proto_rx_rect(pb_area, s)).y - 20.0 * k);
+        let rx_vh_s = max(16.0 * k, rect_size(proto_rx_rect(pb_area, s)).y - 10.0 * k);
         let proto_max_scroll = if prev_u.pane_b_tab == 2 { max(0.0, at(cards, 0).total_h - rx_vh_s) } else { 0.0 };
         let proto_log_max_scroll = if prev_u.pane_b_tab == 2 { max(0.0, at(cards, 11).total_h - rect_size(proto_log_rect(pb_area, s)).y) } else { 0.0 };
         let click_proto_filter = ui_clicked && hk == 67 && hi >= 0 && hi < 4;
@@ -368,10 +368,10 @@ kernel studio.state_step@1 {
             else if prev_u.pane_b_tab == 1 && next_selected < 0 { 0 }
             else { prev_u.pane_b_tab };
         let pi = step_proto_input(prev_u, next_pane_b_tab, ui_clicked, hk, open_pie_rmb || open_pie_tab || sr.open, press_esc_key, press_enter_key, press_bs_key, ty0, ty1, ty2);
-        let click_proto_op = ui_clicked && hk == 63 && hi >= 0 && hi < 8;
+        let click_proto_unpin = ui_clicked && hk == 63;
         let click_proto_row = ui_clicked && hk == 68 && hi >= 0 && hi < size(proto_log);
         let clicked_row_seq = if click_proto_row && at(proto_log, hi).valid { at(proto_log, hi).seq } else { 0 };
-        let next_proto_sel_seq = if click_proto_op || dbg_proto_op || pi.fire || scene_switched { 0 }
+        let next_proto_sel_seq = if click_proto_unpin || dbg_proto_op || pi.fire || scene_switched { 0 }
             else if click_proto_row && clicked_row_seq > 0 { if clicked_row_seq == prev_u.proto_sel_seq { 0 } else { clicked_row_seq } }
             else { prev_u.proto_sel_seq };
 
@@ -612,7 +612,7 @@ kernel studio.state_step@1 {
         let ne_np_uses_scene_param = ne.commit_np && ne_np_row.valid && ne_np_row.scene_param >= 0 && ne_np_row.scene_param < p_count;
 
         let cmd_kind = if click_save { 17 } else if click_revert { 18 } else if click_undo { 12 } else if click_redo { 13 }
-            else if click_proto_op || dbg_proto_op { 20 } else if pi.fire { 21 }
+            else if dbg_proto_op { 20 } else if pi.fire { 21 }
             else if toggle_thumbs { 16 } else if (ui_clicked && hk == 10) || dbg_pause { 4 } else if click_reset_all { 5 }
             else if click_reset_node { 6 } else if click_delete_node { 7 } else if wire_completed { 8 }
             else if click_unwire_port { 9 } else if click_preview_node { 10 } else if pick_kernel { 11 }
@@ -630,7 +630,7 @@ kernel studio.state_step@1 {
             else if click_bool { 3 }
             else if slider_moved { if dp.kind == 1 { 2 } else { 1 } }
             else { 0 };
-        let cmd_param = if click_proto_op { hi } else if dbg_proto_op { dbg_proto_id } else if pi.fire { 0 }
+        let cmd_param = if dbg_proto_op { dbg_proto_id } else if pi.fire { 0 }
             else if click_reset_node { reset_node_target } else if click_preview_node { preview_target }
             else if click_unwire_port { unwire_target } else if pick_kernel { hi } else if click_delete_node { del_target }
             else if wire_completed { wire_in_port }
@@ -658,7 +658,7 @@ kernel studio.state_step@1 {
             split_ratio: next_split_ratio, split_collapsed: next_split_collapsed,
             pane_a_tab: next_pane_a_tab, pane_b_tab: next_pane_b_tab,
             pane_a_scroll: sc.pa_s, pane_b_scroll: sc.pb_s, inspect_scroll: sc.insp_s,
-            proto_scroll: if click_proto_op || dbg_proto_op || pi.fire || click_proto_row { 0.0 } else { sc.proto_s },
+            proto_scroll: if click_proto_unpin || dbg_proto_op || pi.fire || click_proto_row { 0.0 } else { sc.proto_s },
             proto_log_scroll: sc.proto_log_s, proto_filter: next_proto_filter, proto_sel_seq: next_proto_sel_seq,
             proto_focus: pi.focus, proto_buf: pi.buf, proto_len: pi.len,
             layout_mode: next_layout_mode, layout_epoch: next_layout_epoch, nebula_ticks: next_nebula_ticks,
@@ -693,7 +693,7 @@ kernel studio.state_step@1 {
             hover_kind: hk, hover_index: hi, hover_wid: h_wid,
             cmd_seq: if cmd_kind != 0 { prev_u.cmd_seq + 1 } else { prev_u.cmd_seq },
             cmd_kind: cmd_kind, cmd_param: cmd_param,
-            cmd_aux: if wire_completed { wire_out_port } else if click_proto_op { clamped_sel } else if dbg_proto_op { dbg_proto_target } else { -1 },
+            cmd_aux: if wire_completed { wire_out_port } else if dbg_proto_op { dbg_proto_target } else { -1 },
             cmd_value: cmd_value, cmd_rgba: if p_edit_color { pc_next_rgba } else if np_edit_rgb { np_rgba_val } else { prev_u.cmd_rgba },
             capture_ptr: false, capture_kbd: false, cursor_id: 0
         };
