@@ -633,11 +633,11 @@ expect perf_hist.result[59].y > 0.01
 expect debug_rank.result[0] >= 0
 pointer 94 455 up
 frame 2.752
-# Click `STEP` chip (183, 583) -> emits `evaluate` (cmd_kind=20, cmd_param=7)
+# Click `STEP` chip (183, 583) -> emits `pause { step: 1 }` (cmd_kind=20, cmd_param=8)
 pointer 183 583 down
 frame 2.768
 expect ui_state.result[0].cmd_kind = 20
-expect ui_state.result[0].cmd_param = 7
+expect ui_state.result[0].cmd_param = 8
 pointer 183 583 up
 frame 2.784
 # Click #1 Hotspot row (200, 622) -> selects hottest node + opens Pane B `INSPECT` (tab 1)

@@ -347,7 +347,7 @@ kernel studio.state_step@1 {
         let dbg_prove = click_dbg_chip && hi == 4;
         let dbg_reset = (click_dbg_chip && hi == 5) || sr_act_id == 9;
         let dbg_proto_op = dbg_step || dbg_trace || dbg_prove;
-        let dbg_proto_id = if dbg_step { 7 } else if dbg_trace { 6 } else { 5 };
+        let dbg_proto_id = if dbg_step { 8 } else if dbg_trace { 6 } else { 5 };
         let top_hot_idx = if at(cards, 40).valid && at(cards, 40).target_idx >= 0 && at(cards, 40).target_idx < n_count { at(cards, 40).target_idx } else { -1 };
         let dbg_proto_target = if clamped_sel >= 0 { clamped_sel } else { top_hot_idx };
 
