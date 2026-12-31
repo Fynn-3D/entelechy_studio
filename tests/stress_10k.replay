@@ -16,66 +16,65 @@ frame 0.080
 frame 0.096
 frame 0.112
 
-# Expand Nebula toolbar icon strip (1254, 37), then switch across all 5 layouts on 10,000 nodes:
-#   tog=1254, 7:+ADD 1235, 6:SNAP 1214, 5:FIT 1195, 4:GRID 1174,
-#   3:RADIAL 1154, 2:NEBULA 1135, 1:UPFLOW 1116, 0:DAG 1096
-pointer 1254 37 down
+# Expand floating Top-Left Nebula Canvas HUD toolbar (18, 65), then switch across all 5 layouts on 10,000 nodes:
+#   tog=18, +ADD=39, SNAP=60, FIT=79, DAG=100, UPFLOW=119, NEBULA=139, RADIAL=158, GRID=177
+pointer 18 65 down
 frame 0.120
 expect ui_state.result[0].neb_icons_open = true
-pointer 1254 37 up
+pointer 18 65 up
 frame 0.124
-pointer 1154 37 down
+pointer 158 65 down
 frame 0.128
 expect ui_state.result[0].layout_mode = 2
-pointer 1154 37 up
+pointer 158 65 up
 frame 0.144
 frame 0.160
 frame 0.176
 frame 0.192
 frame 0.208
 
-# Click FIT (1195, 37) to frame all 10,000 RADIAL spiral nodes cleanly!
-pointer 1195 37 down
+# Click FIT (79, 65) to frame all 10,000 RADIAL spiral nodes cleanly!
+pointer 79 65 down
 frame 0.224
-pointer 1195 37 up
+pointer 79 65 up
 frame 0.240
 
-# Switch to DAG (1096, 37) and settle + FIT into 5 crisp silicon bands
-pointer 1096 37 down
+# Switch to DAG (100, 65) and settle + FIT into 5 crisp silicon bands
+pointer 100 65 down
 frame 0.256
 expect ui_state.result[0].layout_mode = 0
-pointer 1096 37 up
+pointer 100 65 up
 frame 0.272
 frame 0.288
 frame 0.304
 frame 0.320
 frame 0.336
 frame 0.352
-pointer 1195 37 down
+pointer 79 65 down
 frame 0.368
-pointer 1195 37 up
+pointer 79 65 up
 frame 0.384
 
-# Switch to UPFLOW ↑ (1116, 37) and settle + FIT
-pointer 1116 37 down
+# Switch to UPFLOW ↑ (119, 65) and settle + FIT
+pointer 119 65 down
 frame 0.400
 expect ui_state.result[0].layout_mode = 4
-pointer 1116 37 up
+pointer 119 65 up
 frame 0.416
 frame 0.432
 frame 0.448
 frame 0.464
 frame 0.480
-pointer 1195 37 down
+pointer 79 65 down
 frame 0.496
-pointer 1195 37 up
+pointer 79 65 up
 frame 0.512
 
-# Switch to GRID 100x100 (1174, 37) + settle cleanly + FIT
-pointer 1174 37 down
+# Switch to GRID 100x100 (177, 65) + settle cleanly + FIT
+pointer 177 65 down
 frame 0.528
 expect ui_state.result[0].layout_mode = 3
-pointer 1174 37 up
+pointer 177 65 up
 frame 0.544
 frame 0.560
 frame 0.576
@@ -84,9 +83,9 @@ frame 0.608
 frame 0.624
 frame 0.640
 frame 0.656
-pointer 1195 37 down
+pointer 79 65 down
 frame 0.672
-pointer 1195 37 up
+pointer 79 65 up
 frame 0.688
 
 # Zoom smoothly into the center of the 100x100 matrix -> transitions seamlessly to Close-Up TrueType Capsules!

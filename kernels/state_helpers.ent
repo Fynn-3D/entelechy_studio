@@ -312,7 +312,7 @@ fn step_studio_scrolls(
         ui_scrollbar_drag_h_right(hdr_hscroll_track_rect(ws.drawer, s), cur_hdr_hs, prev_u.drag_value, prev_u.drag_anchor.x, hdr_max_hs, rect_size(hdr_icon_strip_rect(ws.drawer, s)).x, s, sb_start, q)
     } else { cur_hdr_hs };
     let d_neb = if sb_active && sb_slot == 5 {
-        ui_scrollbar_drag_h_right(neb_hscroll_track_rect(ws.pane_a, s), cur_neb_hs, prev_u.drag_value, prev_u.drag_anchor.x, neb_max_hs, rect_size(neb_icon_strip_rect(ws.pane_a, s)).x, s, sb_start, q)
+        neb_max_hs - ui_scrollbar_drag_h_right(neb_hscroll_track_rect(ws.pane_a, s), neb_max_hs - cur_neb_hs, neb_max_hs - prev_u.drag_value, prev_u.drag_anchor.x, neb_max_hs, rect_size(neb_icon_strip_rect(ws.pane_a, s)).x, s, sb_start, q)
     } else { cur_neb_hs };
     let d_add = if sb_active && sb_slot == 3 {
         ui_scrollbar_drag_v(add_scrollbar_track_rect(add_list, s), prev_u.add_scroll, prev_u.drag_value, prev_u.drag_anchor.y, add_max_s, rect_size(add_list).y, s, sb_start, q)
@@ -342,7 +342,7 @@ fn step_studio_scrolls(
         else { cur_hdr_hs };
     let next_neb = if !prev_u.neb_icons_open || neb_max_hs <= 1.0 { 0.0 }
         else if sb_active && sb_slot == 5 { d_neb }
-        else if over_neb_strip { clamp(cur_neb_hs + h_wheel * 28.0 * k, 0.0, neb_max_hs) }
+        else if over_neb_strip { clamp(cur_neb_hs - h_wheel * 28.0 * k, 0.0, neb_max_hs) }
         else { cur_neb_hs };
     let next_add = if open_toggled || filter_changed { 0.0 }
         else if sb_active && sb_slot == 3 { d_add }

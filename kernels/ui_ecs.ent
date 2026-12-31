@@ -188,20 +188,20 @@ kernel studio.ui_emit@1 {
             };
         }
 
-        // 23: Nebula toolbar icon-strip toggle (`‹:` / `›`)
+        // 23: Floating Top-Left Nebula Canvas HUD toggle (`:›` / `‹`)
         let neb_tab = pa_vis && u.pane_a_tab == 0;
         if id == 23 {
             let tog_r = neb_toolbar_toggle_btn_rect(pa, s);
-            let fits = tog_r.lo.x > pane_tab_rect(pa, s, 2).hi.x + 2.0 * k;
+            let fits = rect_size(neb_canvas).x > 34.0 * k && rect_size(neb_canvas).y > 34.0 * k;
             return UiWidget {
                 valid: true, visible: neb_tab && fits, enabled: true, active: u.neb_icons_open,
-                rect: ui_r2v(tog_r), clip: pa4,
-                z: 58, region: 2, kind: 1, glyph: 1, action: 27, aux: -1, cursor: 1,
+                rect: ui_r2v(tog_r), clip: neb4,
+                z: 60, region: 2, kind: 1, glyph: 24, action: 27, aux: -1, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
 
-        // 24..33: All 10 collapsible & horizontally scrollable Nebula Toolbar tools
+        // 24..33: All 10 collapsible & horizontally scrollable Top-Left Nebula Canvas HUD tools
         if id >= 24 && id <= 33 {
             let ti = id - 24;
             let which = match ti { 0 => 9, 1 => 8, 2 => 0, 3 => 1, 4 => 2, 5 => 3, 6 => 4, 7 => 5, 8 => 6, _ => 7 };
@@ -217,7 +217,7 @@ kernel studio.ui_emit@1 {
             return UiWidget {
                 valid: true, visible: vis, enabled: true, active: is_act,
                 rect: ui_r2v(neb_tool_btn_rect_scrolled(pa, s, which, ns)), clip: n_strip4,
-                z: 52, region: 2, kind: 1, glyph: 12 + ti, action: act, aux: -1, cursor: 1,
+                z: 58, region: 2, kind: 1, glyph: 12 + ti, action: act, aux: -1, cursor: 1,
                 hint_slot: h_slot, hint_len: h_len, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
@@ -330,9 +330,9 @@ kernel studio.ui_emit@1 {
         if id == 46 {
             return UiWidget {
                 valid: true, visible: neb_tab && u.neb_icons_open && n_max_s > 1.0, enabled: true, active: false,
-                rect: ui_r2v(neb_hscroll_track_rect(pa, s)), clip: pa4,
-                z: 56, region: 5, kind: 6, glyph: 0, action: 60, aux: 5, cursor: 1,
-                hint_slot: -1, hint_len: 0, val0: ns, val1: n_max_s, val2: rect_size(n_strip).x
+                rect: ui_r2v(neb_hscroll_track_rect(pa, s)), clip: neb4,
+                z: 61, region: 5, kind: 6, glyph: 0, action: 60, aux: 5, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: n_max_s - ns, val1: n_max_s, val2: rect_size(n_strip).x
             };
         }
         if id == 47 {
@@ -384,6 +384,17 @@ kernel studio.ui_emit@1 {
                 valid: true, visible: pa_vis, enabled: true, active: u.pane_a_tab == 2,
                 rect: ui_r2v(pane_tab_rect(pa, s, 2)), clip: pa4,
                 z: 50, region: 2, kind: 2, glyph: 5, action: 71, aux: 2, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 52: Floating Top-Left Nebula Canvas HUD pill backdrop click-swallow (`z = 54`, below buttons/toggle)
+        if id == 52 {
+            let fits = rect_size(neb_canvas).x > 34.0 * k && rect_size(neb_canvas).y > 34.0 * k;
+            return UiWidget {
+                valid: true, visible: neb_tab && fits, enabled: true, active: false,
+                rect: ui_r2v(neb_hud_pill_rect(pa, s, u.neb_icons_open, g_count > 0)), clip: neb4,
+                z: 54, region: 2, kind: 8, glyph: 0, action: 46, aux: -1, cursor: 0,
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }

@@ -72,6 +72,7 @@ fn widget_icon_to_prim(
         12 => if w.active { 16 } else { 15 },
         13 => 17, 14 => 18, 15 => 19, 16 => 20, 17 => 21, 18 => 22,
         19 => 23, 20 => 24, 21 => 25, 22 => 26, 23 => 27,
+        24 => if w.active { 48 } else { 47 },
         _ => -1
     };
     if slot < 0 { return up_empty(); }
@@ -271,19 +272,26 @@ kernel studio.emit_chrome@1 {
             let w_nsb = at(widgets, 46);
             let n_max_s = w_nsb.val1;
             let ns = clamp(u.neb_icon_scroll, 0.0, n_max_s);
-            if id >= 28 && id <= 37 {
+            let neb4 = ui_r2v(ws.pane_a_content);
+            if id == 28 {
+                let w_pill = at(widgets, 52);
+                if !w_pill.valid || !w_pill.visible { return up_empty(); }
+                let pr = ui_v2r(w_pill.rect);
+                let ca = mix(0.76, 0.94, op);
+                let bd = if u.neb_icons_open { vec4(th.accent.rgb, 0.42) } else { vec4(th.border_rgb, 0.34) };
+                return up_rect_shadow(pr, neb4, 6.0 * k, vec4(th.hdr_rgb * 1.05, ca), 1.0, bd, vec2(0.0, 2.5 * k), 10.0 * k, 0.42);
+            }
+            if id == 29 {
+                return widget_icon_to_prim(at(widgets, 23), u.hover_wid == 23, false, th, op, k, false, false, 0.0, 0.0);
+            }
+            if id >= 30 && id <= 39 {
                 if u.pane_a_tab != 0 || !u.neb_icons_open { return up_empty(); }
-                let wi = 24 + (id - 28);
-                let fade_l = n_max_s > 1.0 && ns < n_max_s - 0.5;
-                let fade_r = n_max_s > 1.0 && ns > 0.5;
+                let wi = 24 + (id - 30);
+                let fade_l = n_max_s > 1.0 && ns > 0.5;
+                let fade_r = n_max_s > 1.0 && ns < n_max_s - 0.5;
                 return widget_icon_to_prim(at(widgets, wi), u.hover_wid == wi, false, th, op, k, fade_l, fade_r, n_strip.lo.x, n_strip.hi.x);
             }
-            if id == 38 {
-                let vis = w_nsb.visible && (contains(n_strip, ptr) || (u.drag_mode == 12 && u.drag_index == 5));
-                if !vis { return up_empty(); }
-                return up_scrollbar(ui_v2r(w_nsb.rect), w_nsb.val0, w_nsb.val1, w_nsb.val2, true, u.hover_wid == 46, u.drag_mode == 12 && u.drag_index == 5, s, pa4);
-            }
-            return widget_icon_to_prim(at(widgets, 23), u.hover_wid == 23, false, th, op, k, false, false, 0.0, 0.0);
+            return up_empty();
         }
 
         // ---- 40..50: Pane B Tabbar & Contextual Status Hint
@@ -380,6 +388,16 @@ kernel studio.emit_chrome@1 {
             let dir_out = match u.dock_edge { 0 => 1, 1 => 0, 2 => 3, _ => 2 };
             let col = if u.hover_kind == 2 { vec4(th.accent.rgb, 0.98) } else { vec4(th.ink.rgb, 0.72) };
             return up_chevron(rect_middle(ws.outer_collapse), 4.4 * k, 1.4 * k, dir_out, win4, col);
+        }
+
+        // ---- 56: Hover-only horizontal scrollbar for Floating Top-Left Nebula HUD Toolbar (drawn on top!)
+        if id == 56 {
+            if u.split_collapsed == 1 || u.pane_a_tab != 0 { return up_empty(); }
+            let n_strip = neb_icon_strip_rect(pa, s);
+            let w_nsb = at(widgets, 46);
+            let vis = w_nsb.visible && (contains(n_strip, ptr) || (u.drag_mode == 12 && u.drag_index == 5));
+            if !vis { return up_empty(); }
+            return up_scrollbar(ui_v2r(w_nsb.rect), w_nsb.val0, w_nsb.val1, w_nsb.val2, true, u.hover_wid == 46, u.drag_mode == 12 && u.drag_index == 5, s, ui_r2v(ws.pane_a_content));
         }
 
         // ---- 58..59: Error Status Toast

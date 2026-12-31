@@ -223,35 +223,54 @@ fn pane_tab_rect(pane: Rect, s: Float, tab_idx: Int) -> Rect {
     };
 }
 
+// Floating top-left Nebula Canvas HUD toolbar (inside `pane_content_rect(pane_a, s)`)
+fn neb_hud_pill_rect(pane_a: Rect, s: Float, open: Bool, has_groups: Bool) -> Rect {
+    let k = ui_scale(s);
+    let canvas = pane_content_rect(pane_a, s);
+    let x0 = canvas.lo.x + 8.0 * k;
+    let y0 = canvas.lo.y + 8.0 * k;
+    let h = 26.0 * k;
+    if !open {
+        return Rect { lo: vec2(x0, y0), hi: vec2(min(canvas.hi.x - 8.0 * k, x0 + 26.0 * k), min(canvas.hi.y - 8.0 * k, y0 + h)) };
+    }
+    let total_w = (if has_groups { 264.0 } else { 241.0 }) * k;
+    return Rect {
+        lo: vec2(x0, y0),
+        hi: vec2(max(x0 + 26.0 * k, min(canvas.hi.x - 8.0 * k, x0 + total_w)), min(canvas.hi.y - 8.0 * k, y0 + h))
+    };
+}
+
 fn neb_toolbar_toggle_btn_rect(pane_a: Rect, s: Float) -> Rect {
     let k = ui_scale(s);
-    let bar = pane_tabbar_rect(pane_a, s);
+    let canvas = pane_content_rect(pane_a, s);
     let bh = 20.0 * k;
     let iw = 20.0 * k;
-    let y0 = floor((bar.lo.y + bar.hi.y - bh) * 0.5);
-    let x = pane_a.hi.x - 8.0 * k - iw;
-    return Rect { lo: vec2(x, y0), hi: vec2(x + iw, y0 + bh) };
+    let x0 = canvas.lo.x + 11.0 * k;
+    let y0 = floor(canvas.lo.y + 11.0 * k);
+    return Rect { lo: vec2(x0, y0), hi: vec2(x0 + iw, y0 + bh) };
 }
 
 fn neb_tool_btn_rect(pane_a: Rect, s: Float, which: Int) -> Rect {
     let k = ui_scale(s);
-    let bar = pane_tabbar_rect(pane_a, s);
+    let canvas = pane_content_rect(pane_a, s);
     let bh = 20.0 * k;
     let iw = 20.0 * k;
-    let y0 = floor((bar.lo.y + bar.hi.y - bh) * 0.5);
+    let y0 = floor(canvas.lo.y + 11.0 * k);
     let gap = 3.0 * k;
+    let ggap = 5.0 * k;
 
-    let x_tog = pane_a.hi.x - 8.0 * k - iw;
-    let x7 = x_tog - gap - iw;
-    let x6 = x7 - 5.0 * k - iw;
-    let x5 = x6 - gap - iw;
-    let x4 = x5 - 5.0 * k - iw;
-    let x3 = x4 - gap - iw;
-    let x2 = x3 - gap - iw;
-    let x1 = x2 - gap - iw;
-    let x0 = x1 - gap - iw;
-    let x8 = x0 - 5.0 * k - iw;
-    let x9 = x8 - gap - iw;
+    // Left-to-right creation order inside the floating top-left HUD pill:
+    //   [+Add] | [Snap][Fit] | [DAG][UPFLOW][NEBULA][RADIAL][GRID] | [Thumbs][Fold]
+    let x7 = canvas.lo.x + 36.0 * k;
+    let x6 = x7 + iw + ggap;
+    let x5 = x6 + iw + gap;
+    let x0 = x5 + iw + ggap;
+    let x1 = x0 + iw + gap;
+    let x2 = x1 + iw + gap;
+    let x3 = x2 + iw + gap;
+    let x4 = x3 + iw + gap;
+    let x8 = x4 + iw + ggap;
+    let x9 = x8 + iw + gap;
     return match which {
         0 => Rect { lo: vec2(x0, y0), hi: vec2(x0 + iw, y0 + bh) },
         1 => Rect { lo: vec2(x1, y0), hi: vec2(x1 + iw, y0 + bh) },
@@ -268,27 +287,28 @@ fn neb_tool_btn_rect(pane_a: Rect, s: Float, which: Int) -> Rect {
 
 fn neb_icon_strip_rect(pane_a: Rect, s: Float) -> Rect {
     let k = ui_scale(s);
-    let bar = pane_tabbar_rect(pane_a, s);
-    let x_hi = neb_toolbar_toggle_btn_rect(pane_a, s).lo.x - 4.0 * k;
-    let x_lo = min(x_hi - 20.0 * k, pane_tab_rect(pane_a, s, 2).hi.x + 6.0 * k);
-    return Rect { lo: vec2(x_lo, bar.lo.y), hi: vec2(max(x_lo + 2.0 * k, x_hi), bar.hi.y) };
+    let canvas = pane_content_rect(pane_a, s);
+    let x_lo = canvas.lo.x + 35.0 * k;
+    let x_hi = max(x_lo + 2.0 * k, canvas.hi.x - 11.0 * k);
+    let y0 = canvas.lo.y + 8.0 * k;
+    return Rect { lo: vec2(x_lo, y0), hi: vec2(x_hi, y0 + 26.0 * k) };
 }
 
 fn neb_icon_max_scroll(pane_a: Rect, s: Float, has_groups: Bool) -> Float {
     let k = ui_scale(s);
-    let total_w = (if has_groups { 236.0 } else { 212.0 }) * k;
+    let total_w = (if has_groups { 235.0 } else { 212.0 }) * k;
     return max(0.0, total_w - rect_size(neb_icon_strip_rect(pane_a, s)).x);
 }
 
 fn neb_tool_btn_rect_scrolled(pane_a: Rect, s: Float, which: Int, hscroll: Float) -> Rect {
     let r = neb_tool_btn_rect(pane_a, s, which);
-    return Rect { lo: r.lo + vec2(hscroll, 0.0), hi: r.hi + vec2(hscroll, 0.0) };
+    return Rect { lo: r.lo - vec2(hscroll, 0.0), hi: r.hi - vec2(hscroll, 0.0) };
 }
 
 fn neb_hscroll_track_rect(pane_a: Rect, s: Float) -> Rect {
     let k = ui_scale(s);
     let st = neb_icon_strip_rect(pane_a, s);
-    return Rect { lo: vec2(st.lo.x + 2.0 * k, st.hi.y - 4.5 * k), hi: vec2(max(st.lo.x + 4.0 * k, st.hi.x - 2.0 * k), st.hi.y) };
+    return Rect { lo: vec2(st.lo.x + 2.0 * k, st.hi.y - 4.0 * k), hi: vec2(max(st.lo.x + 4.0 * k, st.hi.x - 2.0 * k), st.hi.y) };
 }
 
 // ---------------------------------------------------------------- `+ Add Node` picker, lists & scrollbars
@@ -297,10 +317,10 @@ fn add_menu_rect(canvas: Rect, s: Float) -> Rect {
     let k = ui_scale(s);
     let sz = rect_size(canvas);
     let w = clamp(252.0 * k, min(sz.x - 16.0 * k, 180.0 * k), max(180.0 * k, sz.x - 16.0 * k));
-    let h = clamp(288.0 * k, min(sz.y - 16.0 * k, 140.0 * k), max(140.0 * k, sz.y - 16.0 * k));
-    let x1 = canvas.hi.x - 8.0 * k;
-    let y0 = canvas.lo.y + 8.0 * k;
-    return Rect { lo: vec2(max(canvas.lo.x + 8.0 * k, x1 - w), y0), hi: vec2(x1, min(canvas.hi.y - 8.0 * k, y0 + h)) };
+    let h = clamp(288.0 * k, min(sz.y - 46.0 * k, 140.0 * k), max(140.0 * k, sz.y - 46.0 * k));
+    let x0 = canvas.lo.x + 8.0 * k;
+    let y0 = canvas.lo.y + 39.0 * k;
+    return Rect { lo: vec2(x0, y0), hi: vec2(min(canvas.hi.x - 8.0 * k, x0 + w), min(canvas.hi.y - 8.0 * k, y0 + h)) };
 }
 
 fn add_menu_search_rect(menu: Rect, s: Float) -> Rect {
@@ -564,8 +584,8 @@ fn node_fold_badge_rect(nr: Rect, z: Float) -> Rect {
 fn focus_pill_rect(canvas: Rect, s: Float) -> Rect {
     let k = ui_scale(s);
     return Rect {
-        lo: vec2(canvas.lo.x + 10.0 * k, canvas.lo.y + 8.0 * k),
-        hi: vec2(min(canvas.hi.x - 10.0 * k, canvas.lo.x + 132.0 * k), canvas.lo.y + 28.0 * k)
+        lo: vec2(canvas.lo.x + 8.0 * k, canvas.lo.y + 39.0 * k),
+        hi: vec2(min(canvas.hi.x - 8.0 * k, canvas.lo.x + 130.0 * k), canvas.lo.y + 59.0 * k)
     };
 }
 

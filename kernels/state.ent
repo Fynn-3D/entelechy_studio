@@ -195,8 +195,9 @@ kernel studio.state_step@1 {
         let wx = wheel().x;
         let over_hdr_strip = !prev_u.drawer_collapsed && prev_u.hdr_icons_open && hdr_max_hs > 1.0 && contains(hdr_icon_strip_rect(ws.drawer, s), q);
         let over_neb_strip = !prev_u.drawer_collapsed && prev_u.split_collapsed != 1 && prev_u.pane_a_tab == 0 && prev_u.neb_icons_open && neb_max_hs > 1.0 && contains(neb_icon_strip_rect(ws.pane_a, s), q);
+        let over_neb_hud = !prev_u.drawer_collapsed && prev_u.split_collapsed != 1 && prev_u.pane_a_tab == 0 && contains(neb_hud_pill_rect(ws.pane_a, s, prev_u.neb_icons_open, g_count > 0), q);
         let over_add_menu = !prev_u.drawer_collapsed && prev_u.split_collapsed != 1 && prev_u.pane_a_tab == 0 && prev_u.add_menu_open && !next_pie_open && contains(add_menu, q);
-        let over_neb_canvas = !prev_u.drawer_collapsed && prev_u.split_collapsed != 1 && prev_u.pane_a_tab == 0 && !over_add_menu && !next_pie_open && contains(neb_canvas, q);
+        let over_neb_canvas = !prev_u.drawer_collapsed && prev_u.split_collapsed != 1 && prev_u.pane_a_tab == 0 && !over_add_menu && !over_neb_hud && !next_pie_open && contains(neb_canvas, q);
         let over_pa_list = !prev_u.drawer_collapsed && prev_u.split_collapsed != 1 && (prev_u.pane_a_tab == 1 || (prev_u.pane_a_tab == 2 && contains(debug_list_rect(pa_area, s), q))) && !next_pie_open && contains(ws.pane_a, q);
         let over_pb_list = !prev_u.drawer_collapsed && prev_u.split_collapsed != 2 && prev_u.pane_b_tab == 0 && !next_pie_open && contains(ws.pane_b, q);
         let over_inspect = !prev_u.drawer_collapsed && prev_u.split_collapsed != 2 && prev_u.pane_b_tab == 1 && !next_pie_open && contains(ws.pane_b, q);
