@@ -185,11 +185,11 @@ frame 0.816
 expect ui_state.result[0].pane_a_tab = 1
 pointer 94 455 up
 frame 0.832
-pointer 120 622 down
+pointer 120 601 down
 frame 0.848
 expect ui_state.result[0].selected_node = 3
 expect ui_state.result[0].pane_b_tab = 1
-pointer 120 622 up
+pointer 120 601 up
 frame 0.864
 pointer 1256 455 down
 frame 0.880
@@ -514,27 +514,27 @@ expect ui_state.result[0].neb_icons_open = false
 pointer 18 483 up
 frame 2.160
 
-# Unified `DEBUG` tab (94, 455): click inline Quick-Preview Eye (`👁` on #1 hotspot row 0 = node 3 at x=697, y=622 -> cmd_kind=10), then double-click row 0 -> jumps to NEBULA (`pane_a_tab = 0`)!
+# Unified `DEBUG` tab (94, 455): click inline Quick-Preview Eye (`👁` on #1 hotspot row 0 = node 3 at x=697, y=601 -> cmd_kind=10), then double-click row 0 -> jumps to NEBULA (`pane_a_tab = 0`)!
 pointer 94 455 down
 frame 2.176
 expect ui_state.result[0].pane_a_tab = 1
 pointer 94 455 up
 frame 2.192
-pointer 697 622 down
+pointer 697 601 down
 frame 2.208
 expect ui_state.result[0].selected_node = 3
 expect ui_state.result[0].cmd_kind = 10
 expect cmd.result[0] = 123
-pointer 697 622 up
+pointer 697 601 up
 frame 2.224
-pointer 120 622 down
+pointer 120 601 down
 frame 2.240
-pointer 120 622 up
+pointer 120 601 up
 frame 2.256
-pointer 120 622 down
+pointer 120 601 down
 frame 2.272
 expect ui_state.result[0].pane_a_tab = 0
-pointer 120 622 up
+pointer 120 601 up
 frame 2.288
 
 # Pane B Tab 1 (`PROTO` Minimalist Human + AI Bus at 814, 455 — right next to `INSPECT`):
@@ -555,11 +555,14 @@ pointer 820 684 up
 frame 2.416
 type "cat"
 frame 2.432
-type "alo"
+expect ui_state.result[0].proto_len = 3
+# Tab autocompletes `"cat"` -> `"catalog"` (`proto_len = 7`) without opening Radial Pie Menu!
+key 9 down
 frame 2.448
-type "g"
-frame 2.464
 expect ui_state.result[0].proto_len = 7
+expect ui_state.result[0].pie_open = false
+key 9 up
+frame 2.464
 key 13 down
 frame 2.480
 expect ui_state.result[0].cmd_kind = 21
@@ -614,50 +617,42 @@ expect perf_hist.result[59].y > 0.01
 expect debug_rank.result[0] >= 0
 pointer 94 455 up
 frame 2.752
-# Click `STEP` chip (183, 583) -> emits `pause { step: 1 }` (cmd_kind=20, cmd_param=8)
-pointer 183 583 down
+# Click `STEP` icon (`▶|` at 652, 483) -> emits `pause { step: 1 }` (cmd_kind=20, cmd_param=8)
+pointer 652 483 down
 frame 2.768
 expect ui_state.result[0].cmd_kind = 20
 expect ui_state.result[0].cmd_param = 8
-pointer 183 583 up
+pointer 652 483 up
 frame 2.784
-# Click #1 Hotspot row (200, 622) -> selects hottest node + opens Pane B `INSPECT` (tab 1)
-pointer 200 622 down
+# Click #1 Hotspot row (200, 601) -> selects hottest node + opens Pane B `INSPECT` (tab 1)
+pointer 200 601 down
 frame 2.800
 expect ui_state.result[0].selected_node = 3
 expect ui_state.result[0].pane_b_tab = 1
-pointer 200 622 up
+pointer 200 601 up
 frame 2.816
-# Toggle `[ALL]` pill (62, 602) -> full outliner mode (`pane_a_tab = 2`), then back to `[HOT]` (25, 602)
-pointer 62 602 down
+# Toggle `[ALL]` pill (62, 581) -> full outliner mode (`pane_a_tab = 2`), then back to `[HOT]` (25, 581)
+pointer 62 581 down
 frame 2.832
 expect ui_state.result[0].pane_a_tab = 2
 expect need_debug.result[0] = 1
-pointer 62 602 up
+pointer 62 581 up
 frame 2.848
-pointer 25 602 down
+pointer 25 581 down
 frame 2.864
 expect ui_state.result[0].pane_a_tab = 1
-pointer 25 602 up
+pointer 25 581 up
 frame 2.880
-# Click `TRACE` chip (417, 583) -> emits `trace` (cmd_kind=20, cmd_param=6) + opens Pane B `PROTO` (tab 2)
-pointer 417 583 down
-frame 2.896
-expect ui_state.result[0].cmd_kind = 20
-expect ui_state.result[0].cmd_param = 6
-expect ui_state.result[0].pane_b_tab = 2
-pointer 417 583 up
-frame 2.912
-# Click `PROBE` chip (300, 583) -> toggles live 11x11 pixel loupe OFF (was ON from line 370), then ON
-pointer 300 583 down
+# Click `PROBE` icon (`⌖` at 670, 483) -> toggles live 11x11 pixel loupe OFF (was ON from line 370), then ON
+pointer 670 483 down
 frame 2.928
 expect ui_state.result[0].probe_enabled = false
-pointer 300 583 up
+pointer 670 483 up
 frame 2.944
-pointer 300 583 down
+pointer 670 483 down
 frame 2.960
 expect ui_state.result[0].probe_enabled = true
-pointer 300 583 up
+pointer 670 483 up
 frame 2.976
 # Return to `NEBULA` tab (34, 455) -> `need_debug` sleeps back to 0!
 pointer 34 455 down

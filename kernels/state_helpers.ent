@@ -9,6 +9,7 @@ use "types.ent";
 use "layout.ent";
 use "pie_menu.ent";
 use "emit_debug.ent";
+use "proto_complete.ent";
 
 fn snap_param_value(p: ParamRow, t: Float) -> Float {
     let rng = param_ui_range(p);
@@ -210,16 +211,20 @@ struct ProtoInputStep {
     fire: Bool;
 }
 
-/// Live Creation Protocol console input sub-solver (typed ASCII 32..126, Backspace, Esc, Clear, Enter/SEND).
+/// Live Creation Protocol console input sub-solver (typed ASCII 32..126, Tab/Click autocomplete, Backspace, Esc, Clear, Enter/RUN).
 fn step_proto_input(
     prev_u: UiState,
     next_pane_b_tab: Int,
     ui_clicked: Bool,
     hk: Int,
+    hi: Int,
     open_pie: Bool,
     press_esc: Bool,
     press_enter: Bool,
     press_bs: Bool,
+    press_tab: Bool,
+    node_id: [Int; 20],
+    kernel_id: [Int; 24],
     t0: Int,
     t1: Int,
     t2: Int
@@ -228,8 +233,21 @@ fn step_proto_input(
     let click_box = ui_clicked && hk == 64;
     let click_send = ui_clicked && hk == 65;
     let click_clr = ui_clicked && hk == 66;
-    let blur = !on_tab || open_pie || (ui_clicked && hk != 64 && hk != 65 && hk != 66) || (prev_u.proto_focus && press_esc && prev_u.proto_len == 0);
-    let next_focus = if click_box || click_clr { true } else if blur { false } else { prev_u.proto_focus };
+    let click_sug = ui_clicked && hk == 77 && hi >= 0 && hi < pc_op_count();
+    let tab_sug_op = if prev_u.proto_focus && on_tab && press_tab && (prev_u.proto_len == 0 || prev_u.proto_buf[0] != 123) {
+        pc_nth_match(prev_u.proto_buf, prev_u.proto_len, 0)
+    } else { -1 };
+    let complete_op = if click_sug { hi } else { tab_sug_op };
+    let do_complete = on_tab && complete_op >= 0;
+
+    let blur = !on_tab || open_pie || (ui_clicked && hk != 64 && hk != 65 && hk != 66 && hk != 77) || (prev_u.proto_focus && press_esc && prev_u.proto_len == 0);
+    let next_focus = if click_box || click_clr || click_sug { true } else if blur { false } else { prev_u.proto_focus };
+
+    if do_complete {
+        let eb = pc_expand_buf(complete_op, node_id, kernel_id);
+        let el = pc_expand_len(complete_op, node_id, kernel_id);
+        return ProtoInputStep { focus: true, buf: eb, len: el, fire: false };
+    }
 
     let clear_now = click_clr || (prev_u.proto_focus && press_esc && prev_u.proto_len > 0);
     let b0 = if clear_now { proto_empty64() }
@@ -398,7 +416,7 @@ fn resolve_studio_cursor(
     let is_clickable = next_pie_open || hw_cursor == 1
         || hk == 31 || hk == 40 || hk == 45 || hk == 47 || hk == 48 || hk == 52 || hk == 56 || hk == 58 || hk == 59
         || hk == 63 || hk == 65 || hk == 66 || hk == 67 || hk == 68 || hk == 69 || hk == 70
-        || hk == 71 || hk == 72 || hk == 73 || hk == 74 || hk == 75;
+        || hk == 71 || hk == 72 || hk == 73 || hk == 74 || hk == 75 || hk == 77;
     let drag_wheel_cross = (next_drag_mode == 13 || (next_drag_mode == 9 && np_is_rgb)) && (next_drag_chan == 0 || next_drag_chan == 1);
     return if next_drag_mode == 6 || next_drag_mode == 7 || next_drag_mode == 4 || next_drag_mode == 12 {
         3

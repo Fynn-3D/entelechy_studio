@@ -11,16 +11,20 @@ use "layout.ent";
 use "theme.ent";
 use "font.ent";
 use "studio_prims.ent";
+use "proto_complete.ent";
 
 fn ep_reply_is_error(reply: Rows<Int>, rep_len: Int) -> Bool {
-    if rep_len < 12 { return false; }
-    let lim = min(rep_len - 5, 48);
+    if rep_len < 10 { return false; }
+    let lim = min(rep_len - 7, 48);
     let hit = loop lim with found = 0 {
         if found != 0 { 1 } else {
             let j = index();
-            let is_f = at(reply, j) == 102 && at(reply, j + 1) == 97 && at(reply, j + 2) == 108 && at(reply, j + 3) == 115 && at(reply, j + 4) == 101;
-            let is_e = at(reply, j) == 101 && at(reply, j + 1) == 114 && at(reply, j + 2) == 114 && at(reply, j + 3) == 111 && at(reply, j + 4) == 114;
-            if is_f || is_e { 1 } else { 0 }
+            // Strictly match protocol error envelope key `"error":` (never `"paused":false`!)
+            let is_err_key = at(reply, j) == 34
+                && at(reply, j + 1) == 101 && at(reply, j + 2) == 114 && at(reply, j + 3) == 114
+                && at(reply, j + 4) == 111 && at(reply, j + 5) == 114 && at(reply, j + 6) == 34
+                && at(reply, j + 7) == 58;
+            if is_err_key { 1 } else { 0 }
         }
     };
     return hit != 0;
@@ -292,29 +296,37 @@ fn emit_proto_slot(
                 0.04, stat_col, 2.0 * k, 0.0, stat_col.rgb, stat_col.rgb
             );
         }
-        // Micro-header left: origin tag + op name
-        if slot == 121 && (use_row || has_top) {
-            return up_text_packed(vec2(insp_r.lo.x + 8.0 * k, hy), ch_m, 2, ep_origin_t0(arow.origin), ivec4(0, 0, 0, 0), insp4, ocol);
-        }
-        if slot == 122 && (use_row || has_top) {
-            return up_text_packed(vec2(insp_r.lo.x + 26.0 * k, hy), ch_m, 12, up_pack_arr16(arow.op), ivec4(0, 0, 0, 0), insp4, th.ink);
-        }
-        // Micro-header right: OK/ERR + payload bytes
-        let st_len = if !active_has { 4 } else if !active_ok { 3 } else { 2 };
-        let st_x = insp_r.hi.x - 7.0 * k - float(st_len) * adv_m;
-        if slot == 123 {
-            let st_t0 = if !active_has { ivec4(up_pack4(73, 68, 76, 69), 0, 0, 0) }
-                else if !active_ok { ivec4(up_pack4(69, 82, 82, 0), 0, 0, 0) }
-                else { ivec4(up_pack4(79, 75, 0, 0), 0, 0, 0) };
-            return up_text_packed(vec2(st_x, hy), ch_m, st_len, st_t0, ivec4(0, 0, 0, 0), insp4, stat_col);
-        }
-        if slot == 124 && rep_len > 0 && !use_row {
+        // Micro-header left (121=origin, 122=op) & right (123=OK/ERR, 124=bytes, 125='B') coalesced into 1 return
+        if slot >= 121 && slot <= 125 {
+            let show_row = use_row || has_top;
+            let show_bytes = rep_len > 0 && !use_row;
+            if ((slot == 121 || slot == 122) && !show_row) || ((slot == 124 || slot == 125) && !show_bytes) {
+                return up_empty();
+            }
+            let st_len = if !active_has { 4 } else if !active_ok { 3 } else { 2 };
+            let st_x = insp_r.hi.x - 7.0 * k - float(st_len) * adv_m;
             let bw = float(digit_count(rep_len) + 1) * adv_m;
-            let bx = st_x - 8.0 * k - bw;
-            return up_text_packed(vec2(bx, hy), ch_m, digit_count(rep_len), up_pack_int(rep_len), ivec4(0, 0, 0, 0), insp4, th.dim);
-        }
-        if slot == 125 && rep_len > 0 && !use_row {
-            return up_text_packed(vec2(st_x - 8.0 * k - adv_m, hy), ch_m, 1, ivec4(66, 0, 0, 0), ivec4(0, 0, 0, 0), insp4, th.dim);
+            let org = match slot {
+                121 => vec2(insp_r.lo.x + 8.0 * k, hy),
+                122 => vec2(insp_r.lo.x + 26.0 * k, hy),
+                123 => vec2(st_x, hy),
+                124 => vec2(st_x - 8.0 * k - bw, hy),
+                _ => vec2(st_x - 8.0 * k - adv_m, hy)
+            };
+            let len = match slot {
+                121 => 2, 122 => 12, 123 => st_len, 124 => digit_count(rep_len), _ => 1
+            };
+            let t0 = match slot {
+                121 => ep_origin_t0(arow.origin),
+                122 => up_pack_arr16(arow.op),
+                123 => if !active_has { ivec4(up_pack4(73, 68, 76, 69), 0, 0, 0) }
+                    else if !active_ok { ivec4(up_pack4(69, 82, 82, 0), 0, 0, 0) }
+                    else { ivec4(up_pack4(79, 75, 0, 0), 0, 0, 0) },
+                124 => up_pack_int(rep_len),
+                _ => ivec4(66, 0, 0, 0)
+            };
+            let col = match slot { 121 => ocol, 122 => th.ink, 123 => stat_col, _ => th.dim };
+            return up_text_packed(org, ch_m, len, t0, ivec4(0, 0, 0, 0), insp4, col);
         }
         // Hairline below micro-header
         if slot == 126 {
@@ -355,8 +367,8 @@ fn emit_proto_slot(
         return up_empty();
     }
 
-    // ---- 140..146: Bottom Terminal Prompt Bar (`cards[8]` input, `9` RUN, `10` × Clear)
-    if slot >= 140 && slot <= 146 {
+    // ---- 140..147: Bottom Terminal Prompt Bar (`cards[8]` input, `9` RUN, `10` × Clear + inline Ghost Autocomplete!)
+    if slot >= 140 && slot <= 147 {
         let ir = uc_v2r(at(cards, 8).rect);
         let ch = 12.6 * k;
         let adv = ttf_advance(ch);
@@ -368,17 +380,26 @@ fn emit_proto_slot(
             let bd = if u.proto_focus { th.accent } else if u.hover_kind == 64 { vec4(th.accent.rgb, 0.55) } else { theme_border(th) };
             return up_rect(ir, area4, 3.0 * k, vec4(th.track_rgb, 0.94), 1.0, bd);
         }
-        if slot == 141 || slot == 142 {
+        if slot == 141 || slot == 142 || slot == 147 {
             let is_gt = slot == 141;
+            let is_ghost = slot == 147;
+            let top_op = if is_ghost && u.proto_focus && u.proto_len > 0 && u.proto_buf[0] != 123 && scroll_c == 0 {
+                pc_nth_match(u.proto_buf, u.proto_len, 0)
+            } else { -1 };
+            let ghost_rem = if top_op >= 0 { pc_op_len(top_op) - u.proto_len } else { 0 };
+            if is_ghost && ghost_rem <= 0 { return up_empty(); }
             let nvis = min(32, min(vis_cols, max(0, u.proto_len - scroll_c)));
             let has_txt = u.proto_len > 0;
-            let org = if is_gt { vec2(ir.lo.x + 6.5 * k, ty) } else { vec2(tx0, ty) };
-            let len = if is_gt { 1 } else if has_txt { nvis } else { 16 };
+            let org = if is_gt { vec2(ir.lo.x + 6.5 * k, ty) } else if is_ghost { vec2(tx0 + float(u.proto_len) * adv, ty) } else { vec2(tx0, ty) };
+            let len = if is_gt { 1 } else if is_ghost { min(9, ghost_rem) } else if has_txt { nvis } else { 16 };
             let t0 = if is_gt { ivec4(62, 0, 0, 0) }
+                else if is_ghost { pc_ghost_pack0(top_op, u.proto_len) }
                 else if has_txt { ep_pack_buf32_t0(u.proto_buf, scroll_c, u.proto_len) }
                 else { ivec4(up_pack4(111, 112, 32, 111), up_pack4(114, 32, 123, 34), up_pack4(111, 112, 34, 58), up_pack4(46, 46, 46, 125)) };
-            let t1 = if !is_gt && has_txt { ep_pack_buf32_t1(u.proto_buf, scroll_c, u.proto_len) } else { ivec4(0, 0, 0, 0) };
-            let col = if is_gt { if u.proto_focus { th.accent2 } else { th.dim } } else if has_txt { th.ink } else { vec4(th.dim.rgb, 0.62) };
+            let t1 = if !is_gt && !is_ghost && has_txt { ep_pack_buf32_t1(u.proto_buf, scroll_c, u.proto_len) } else { ivec4(0, 0, 0, 0) };
+            let col = if is_gt { if u.proto_focus { th.accent2 } else { th.dim } }
+                else if is_ghost { vec4(th.accent2.rgb, 0.44) }
+                else if has_txt { th.ink } else { vec4(th.dim.rgb, 0.62) };
             return up_text_packed(org, ch, len, t0, t1, ui_r2v(ir), col);
         }
         if slot == 143 {
@@ -400,6 +421,40 @@ fn emit_proto_slot(
         let cr = uc_v2r(at(cards, 10).rect);
         let chov = u.hover_kind == 66;
         return up_icon_btn(cr, area4, k, 27, 0, if chov { vec4(1.0, 0.52, 0.58, 1.0) } else { th.dim }, if chov { vec4(0.95, 0.30, 0.38, 0.24) } else { vec4(th.btn_rgb, 0.42) }, if chov { vec4(0.95, 0.34, 0.42, 0.80) } else { theme_border(th) }, false, false, 0.0, 0.0);
+    }
+
+    // ---- 150..159: Floating Live Autocomplete Suggestion Bar (only visible while prompt is focused!)
+    if slot >= 150 && slot <= 159 {
+        if !u.proto_focus || (u.proto_len > 0 && u.proto_buf[0] == 123) { return up_empty(); }
+        let first_op = pc_nth_match(u.proto_buf, u.proto_len, 0);
+        if first_op < 0 { return up_empty(); }
+        let bar = proto_suggest_bar_rect(area, s);
+        let b4 = ui_r2v(bar);
+        let mid_y = rect_middle(bar).y;
+        if slot == 150 {
+            return up_rect_shadow(bar, area4, 4.0 * k, vec4(th.hdr_rgb * 1.12, 0.96), 1.0, vec4(th.accent2.rgb, 0.50), vec2(0.0, -2.0 * k), 8.0 * k, 0.42);
+        }
+        if slot == 151 {
+            let cht = 9.6 * k;
+            return up_text_packed(vec2(bar.lo.x + 7.0 * k, mid_y - cht * 0.5), cht, 3, ivec4(up_pack4(84, 65, 66, 0), 0, 0, 0), ivec4(0, 0, 0, 0), b4, th.accent2);
+        }
+        let si = (slot - 152) / 2;
+        let sub = (slot - 152) % 2;
+        let cc = at(cards, 1 + si);
+        if !cc.valid || !cc.visible { return up_empty(); }
+        let oid = cc.target_idx;
+        let pr = uc_v2r(cc.rect);
+        let hov = u.hover_kind == 77 && u.hover_index == oid;
+        let is_top = si == 0 && u.proto_len > 0;
+        if sub == 0 {
+            let bg = if hov { vec4(th.accent2.rgb, 0.28) } else if is_top { vec4(th.accent2.rgb, 0.16) } else { vec4(th.btn_rgb, 0.55) };
+            let bd = if hov || is_top { vec4(th.accent2.rgb, 0.72) } else { vec4(th.border_rgb, 0.24) };
+            return up_rect(pr, b4, 2.5 * k, bg, 1.0, bd);
+        }
+        let cho = 10.6 * k;
+        let olen = pc_op_len(oid);
+        let org = vec2(rect_middle(pr).x - float(olen) * ttf_advance(cho) * 0.5, rect_middle(pr).y - cho * 0.5);
+        return up_text_packed(org, cho, olen, pc_op_pack0(oid), ivec4(0, 0, 0, 0), ui_r2v(pr), if hov || is_top { th.ink } else { vec4(th.ink.rgb, 0.84) });
     }
     return up_empty();
 }

@@ -24,6 +24,7 @@ use "kernels/nebula_layout.ent";
 use "kernels/nebula_raster.ent";
 use "kernels/pie_menu.ent";
 use "kernels/search.ent";
+use "kernels/proto_complete.ent";
 use "kernels/type_preview.ent";
 use "kernels/state_pick.ent";
 use "kernels/state_helpers.ent";

@@ -477,6 +477,29 @@ kernel studio.emit_chrome@1 {
             if u.hover_kind == 52 || u.hover_kind == 58 {
                 return up_text_packed(vec2(hx, ty), ch, min(27, max_c), ivec4(up_pack4(68, 82, 65, 71), up_pack4(32, 47, 32, 83), up_pack4(72, 73, 70, 84), up_pack4(32, 70, 73, 78)), ivec4(up_pack4(69, 32, 47, 32), up_pack4(82, 77, 66, 32), up_pack4(82, 83, 84, 0), 0), hclip, vec4(th.ink.rgb, 0.82));
             }
+            if u.hover_kind == 67 {
+                let len = if u.hover_index == 0 { 18 } else if u.hover_index == 1 { 16 } else if u.hover_index == 2 { 19 } else { 18 };
+                let t0 = if u.hover_index == 0 { ivec4(up_pack4(70, 73, 76, 84), up_pack4(69, 82, 58, 32), up_pack4(65, 76, 76, 32), up_pack4(69, 86, 69, 78)) }
+                    else if u.hover_index == 1 { ivec4(up_pack4(65, 73, 32, 65), up_pack4(71, 69, 78, 84), up_pack4(32, 47, 32, 77), up_pack4(67, 80, 32, 66)) }
+                    else if u.hover_index == 2 { ivec4(up_pack4(72, 85, 77, 65), up_pack4(78, 32, 47, 32), up_pack4(83, 84, 85, 68), up_pack4(73, 79, 32, 85)) }
+                    else { ivec4(up_pack4(68, 73, 83, 75), up_pack4(32, 72, 79, 84), up_pack4(45, 82, 69, 76), up_pack4(79, 65, 68, 32)) };
+                let t1 = if u.hover_index == 0 { ivec4(up_pack4(84, 83, 0, 0), 0, 0, 0) }
+                    else if u.hover_index == 1 { ivec4(0, 0, 0, 0) }
+                    else if u.hover_index == 2 { ivec4(up_pack4(73, 0, 0, 0), 0, 0, 0) }
+                    else { ivec4(up_pack4(70, 83, 0, 0), 0, 0, 0) };
+                return up_text_packed(vec2(hx, ty), ch, min(len, max_c), t0, t1, hclip, th.accent2);
+            }
+            if u.hover_kind == 72 {
+                let len = if u.hover_index == 0 { 17 } else if u.hover_index == 1 { 18 } else { 17 };
+                let t0 = if u.hover_index == 0 { ivec4(up_pack4(80, 65, 85, 83), up_pack4(69, 32, 47, 32), up_pack4(80, 76, 65, 89), up_pack4(32, 40, 70, 56)) }
+                    else if u.hover_index == 1 { ivec4(up_pack4(83, 84, 69, 80), up_pack4(32, 43, 49, 32), up_pack4(84, 73, 67, 75), up_pack4(32, 40, 70, 57)) }
+                    else { ivec4(up_pack4(80, 73, 88, 69), up_pack4(76, 32, 80, 82), up_pack4(79, 66, 69, 32), up_pack4(76, 79, 85, 80)) };
+                let t1 = if u.hover_index <= 1 { ivec4(up_pack4(41, 0, 0, 0), 0, 0, 0) } else { ivec4(up_pack4(69, 0, 0, 0), 0, 0, 0) };
+                return up_text_packed(vec2(hx, ty), ch, min(len, max_c), t0, t1, hclip, th.accent2);
+            }
+            if u.hover_kind == 77 {
+                return up_text_packed(vec2(hx, ty), ch, min(20, max_c), ivec4(up_pack4(84, 65, 66, 32), up_pack4(79, 82, 32, 67), up_pack4(76, 73, 67, 75), up_pack4(32, 67, 79, 77)), ivec4(up_pack4(80, 76, 69, 84), 0, 0, 0), hclip, th.accent2);
+            }
             if u.hover_kind == 43 || u.hover_kind == 45 || u.hover_kind == 73 {
                 return up_text_packed(vec2(hx, ty), ch, min(24, max_c), ivec4(up_pack4(67, 76, 73, 67), up_pack4(75, 32, 73, 78), up_pack4(83, 80, 69, 67), up_pack4(84, 32, 47, 32)), ivec4(up_pack4(68, 66, 76, 32), up_pack4(74, 85, 77, 80), 0, 0), hclip, vec4(th.ink.rgb, 0.82));
             }

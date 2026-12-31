@@ -122,16 +122,20 @@ fn debug_scope_rect(area: Rect, s: Float) -> Rect {
 
 fn debug_chip_rect(area: Rect, s: Float, idx: Int) -> Rect {
     let k = ui_scale(s);
-    let y0 = area.lo.y + 122.0 * k;
-    let gap = 3.5 * k;
-    let cw = max(24.0 * k, (rect_size(area).x - 5.0 * gap) / 6.0);
-    let x0 = area.lo.x + float(idx) * (cw + gap);
-    return Rect { lo: vec2(x0, y0), hi: vec2(x0 + cw, min(area.hi.y, y0 + 21.0 * k)) };
+    let hr = debug_header_rect(area, s);
+    let mid_y = rect_middle(hr).y;
+    let bw = 17.5 * k;
+    let gap = 3.0 * k;
+    // Right-aligned 3 compact SDF icon buttons inside the top bar, just left of `[GPU]` badge:
+    //   0 = PAUSE/PLAY, 1 = STEP (+1 tick), 2 = PROBE loupe
+    let right_edge = hr.hi.x - 39.0 * k;
+    let x1 = right_edge - float(2 - idx) * (bw + gap);
+    return Rect { lo: vec2(x1 - bw, mid_y - bw * 0.5), hi: vec2(x1, mid_y + bw * 0.5) };
 }
 
 fn debug_mode_pill_rect(area: Rect, s: Float, which: Int) -> Rect {
     let k = ui_scale(s);
-    let y0 = area.lo.y + 147.0 * k;
+    let y0 = area.lo.y + 122.0 * k;
     let pw = 40.0 * k;
     let gap = 4.0 * k;
     let x0 = area.lo.x + float(which) * (pw + gap);
@@ -140,7 +144,7 @@ fn debug_mode_pill_rect(area: Rect, s: Float, which: Int) -> Rect {
 
 fn debug_list_rect(area: Rect, s: Float) -> Rect {
     let k = ui_scale(s);
-    let y0 = area.lo.y + 167.0 * k;
+    let y0 = area.lo.y + 142.0 * k;
     return Rect { lo: vec2(area.lo.x, y0), hi: vec2(area.hi.x, max(y0 + 16.0 * k, area.hi.y)) };
 }
 
@@ -277,20 +281,20 @@ fn emit_debug_slot(
         if slot == 5 { return up_text_slot(vec2(ms_x + ms_w + 3.5 * k, ty), ch, 9, 2, h4, th.dim); }
 
         let ch_b = 10.2 * k;
-        let bk_r = Rect { lo: vec2(hr.hi.x - 36.0 * k, mid_y - 7.5 * k), hi: vec2(hr.hi.x - 6.0 * k, mid_y + 7.5 * k) };
+        let bk_r = Rect { lo: vec2(hr.hi.x - 34.0 * k, mid_y - 7.5 * k), hi: vec2(hr.hi.x - 5.0 * k, mid_y + 7.5 * k) };
         let fr_w = float(digit_count(st.frame)) * ttf_advance(ch_b);
-        let fr_x = bk_r.lo.x - 8.0 * k - fr_w;
+        let fr_x = debug_chip_rect(area, s, 0).lo.x - 7.0 * k - fr_w;
         if slot == 6 {
             return up_rect(bk_r, h4, 2.5 * k, vec4(th.accent.rgb, 0.16), 0.85, vec4(th.accent.rgb, 0.50));
         }
         if slot == 7 {
-            let b_org = vec2(bk_r.lo.x + 6.0 * k, mid_y - ch_b * 0.5);
+            let b_org = vec2(bk_r.lo.x + 5.5 * k, mid_y - ch_b * 0.5);
             return up_text_packed(b_org, ch_b, 3, ivec4(up_pack4(dbg_upper(st.backend[0]), dbg_upper(st.backend[1]), dbg_upper(st.backend[2]), 0), 0, 0, 0), ivec4(0, 0, 0, 0), h4, th.accent);
         }
-        if slot == 8 && fr_x > ms_x + ms_w + 30.0 * k {
+        if slot == 8 && fr_x > ms_x + ms_w + 26.0 * k {
             return up_text_packed(vec2(fr_x, mid_y - ch_b * 0.5), ch_b, digit_count(st.frame), up_pack_int(st.frame), ivec4(0, 0, 0, 0), h4, vec4(th.ink.rgb, 0.72));
         }
-        if slot == 9 && fr_x > ms_x + ms_w + 30.0 * k {
+        if slot == 9 && fr_x > ms_x + ms_w + 26.0 * k {
             return up_text_packed(vec2(fr_x - ttf_advance(ch_b), mid_y - ch_b * 0.5), ch_b, 1, ivec4(up_pack4(35, 0, 0, 0), 0, 0, 0), ivec4(0, 0, 0, 0), h4, vec4(th.dim.rgb, 0.78));
         }
         return up_empty();
@@ -399,34 +403,22 @@ fn emit_debug_slot(
         return up_text_packed(vec2(inner.lo.x + 3.0 * k, y60), ch_s, 4, ivec4(up_pack4(49, 54, 46, 54), 0, 0, 0), ivec4(0, 0, 0, 0), s4, vec4(th.state_accent.rgb, 0.86));
     }
 
-    // ---- 30..41: 6-Button Debugger Action Bar (`cards[32..37]` x 2: PAUSE/PLAY, STEP, PROBE, TRACE, PROVE, RESET)
-    if slot >= 30 && slot <= 41 {
-        let ci = (slot - 30) / 2;
-        let sub = (slot - 30) % 2;
+    // ---- 30..32: 3 Minimalist SDF Icon Controls Embedded in Top Instrument Bar (`❚❚/▶`, `▶|`, `⌖`)
+    if slot >= 30 && slot <= 32 {
+        let ci = slot - 30;
         let cc = at(cards, 32 + ci);
         if !cc.valid || !cc.visible { return up_empty(); }
         let r = uc_v2r(cc.rect);
         let hov = u.hover_kind == 72 && u.hover_index == ci;
         let act = (ci == 0 && st.paused) || (ci == 2 && u.probe_enabled);
-        let acc = if ci == 0 && st.paused { th.state_accent } else if ci == 1 || ci == 2 { th.accent2 } else { th.accent };
-        if sub == 0 {
-            let bg = if act { vec4(acc.rgb, 0.24) } else if hov { vec4(acc.rgb, 0.18) } else { theme_card_bg(th, op, false) };
-            let bd = if act || hov { acc } else { theme_border(th) };
-            return up_rect(r, area4, 2.5 * k, bg, 1.0, bd);
-        }
-        let ch = 11.4 * k;
-        let len = match ci { 0 => if st.paused { 4 } else { 5 }, 1 => 4, 2 => 5, 3 => 5, 4 => 5, _ => 5 };
-        let t0 = match ci {
-            0 => if st.paused { ivec4(up_pack4(80, 76, 65, 89), 0, 0, 0) } else { ivec4(up_pack4(80, 65, 85, 83), up_pack4(69, 0, 0, 0), 0, 0) },
-            1 => ivec4(up_pack4(83, 84, 69, 80), 0, 0, 0),
-            2 => ivec4(up_pack4(80, 82, 79, 66), up_pack4(69, 0, 0, 0), 0, 0),
-            3 => ivec4(up_pack4(84, 82, 65, 67), up_pack4(69, 0, 0, 0), 0, 0),
-            4 => ivec4(up_pack4(80, 82, 79, 86), up_pack4(69, 0, 0, 0), 0, 0),
-            _ => ivec4(up_pack4(82, 69, 83, 69), up_pack4(84, 0, 0, 0), 0, 0)
-        };
-        let org = vec2(rect_middle(r).x - float(len) * ttf_advance(ch) * 0.5, rect_middle(r).y - ch * 0.5);
-        return up_text_packed(org, ch, len, t0, ivec4(0, 0, 0, 0), area4, if act { acc } else if hov { th.ink } else { vec4(th.ink.rgb, 0.88) });
+        let acc = if ci == 0 && st.paused { th.state_accent } else { th.accent2 };
+        let icon_slot = if ci == 0 { if st.paused { 6 } else { 7 } } else if ci == 1 { 50 } else { 43 };
+        let bg = if act { vec4(acc.rgb, 0.24) } else if hov { vec4(acc.rgb, 0.16) } else { vec4(th.btn_rgb, 0.45) };
+        let bd = if act || hov { acc } else { vec4(th.border_rgb, 0.30) };
+        let ink = if act { acc } else if hov { th.ink } else { vec4(th.ink.rgb, 0.82) };
+        return up_icon_btn(r, area4, k * 0.86, icon_slot, 0, ink, bg, bd, false, false, 0.0, 0.0);
     }
+    if slot >= 33 && slot <= 41 { return up_empty(); }
 
     // ---- 42..47: Section Header (`[HOT]` / `[ALL]` Mode Toggle Pills + Total Measured Compute Budget)
     if slot >= 42 && slot <= 47 {
@@ -448,7 +440,7 @@ fn emit_debug_slot(
             return up_text_packed(org, ch_p, 3, t0, ivec4(0, 0, 0, 0), area4, if act { acc } else if hov { th.ink } else { th.dim });
         }
         let ch = 10.8 * k;
-        let hy = area.lo.y + 149.5 * k;
+        let hy = area.lo.y + 124.5 * k;
         let tot_ms = dbg_total_measured_ms(nodes, timings, n_count);
         let adv = ttf_advance(ch);
         let mw = float(number_width(tot_ms, 2)) * adv;

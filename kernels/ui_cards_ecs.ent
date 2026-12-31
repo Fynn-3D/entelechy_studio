@@ -10,6 +10,7 @@ use "font.ent";
 use "color_wheel.ent";
 use "workbench.ent";
 use "emit_debug.ent";
+use "proto_complete.ent";
 
 /// Finds the sample kernel index for the `target_slot`-th distinct non-empty category (`1..5`, `-1` if none).
 fn uc_distinct_cat_kernel_idx(kernels: Rows<KernelRow>, k_count: Int, target_slot: Int) -> Int {
@@ -198,6 +199,20 @@ kernel studio.ui_cards_emit@1 {
                         target_idx: 0, aux_idx: rep_n, flags: if u.proto_sel_seq > 0 { 1 } else { 0 }, total_h: rx_tot_h
                     };
                 }
+                if id >= 1 && id <= 4 {
+                    if !u.proto_focus || (u.proto_len > 0 && u.proto_buf[0] == 123) { return uc_empty_card(); }
+                    let si = id - 1;
+                    let op_id = pc_nth_match(u.proto_buf, u.proto_len, si);
+                    if op_id < 0 { return uc_empty_card(); }
+                    let bar = proto_suggest_bar_rect(pb_area, s);
+                    let pr = proto_suggest_pill_rect(bar, s, si);
+                    return UiCard {
+                        valid: true, visible: true,
+                        rect: uc_r2v(pr), aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(pb_area),
+                        pane: 7, action: 77, aux_action: 0,
+                        target_idx: op_id, aux_idx: si, flags: if si == 0 { 1 } else { 0 }, total_h: rx_tot_h
+                    };
+                }
                 if id < 8 { return uc_empty_card(); }
                 if id == 8 {
                     return UiCard {
@@ -377,7 +392,7 @@ kernel studio.ui_cards_emit@1 {
         if !pa_vis { return uc_empty_card(); }
 
         if u.pane_a_tab == 1 || u.pane_a_tab == 2 {
-            if id < 38 {
+            if id < 35 {
                 let ci = id - 32;
                 let cr = debug_chip_rect(pa_area, s, ci);
                 return UiCard {
@@ -387,6 +402,7 @@ kernel studio.ui_cards_emit@1 {
                     target_idx: ci, aux_idx: -1, flags: 0, total_h: 0.0
                 };
             }
+            if id < 38 { return uc_empty_card(); }
             if id == 38 || id == 39 {
                 let mi = id - 38;
                 let pr = debug_mode_pill_rect(pa_area, s, mi);

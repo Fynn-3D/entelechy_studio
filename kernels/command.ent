@@ -221,6 +221,27 @@ fn proto_console_char(buf: [Int; 64], blen: Int, seq: Int, i: Int) -> Int {
         let bi = i2; // starts at buf[1]
         return if bi < blen { buf[clamp(bi, 0, 63)] } else { 0 };
     }
+    // Built-in smart shorthand aliases: `play` -> `pause { paused: false }`, `step` -> `pause { step: 1 }`
+    let is_play = blen == 4 && buf[0] == 112 && buf[1] == 108 && buf[2] == 97 && buf[3] == 121;
+    let is_step = blen == 4 && buf[0] == 115 && buf[1] == 116 && buf[2] == 101 && buf[3] == 112;
+    if is_play {
+        let suf = [44, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 112, 97, 117, 115, 101, 100, 34, 58, 102, 97, 108, 115, 101, 125];
+        let pre = [123, 34, 105, 100, 34, 58];
+        if i < 6 { return pre[clamp(i, 0, 5)]; }
+        let i1 = i - 6;
+        if i1 < d_seq { return digit_code(seq, i1); }
+        let i2 = i1 - d_seq;
+        return if i2 >= 0 && i2 < 29 { suf[clamp(i2, 0, 28)] } else { 0 };
+    }
+    if is_step {
+        let suf = [44, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 115, 116, 101, 112, 34, 58, 49, 125];
+        let pre = [123, 34, 105, 100, 34, 58];
+        if i < 6 { return pre[clamp(i, 0, 5)]; }
+        let i1 = i - 6;
+        if i1 < d_seq { return digit_code(seq, i1); }
+        let i2 = i1 - d_seq;
+        return if i2 >= 0 && i2 < 23 { suf[clamp(i2, 0, 22)] } else { 0 };
+    }
     // Shorthand op name -> `{"id":<seq>,"op":"<buf>"}`
     let pre = [123, 34, 105, 100, 34, 58];
     if i < 6 { return pre[clamp(i, 0, 5)]; }
