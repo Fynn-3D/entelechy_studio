@@ -1,0 +1,124 @@
+# Pluggable Entelechy Studio — Lightweight Lookdev `PARAMS` Preset (`params.esn`) Verification Replay:
+# Verifies the shared 4-edge docking optical-quartz Studio Chassis mounting ONLY the Lookdev Parameter Deck
+# (subscribing only to `status`, `params`, `swatches`):
+#   - 4-edge docking, DOCK/OVER split viewport, 4 themes, hover collapse/reopen
+#   - Scalar Float slider drag, 1-click `[↺]` Reset to default, double-click inline numeric entry
+#   - Bool toggle, auto-opened GPU HSV/RGBA Color Wheel (Hue Ring + S/V Square + Sliders toggle + collapse)
+#   - `P` Live 11x11 Pixel Probe Magnifier Loupe toggle!
+scene ../params.esn
+window 1280 720 1
+
+# Frame 0: initial RIGHT dock, OVER mode, SOUL theme
+pointer 200 360 up
+frame 0.000
+expect ui_state.result[0].dock_edge = 0
+expect ui_state.result[0].split_viewport = false
+expect ui_state.result[0].theme_id = 0
+expect ui_state.result[0].drawer_collapsed = false
+expect route.result[0] = 0.0
+expect route.result[4] = 1280.0
+
+# 1. Click `DOCK/OVER` (1074, 12) -> carves viewport to `852x720`; Theme Orb (1096, 12) -> NOIR (1)
+pointer 1074 12 down
+frame 0.016
+expect ui_state.result[0].split_viewport = true
+expect route.result[4] = 852.0
+pointer 1074 12 up
+frame 0.032
+pointer 1096 12 down
+frame 0.048
+expect ui_state.result[0].theme_id = 1
+pointer 1096 12 up
+frame 0.064
+
+# 2. Drag scalar `exposure` slider (card 0 at 1066, 61) -> emits typed Float `param` (`cmd_kind = 10`)
+pointer 1066 61 down
+frame 0.080
+expect ui_state.result[0].drag_mode = 6
+expect ui_state.result[0].cmd_kind = 10
+expect ui_state.result[0].cmd_param = 0
+expect cmd.result[0].op.0 = 112
+expect cmd.result[0].value_kind = 0
+pointer 1066 61 up
+frame 0.096
+
+# 3. Click 1-click `[↺]` Reset button on modified `speed` card 1 (1213, 86) -> resets to default `1.0`!
+pointer 1213 86 down
+frame 0.112
+expect ui_state.result[0].cmd_kind = 10
+expect ui_state.result[0].cmd_param = 1
+expect cmd.result[0].value = 1.0
+pointer 1213 86 up
+frame 0.128
+
+# 4. Double-click `exposure` card 0 (960, 50) -> inline numeric editor -> type "2.5" + Enter -> commits `2.5`!
+pointer 960 50 down
+frame 0.144
+pointer 960 50 up
+frame 0.160
+pointer 960 50 down
+frame 0.176
+expect ui_state.result[0].num_edit_kind = 1
+expect ui_state.result[0].num_edit_idx = 0
+pointer 960 50 up
+type "2.5"
+frame 0.192
+expect ui_state.result[0].num_edit_len = 3
+key 13 down
+frame 0.208
+expect ui_state.result[0].num_edit_kind = 0
+expect ui_state.result[0].cmd_kind = 10
+expect cmd.result[0].value = 2.5
+key 13 up
+frame 0.224
+
+# 5. Click `bloom` Bool toggle (card 3 at 1060, 182) -> emits typed Bool `param` (`value_kind = 2, enabled = false`)
+pointer 1060 182 down
+frame 0.240
+expect ui_state.result[0].cmd_kind = 12
+expect ui_state.result[0].cmd_param = 3
+expect cmd.result[0].op.0 = 112
+expect cmd.result[0].value_kind = 2
+expect cmd.result[0].enabled = false
+pointer 1060 182 up
+frame 0.256
+
+# 6. Auto-open single `ambient_rgba` Color Wheel (card 4): drag Hue Ring (1107, 287) -> S/V Square (1066, 287) -> Sliders mode (1247, 217) -> collapse (950, 217)
+pointer 1107 287 down
+frame 0.272
+expect ui_state.result[0].drag_mode = 7
+expect ui_state.result[0].drag_chan = 0
+expect ui_state.result[0].cmd_kind = 13
+expect ui_state.result[0].cmd_param = 4
+expect cmd.result[0].op.0 = 112
+expect cmd.result[0].value_kind = 5
+pointer 1107 287 up
+frame 0.288
+pointer 1066 287 down
+frame 0.304
+expect ui_state.result[0].drag_mode = 7
+expect ui_state.result[0].drag_chan = 1
+pointer 1066 287 up
+frame 0.320
+pointer 1247 217 down
+frame 0.336
+expect ui_state.result[0].color_sliders_mode = true
+pointer 1247 217 up
+frame 0.352
+pointer 950 217 down
+frame 0.368
+expect ui_state.result[0].color_open_kind = -1
+pointer 950 217 up
+frame 0.384
+
+# 7. Press `P` (key 80) -> toggles live 11x11 Pixel Probe Magnifier Loupe ON then OFF
+key 80 down
+frame 0.400
+expect ui_state.result[0].probe_enabled = true
+key 80 up
+frame 0.416
+key 80 down
+frame 0.432
+expect ui_state.result[0].probe_enabled = false
+key 80 up
+frame 0.448

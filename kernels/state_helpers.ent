@@ -229,7 +229,7 @@ fn step_proto_input(
     t1: Int,
     t2: Int
 ) -> ProtoInputStep {
-    let on_tab = !prev_u.drawer_collapsed && prev_u.split_collapsed != 2 && next_pane_b_tab == 2;
+    let on_tab = !prev_u.drawer_collapsed && prev_u.split_collapsed != 2 && prev_u.split_collapsed != 3 && next_pane_b_tab == 2;
     let click_box = ui_clicked && hk == 64;
     let click_send = ui_clicked && hk == 65;
     let click_clr = ui_clicked && hk == 66;
@@ -330,7 +330,7 @@ fn step_studio_scrolls(
         ui_scrollbar_drag_h_right(hdr_hscroll_track_rect(ws.drawer, s), cur_hdr_hs, prev_u.drag_value, prev_u.drag_anchor.x, hdr_max_hs, rect_size(hdr_icon_strip_rect(ws.drawer, s)).x, s, sb_start, q)
     } else { cur_hdr_hs };
     let d_neb = if sb_active && sb_slot == 5 {
-        neb_max_hs - ui_scrollbar_drag_h_right(neb_hscroll_track_rect(ws.pane_a, s), neb_max_hs - cur_neb_hs, neb_max_hs - prev_u.drag_value, prev_u.drag_anchor.x, neb_max_hs, rect_size(neb_icon_strip_rect(ws.pane_a, s)).x, s, sb_start, q)
+        neb_max_hs - ui_scrollbar_drag_h_right(neb_hscroll_track_rect(ws.pane_a_content, s), neb_max_hs - cur_neb_hs, neb_max_hs - prev_u.drag_value, prev_u.drag_anchor.x, neb_max_hs, rect_size(neb_icon_strip_rect(ws.pane_a_content, s)).x, s, sb_start, q)
     } else { cur_neb_hs };
     let d_add = if sb_active && sb_slot == 3 {
         ui_scrollbar_drag_v(add_scrollbar_track_rect(add_list, s), prev_u.add_scroll, prev_u.drag_value, prev_u.drag_anchor.y, add_max_s, rect_size(add_list).y, s, sb_start, q)

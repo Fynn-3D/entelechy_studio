@@ -36,6 +36,24 @@ fn studio_workspace(win: Vec2, s: Float, u: UiState) -> UiWorkspace {
     let fh = 22.0 * k;
     let body = Rect { lo: base.body.lo, hi: vec2(base.body.hi.x, max(base.body.lo.y + 1.0, base.body.hi.y - fh)) };
     let horiz = split_is_horizontal(body);
+    if u.split_collapsed == 3 {
+        let empty_r = Rect { lo: body.hi, hi: body.hi };
+        return UiWorkspace {
+            ..base,
+            body: body,
+            pane_a: body,
+            pane_b: empty_r,
+            pane_a_content: body,
+            pane_b_content: empty_r,
+            pane_a_area: body,
+            pane_b_area: empty_r,
+            inner_sash: empty_r,
+            inner_collapse_a: empty_r,
+            inner_collapse_b: empty_r,
+            split_horiz: horiz,
+            split_pos: body.hi.y
+        };
+    }
     let pos = inner_split_coord(body, s, u);
     let pa = pane_a_rect(body, s, u);
     let pb = pane_b_rect(body, s, u);
@@ -54,6 +72,56 @@ fn studio_workspace(win: Vec2, s: Float, u: UiState) -> UiWorkspace {
         split_horiz: horiz,
         split_pos: pos
     };
+}
+
+/// Exact `pane_a_content` projection shared by `studio_workspace` and `NebRasterKey` GPU scatter passes.
+fn studio_pane_a_content_from(
+    win: Vec2,
+    s: Float,
+    dock_edge: Int,
+    drawer_extent: Float,
+    drawer_collapsed: Bool,
+    split_ratio: Float,
+    split_collapsed: Int
+) -> Rect {
+    let spec = UiDockSpec {
+        dock_edge: dock_edge,
+        drawer_extent: drawer_extent,
+        drawer_collapsed: drawer_collapsed,
+        split_viewport: false,
+        split_ratio: split_ratio,
+        split_collapsed: split_collapsed,
+        header_h: 30.0,
+        tabbar_h: 28.0,
+        pad_x: 10.0,
+        pad_y: 6.0
+    };
+    let base = ui_solve_workspace(win, s, spec);
+    if drawer_collapsed { return base.pane_a_content; }
+    let k = ui_scale(s);
+    let body = Rect { lo: base.body.lo, hi: vec2(base.body.hi.x, max(base.body.lo.y + 1.0, base.body.hi.y - 22.0 * k)) };
+    if split_collapsed == 3 { return body; }
+    let horiz = split_is_horizontal(body);
+    let edge_stub = 11.0 * k;
+    let ratio = clamp(split_ratio, 0.16, 0.84);
+    let pos = if horiz {
+        if split_collapsed == 1 { body.lo.x + edge_stub }
+        else if split_collapsed == 2 { body.hi.x - edge_stub }
+        else { floor(mix(body.lo.x, body.hi.x, ratio)) }
+    } else {
+        if split_collapsed == 1 { body.lo.y + edge_stub }
+        else if split_collapsed == 2 { body.hi.y - edge_stub }
+        else { floor(mix(body.lo.y, body.hi.y, ratio)) }
+    };
+    let pad = 2.0 * k;
+    let pa = if split_collapsed == 1 {
+        Rect { lo: body.lo, hi: body.lo }
+    } else if horiz {
+        Rect { lo: body.lo, hi: vec2(max(body.lo.x + 1.0, pos - pad), body.hi.y) }
+    } else {
+        Rect { lo: body.lo, hi: vec2(body.hi.x, max(body.lo.y + 1.0, pos - pad)) }
+    };
+    return pane_content_rect(pa, s);
 }
 
 fn is_side_dock(edge: Int) -> Bool { return ui_is_side_dock(edge); }
@@ -116,6 +184,7 @@ fn inner_collapse_btn_rect(body: Rect, s: Float, u: UiState, which: Int) -> Rect
 
 fn pane_a_rect(body: Rect, s: Float, u: UiState) -> Rect {
     if u.split_collapsed == 1 { return Rect { lo: body.lo, hi: body.lo }; }
+    if u.split_collapsed == 3 { return body; }
     let pos = inner_split_coord(body, s, u);
     let pad = 2.0 * ui_scale(s);
     return if split_is_horizontal(body) {
@@ -126,7 +195,7 @@ fn pane_a_rect(body: Rect, s: Float, u: UiState) -> Rect {
 }
 
 fn pane_b_rect(body: Rect, s: Float, u: UiState) -> Rect {
-    if u.split_collapsed == 2 { return Rect { lo: body.hi, hi: body.hi }; }
+    if u.split_collapsed == 2 || u.split_collapsed == 3 { return Rect { lo: body.hi, hi: body.hi }; }
     let pos = inner_split_coord(body, s, u);
     let pad = 2.0 * ui_scale(s);
     return if split_is_horizontal(body) {
@@ -279,10 +348,9 @@ fn pane_b_scope_pill_rect(pb: Rect, s: Float, which: Int) -> Rect {
     };
 }
 
-// Floating top-left Nebula Canvas HUD toolbar (inside `pane_content_rect(pane_a, s)`)
-fn neb_hud_pill_rect(pane_a: Rect, s: Float, open: Bool, has_groups: Bool) -> Rect {
+// Floating top-left Nebula Canvas HUD toolbar (inside `ws.pane_a_content`)
+fn neb_hud_pill_rect(canvas: Rect, s: Float, open: Bool, has_groups: Bool) -> Rect {
     let k = ui_scale(s);
-    let canvas = pane_content_rect(pane_a, s);
     let x0 = canvas.lo.x + 8.0 * k;
     let y0 = canvas.lo.y + 8.0 * k;
     let h = 26.0 * k;
@@ -296,9 +364,8 @@ fn neb_hud_pill_rect(pane_a: Rect, s: Float, open: Bool, has_groups: Bool) -> Re
     };
 }
 
-fn neb_toolbar_toggle_btn_rect(pane_a: Rect, s: Float) -> Rect {
+fn neb_toolbar_toggle_btn_rect(canvas: Rect, s: Float) -> Rect {
     let k = ui_scale(s);
-    let canvas = pane_content_rect(pane_a, s);
     let bh = 20.0 * k;
     let iw = 20.0 * k;
     let x0 = canvas.lo.x + 11.0 * k;
@@ -306,9 +373,8 @@ fn neb_toolbar_toggle_btn_rect(pane_a: Rect, s: Float) -> Rect {
     return Rect { lo: vec2(x0, y0), hi: vec2(x0 + iw, y0 + bh) };
 }
 
-fn neb_tool_btn_rect(pane_a: Rect, s: Float, which: Int) -> Rect {
+fn neb_tool_btn_rect(canvas: Rect, s: Float, which: Int) -> Rect {
     let k = ui_scale(s);
-    let canvas = pane_content_rect(pane_a, s);
     let bh = 20.0 * k;
     let iw = 20.0 * k;
     let y0 = floor(canvas.lo.y + 11.0 * k);
@@ -341,29 +407,28 @@ fn neb_tool_btn_rect(pane_a: Rect, s: Float, which: Int) -> Rect {
     };
 }
 
-fn neb_icon_strip_rect(pane_a: Rect, s: Float) -> Rect {
+fn neb_icon_strip_rect(canvas: Rect, s: Float) -> Rect {
     let k = ui_scale(s);
-    let canvas = pane_content_rect(pane_a, s);
     let x_lo = canvas.lo.x + 35.0 * k;
     let x_hi = max(x_lo + 2.0 * k, canvas.hi.x - 11.0 * k);
     let y0 = canvas.lo.y + 8.0 * k;
     return Rect { lo: vec2(x_lo, y0), hi: vec2(x_hi, y0 + 26.0 * k) };
 }
 
-fn neb_icon_max_scroll(pane_a: Rect, s: Float, has_groups: Bool) -> Float {
+fn neb_icon_max_scroll(canvas: Rect, s: Float, has_groups: Bool) -> Float {
     let k = ui_scale(s);
     let total_w = (if has_groups { 235.0 } else { 212.0 }) * k;
-    return max(0.0, total_w - rect_size(neb_icon_strip_rect(pane_a, s)).x);
+    return max(0.0, total_w - rect_size(neb_icon_strip_rect(canvas, s)).x);
 }
 
-fn neb_tool_btn_rect_scrolled(pane_a: Rect, s: Float, which: Int, hscroll: Float) -> Rect {
-    let r = neb_tool_btn_rect(pane_a, s, which);
+fn neb_tool_btn_rect_scrolled(canvas: Rect, s: Float, which: Int, hscroll: Float) -> Rect {
+    let r = neb_tool_btn_rect(canvas, s, which);
     return Rect { lo: r.lo - vec2(hscroll, 0.0), hi: r.hi - vec2(hscroll, 0.0) };
 }
 
-fn neb_hscroll_track_rect(pane_a: Rect, s: Float) -> Rect {
+fn neb_hscroll_track_rect(canvas: Rect, s: Float) -> Rect {
     let k = ui_scale(s);
-    let st = neb_icon_strip_rect(pane_a, s);
+    let st = neb_icon_strip_rect(canvas, s);
     return Rect { lo: vec2(st.lo.x + 2.0 * k, st.hi.y - 4.0 * k), hi: vec2(max(st.lo.x + 4.0 * k, st.hi.x - 2.0 * k), st.hi.y) };
 }
 

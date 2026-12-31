@@ -47,7 +47,7 @@ Single-Pass GPU Tile UI Compositor (kernels/view_tile.ent + optional awake-gated
 | Layer | Files | Responsibility |
 | --- | --- | --- |
 | **Protocol & Panel Plugin** | [`proto.entpkg`](https://github.com/entpkg/proto.entpkg) | All 9 canonical `__world__/*` reflection schemas (incl. global GPU/CPU/WAIT/PRES telemetry & per-node `on_gpu`), `ProtoCmd` typed `to protocol` builders (`pause step=1`, smart `play`/`step` aliases), 24-op `Tab` autocomplete (`complete.ent`), 7-slot `StageRoute` arbitration, and the minimalist Human + AI `PROTO` Bus panel (`panel.ent`) with draggable optical split sash |
-| **Pluggable Studio Chassis** | `proto.esn`, `kernels/chassis.ent`, `kernels/chassis_view.ent` | Reusable 4-edge docking optical-quartz Studio Chassis (`SOUL`/`NOIR`/`BLENDER`/`MONO`, header drag-to-dock, DOCK/OVER split viewport, feathered sash & hover collapse) hosting mounted `.entpkg` panels such as `proto.entpkg` with zero Graph/Nebula/Inspector overhead |
+| **Pluggable Studio Chassis & 4 Presets** | `kernels/dock_chassis.ent`, `kernels/card_eval.ent`, `proto.esn`, `debug.esn`, `params.esn`, `nebula.esn` | Shared 4-edge docking optical-quartz Studio Chassis (`SOUL`/`NOIR`/`BLENDER`/`MONO`, drag-to-dock, DOCK/OVER split viewport, feathered sash & hover collapse) powering 4 standalone pluggable presets: `proto.esn` (2 tables: `status`, `proto_log`), `debug.esn` (3 tables: `status`, `raw_nodes`, `timings`), `params.esn` (3 tables: `status`, `params`, `swatches`), and `nebula.esn` (7 graph tables, single-pane 10K+ GPU Nebula + Live Node Editor + `Ctrl+K` Search) |
 | **Reusable UI-ECS Package** | [`ui_ecs.entpkg`](https://github.com/entpkg/ui_ecs.entpkg) | `UiWidget`, `UiCard`, `UiDockSpec -> UiWorkspace`, `UiPrim` + `UiTileBin` 32x32 tile-binner (`draw.ent`), unified V/H scrollbar solvers, sharp box / feathered sash / chevron / gradient scrollbar SDFs |
 | **Data & Workspace** | `kernels/types.ent`, `kernels/layout.ent`, `kernels/graph_meta.ent` | Studio-specific schemas, `UiState`, Studio workspace adapter, pure-`.ent` auto-grouping & 7-type classification |
 | **UI-ECS Emitters** | `kernels/ui_ecs.ent`, `kernels/ui_cards_ecs.ent` | 51 Chrome & scrollbar entities (`Rows<UiWidget>`) & 64 tab-multiplexed dynamic card/row/port/chip/timeline entities (`Rows<UiCard>`) |
@@ -109,18 +109,36 @@ $env:ENTELECHY_PACKAGES = "<path-to-entelechy>/packages;<path-to-entpkg-shelf>"
 export ENTELECHY_PACKAGES="<path-to-entelechy>/packages:<path-to-entpkg-shelf>"
 ```
 
-### 2. Mount Over Any Live World (Pluggable Presets)
+### 2. Mount Over Any Live World (Full Studio + 4 Pluggable Presets)
 
-Full Studio (4-edge docking chassis + Node Nebula + Params + Inspector + `proto.entpkg` console):
+Full Studio (`scene.esn` — 4-edge docking chassis + `NEBULA` / `DEBUG` + `INSPECT [SCENE|NODE]` + `PROTO` + `Ctrl+K` Search):
 
 ```sh
 entelechy-player <world.esn|world.entc> --shell ./entelechy_studio --window 1280x720
 ```
 
-Lightweight `PROTO` Preset (`proto.esn` — same 4-edge docking frosted-glass Studio Chassis with ONLY the `proto.entpkg` console mounted, subscribing only to `status` + `proto_log`):
+4 Pluggable Single-Purpose Presets (same 4-edge docking optical-quartz Studio Chassis; `ShellBridge` automatically skips every unsubscribed `__world__/*` table at `0.00 ms`):
+
+| Preset | Mount Command (`--shell ...`) | Subscribed World Tables | Mounted Capability |
+| --- | --- | --- | --- |
+| **`proto.esn`** | `--shell ./entelechy_studio/proto.esn` | 2 (`status`, `proto_log`) | Minimalist Human + AI Creation Protocol Bus (`proto.entpkg`) with draggable split sash & `Tab` autocomplete |
+| **`debug.esn`** | `--shell ./entelechy_studio/debug.esn` | 3 (`status`, `raw_nodes`, `timings`) | Optical `GPU/CPU/WAIT/PRES` Profiler, 60-frame Dual-Trace Oscilloscope, `[HOT]`/`[ALL]` hotspots, `STEP` & Pixel Probe (`P`) |
+| **`params.esn`** | `--shell ./entelechy_studio/params.esn` | 3 (`status`, `params`, `swatches`) | Live Lookdev Parameter Deck (`Float`/`Int`/`Bool`, `Shift+Drag`, 1-click Reset, inline entry, GPU HSV/RGBA Color Wheel & Sliders, `@palette`/`@toolbox`/`Enum` decks, Pixel Probe `P`) |
+| **`nebula.esn`** | `--shell ./entelechy_studio/nebula.esn` | 7 (`status`, `raw_nodes`, `timings`, `edges`, `ports`, `kernels`, `thumbs`) | Full-drawer single-pane 10,000+ Node GPU Nebula & Live Node Editor (5 layouts, spatial-hash physics, port wiring, laser cutter, `+ Add Node`, `Ctrl+K` search, Radial Pie, Pixel Probe `P`) |
+
+Example (mount lightweight Lookdev `params.esn` or standalone `nebula.esn` over any live world):
 
 ```sh
-entelechy-player <world.esn|world.entc> --shell ./entelechy_studio/proto.esn --window 1280x720
+entelechy-player <world.esn|world.entc> --shell ./entelechy_studio/params.esn --window 1280x720
+entelechy-player <world.esn|world.entc> --shell ./entelechy_studio/nebula.esn --window 1280x720
+```
+
+Or pack any preset into a single-file, zero-dependency, post-quantum signed `.entc` cartridge (`68 KB`–`266 KB`, zero `ENTELECHY_PACKAGES` or font files required at runtime) and hot-plug it over any world or `.entc` capsule:
+
+```sh
+entelechy keygen --suite ml-dsa-65 --out studio.pqkey
+entelechy capsule ./entelechy_studio/nebula.esn --key studio.pqkey --strip-symbols --out nebula.entc
+entelechy-player <world.esn|world.entc> --shell ./nebula.entc --window 1280x720
 ```
 
 ### 3. Run the 10,000-Node / 16,000-Edge GPU Galaxy Showcase
@@ -132,11 +150,14 @@ entelechy-player ./stress_10k.esn --window 1280x720
 ### 4. Verify & Benchmark
 
 ```sh
-entelechy check ./scene.esn ./proto.esn ./stress_10k.esn
-entelechy replay --backend jit ./tests/proto_studio.replay ./tests/studio.replay
-entelechy replay --backend gpu ./tests/proto_studio.replay ./tests/studio.replay ./tests/stress_10k.replay
+entelechy check ./scene.esn ./proto.esn ./debug.esn ./params.esn ./nebula.esn ./stress_10k.esn
+entelechy replay --backend jit ./tests/proto_studio.replay ./tests/debug_studio.replay ./tests/params_studio.replay ./tests/nebula_studio.replay ./tests/studio.replay
+entelechy replay --backend gpu ./tests/proto_studio.replay ./tests/debug_studio.replay ./tests/params_studio.replay ./tests/nebula_studio.replay ./tests/studio.replay ./tests/stress_10k.replay
 entelechy bench ./scene.esn --window 1280x720 --backend gpu --frames 30 --repeat 2 --nodes
 entelechy bench ./proto.esn --window 1280x720 --backend gpu --frames 30 --repeat 2 --nodes
+entelechy bench ./debug.esn --window 1280x720 --backend gpu --frames 30 --repeat 2 --nodes
+entelechy bench ./params.esn --window 1280x720 --backend gpu --frames 30 --repeat 2 --nodes
+entelechy bench ./nebula.esn --window 1280x720 --backend gpu --frames 30 --repeat 2 --nodes
 entelechy bench ./stress_10k.esn --window 1280x720 --backend gpu --frames 30 --repeat 2 --nodes
 ```
 

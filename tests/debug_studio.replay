@@ -1,0 +1,127 @@
+# Pluggable Entelechy Studio — Lightweight Optical `DEBUG` Preset (`debug.esn`) Verification Replay:
+# Verifies the shared 4-edge docking optical-quartz Studio Chassis mounting ONLY the Optical `DEBUG`
+# Profiler (subscribing only to `status`, `raw_nodes`, `timings`):
+#   - Awake-gated `need_debug` (`1` open, `0` collapsed), dual-trace `perf_hist`, descending `debug_rank`
+#   - Header PAUSE, DOCK/OVER split viewport, 4 themes, 4-edge docking + header drag-to-dock, collapse/reopen
+#   - 3 instrument bar icons (`PAUSE/PLAY`, `STEP` +1 tick, `PROBE` loupe + `P` key)
+#   - `[ALL]` / `[HOT]` mode toggle pills, hotspot row selection & live `👁` node preview isolation!
+scene ../debug.esn
+window 1280 720 1
+
+# Frame 0: initial RIGHT dock, OVER mode, SOUL theme, awake optical profiler active
+pointer 200 360 up
+frame 0.000
+expect ui_state.result[0].dock_edge = 0
+expect ui_state.result[0].split_viewport = false
+expect ui_state.result[0].theme_id = 0
+expect ui_state.result[0].drawer_collapsed = false
+expect need_debug.result[0] = 1
+expect perf_hist.result[59].x > 0.01
+expect perf_hist.result[59].y > 0.01
+expect debug_rank.result[0] = 3
+expect route.result[0] = 0.0
+expect route.result[4] = 1280.0
+
+# 1. Click `DOCK/OVER` split viewport toggle (1074, 12) -> carves stage viewport to `852x720`
+pointer 1074 12 down
+frame 0.016
+expect ui_state.result[0].split_viewport = true
+expect route.result[4] = 852.0
+pointer 1074 12 up
+frame 0.032
+
+# 2. Click Theme Orb (1096, 12) -> cycles SOUL (0) -> NOIR (1)
+pointer 1096 12 down
+frame 0.048
+expect ui_state.result[0].theme_id = 1
+pointer 1096 12 up
+frame 0.064
+
+# 3. Click Dock LEFT icon (1168, 12) -> docks LEFT (`dock_edge = 1`), stage starts at `x = 428`
+pointer 1168 12 down
+frame 0.080
+expect ui_state.result[0].dock_edge = 1
+expect route.result[2] = 428.0
+pointer 1168 12 up
+frame 0.096
+
+# 4. Header drag-to-dock LEFT (60, 12) -> BOTTOM (640, 680) -> `dock_edge = 2`, then Dock RIGHT (1187, 430)
+pointer 60 12 down
+frame 0.112
+pointer 640 680 down
+frame 0.128
+expect ui_state.result[0].drag_preview_edge = 2
+pointer 640 680 up
+frame 0.144
+expect ui_state.result[0].dock_edge = 2
+pointer 1187 430 down
+frame 0.160
+expect ui_state.result[0].dock_edge = 0
+pointer 1187 430 up
+frame 0.176
+
+# 5. Collapse drawer (852, 384) -> `need_debug` sleeps at `0` (`0.000 ms`!); reopen (1274, 360) -> wakes (`1`)
+pointer 852 384 down
+frame 0.192
+expect ui_state.result[0].drawer_collapsed = true
+expect need_debug.result[0] = 0
+expect route.result[4] = 1280.0
+pointer 852 384 up
+frame 0.208
+pointer 1274 360 down
+frame 0.224
+expect ui_state.result[0].drawer_collapsed = false
+expect need_debug.result[0] = 1
+pointer 1274 360 up
+frame 0.240
+
+# 6. Instrument bar icons: `PAUSE` (1197, 42), `STEP` +1 tick (1214, 42), `PROBE` (1231, 42) + `P` key
+pointer 1197 42 down
+frame 0.256
+expect ui_state.result[0].cmd_kind = 1
+expect cmd.result[0].op.0 = 112
+pointer 1197 42 up
+frame 0.272
+pointer 1214 42 down
+frame 0.288
+expect ui_state.result[0].cmd_kind = 7
+expect cmd.result[0].raw.0 = 123
+expect cmd.result[0].raw.21 = 49
+pointer 1214 42 up
+frame 0.304
+pointer 1231 42 down
+frame 0.320
+expect ui_state.result[0].probe_enabled = true
+pointer 1231 42 up
+frame 0.336
+key 80 down
+frame 0.352
+expect ui_state.result[0].probe_enabled = false
+key 80 up
+frame 0.368
+
+# 7. Toggle `[ALL]` (914, 141) -> `mode = 1`, back to `[HOT]` (877, 141) -> `mode = 0`
+pointer 914 141 down
+frame 0.384
+expect ui_state.result[0].mode = 1
+pointer 914 141 up
+frame 0.400
+pointer 877 141 down
+frame 0.416
+expect ui_state.result[0].mode = 0
+pointer 877 141 up
+frame 0.432
+
+# 8. Click #1 Hotspot row (960, 161) -> selects node 3; click `👁` eye (1260, 161) -> emits `preview` on `lighting`!
+pointer 960 161 down
+frame 0.448
+expect ui_state.result[0].selected_node = 3
+pointer 960 161 up
+frame 0.464
+pointer 1260 161 down
+frame 0.480
+expect ui_state.result[0].cmd_kind = 8
+expect cmd.result[0].op.0 = 112
+expect cmd.result[0].node.0 = 108
+pointer 1260 161 up
+frame 0.496

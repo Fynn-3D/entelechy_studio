@@ -18,6 +18,7 @@ use "kernels/icon_atlas.ent";
 use "kernels/font.ent";
 use "kernels/color_wheel.ent";
 use "kernels/workbench.ent";
+use "kernels/card_eval.ent";
 use "kernels/ui_cards_ecs.ent";
 use "kernels/ui_ecs.ent";
 use "kernels/glass.ent";
@@ -389,6 +390,8 @@ node prims_c0: studio.emit_chrome@1 {
     workspace <- workspace.result;
     status <- status.result;
     widgets <- ui_widgets.result;
+    nodes <- nodes.result;
+    timings <- timings;
     ports <- ports;
     domain = 64;
 }

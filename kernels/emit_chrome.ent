@@ -100,6 +100,23 @@ fn widget_icon_to_prim(
     return up_icon_btn(r, w.clip, k, slot, badge, ink, bg, bd, fade_l, fade_r, strip_lo_x, strip_hi_x);
 }
 
+fn chrome_pack_ms_ch(val: Float, w: Int, i: Int) -> Int {
+    if i < w { return number_code(val, 2, i); }
+    if i == w { return 109; }
+    if i == w + 1 { return 115; }
+    return 0;
+}
+
+fn chrome_pack_ms(val: Float) -> IVec4 {
+    let w = min(14, number_width(val, 2));
+    return ivec4(
+        up_pack4(chrome_pack_ms_ch(val, w, 0), chrome_pack_ms_ch(val, w, 1), chrome_pack_ms_ch(val, w, 2), chrome_pack_ms_ch(val, w, 3)),
+        up_pack4(chrome_pack_ms_ch(val, w, 4), chrome_pack_ms_ch(val, w, 5), chrome_pack_ms_ch(val, w, 6), chrome_pack_ms_ch(val, w, 7)),
+        up_pack4(chrome_pack_ms_ch(val, w, 8), chrome_pack_ms_ch(val, w, 9), chrome_pack_ms_ch(val, w, 10), chrome_pack_ms_ch(val, w, 11)),
+        up_pack4(chrome_pack_ms_ch(val, w, 12), chrome_pack_ms_ch(val, w, 13), chrome_pack_ms_ch(val, w, 14), chrome_pack_ms_ch(val, w, 15))
+    );
+}
+
 /// Emits all Studio Chrome UI primitives on JIT (`domain = 64`, time-independent so `tile_bins` caches at `0.00 ms`!).
 kernel studio.emit_chrome@1 {
     requires { field.read; field.write; input.read; }
@@ -107,6 +124,8 @@ kernel studio.emit_chrome@1 {
     input workspace: Rows<UiWorkspace>;
     input status: Rows<StatusRow>;
     input widgets: Rows<UiWidget>;
+    input nodes: Rows<NodeRow>;
+    input timings: Rows<TimingRow>;
     input ports: Rows<PortRow>;
     output result: Rows<UiPrim>;
     compute {
@@ -234,10 +253,11 @@ kernel studio.emit_chrome@1 {
             return widget_icon_to_prim(at(widgets, 3), u.hover_wid == 3, false, th, op, k, false, false, 0.0, 0.0);
         }
 
-        // ---- 22..39: Pane A Tabbar
+        // ---- 22..39: Pane A Tabbar & Floating Top-Left Nebula HUD
         let pa = ws.pane_a;
         if id >= 22 && id <= 39 {
             if u.split_collapsed == 1 { return up_empty(); }
+            if id <= 27 && u.split_collapsed == 3 { return up_empty(); }
             let bar = pane_tabbar_rect(pa, s);
             let bar4 = ui_r2v(bar);
             let pa4 = ui_r2v(pa);
@@ -273,7 +293,7 @@ kernel studio.emit_chrome@1 {
                 let x_off = if ti == 0 { 18.0 * k } else { 19.0 * k };
                 return up_text_slot(vec2(r.lo.x + x_off, rect_middle(r).y - ch * 0.5), ch, if ti == 0 { 18 } else { 55 }, if ti == 0 { 6 } else { 5 }, pa4, ink);
             }
-            let n_strip = neb_icon_strip_rect(pa, s);
+            let n_strip = neb_icon_strip_rect(ws.pane_a_content, s);
             let w_nsb = at(widgets, 46);
             let n_max_s = w_nsb.val1;
             let ns = clamp(u.neb_icon_scroll, 0.0, n_max_s);
@@ -302,7 +322,7 @@ kernel studio.emit_chrome@1 {
         // ---- 40..49: Pane B Tabbar (`INSPECT` | `PROTO` + right-aligned `[SCENE]`/`[NODE]` scope pills)
         let pb = ws.pane_b;
         if id >= 40 && id <= 49 {
-            if u.split_collapsed == 2 { return up_empty(); }
+            if u.split_collapsed == 2 || u.split_collapsed == 3 { return up_empty(); }
             let bar = pane_tabbar_rect(pb, s);
             let pb4 = ui_r2v(pb);
             if id == 40 {
@@ -365,12 +385,13 @@ kernel studio.emit_chrome@1 {
 
         // ---- 51..55: Inner & Outer Feathered Sashes + Collapse Chevrons
         if id == 51 {
+            if u.split_collapsed == 3 { return up_empty(); }
             let hov = u.hover_kind == 22 || u.hover_kind == 20 || u.hover_kind == 21;
             return up_sash(ws.body, ws.split_pos, ws.split_horiz, false, breath, hov, u.drag_mode == 3, k, win4);
         }
         if id == 52 {
             let hov = u.hover_kind == 22 || u.hover_kind == 20 || u.hover_kind == 21;
-            if !hov || u.split_collapsed == 2 { return up_empty(); }
+            if !hov || u.split_collapsed == 2 || u.split_collapsed == 3 { return up_empty(); }
             let col_a = if u.hover_kind == 20 { vec4(th.accent.rgb, 0.96) } else { vec4(th.ink.rgb, 0.62) };
             let dir = if u.split_collapsed == 1 { if ws.split_horiz { 1 } else { 3 } } else { if ws.split_horiz { 0 } else { 2 } };
             let rad = if u.split_collapsed == 1 { 4.2 * k } else { 3.8 * k };
@@ -378,7 +399,7 @@ kernel studio.emit_chrome@1 {
         }
         if id == 53 {
             let hov = u.hover_kind == 22 || u.hover_kind == 20 || u.hover_kind == 21;
-            if !hov || u.split_collapsed == 1 { return up_empty(); }
+            if !hov || u.split_collapsed == 1 || u.split_collapsed == 3 { return up_empty(); }
             let col_b = if u.hover_kind == 21 { vec4(th.accent.rgb, 0.96) } else { vec4(th.ink.rgb, 0.62) };
             let dir = if u.split_collapsed == 2 { if ws.split_horiz { 0 } else { 2 } } else { if ws.split_horiz { 1 } else { 3 } };
             let rad = if u.split_collapsed == 2 { 4.2 * k } else { 3.8 * k };
@@ -400,7 +421,7 @@ kernel studio.emit_chrome@1 {
         // ---- 56: Hover-only horizontal scrollbar for Floating Top-Left Nebula HUD Toolbar (drawn on top!)
         if id == 56 {
             if u.split_collapsed == 1 || u.pane_a_tab != 0 { return up_empty(); }
-            let n_strip = neb_icon_strip_rect(pa, s);
+            let n_strip = neb_icon_strip_rect(ws.pane_a_content, s);
             let w_nsb = at(widgets, 46);
             let vis = w_nsb.visible && (contains(n_strip, ptr) || (u.drag_mode == 12 && u.drag_index == 5));
             if !vis { return up_empty(); }
@@ -416,11 +437,24 @@ kernel studio.emit_chrome@1 {
             let ch = 11.0 * k;
             let adv = ttf_advance(ch);
             let ty = fmid - ch * 0.5;
+            let n_lim = max(0, min(st.node_count, size(nodes)));
+            let nf_idx = if u.split_collapsed == 3 && !has_err {
+                if u.hover_kind == 43 && u.hover_index >= 0 && u.hover_index < n_lim { u.hover_index }
+                else if u.selected_node >= 0 && u.selected_node < n_lim { u.selected_node }
+                else { -1 }
+            } else { -1 };
+            let has_nf = nf_idx >= 0 && at(nodes, nf_idx).valid;
+            let nf = if has_nf { at(nodes, nf_idx) } else { at(nodes, 0) };
+            let nf_ms = if has_nf { node_live_ms(timings, nf_idx, nf.ms) } else { 0.0 };
+            let nf_gpu = has_nf && node_on_gpu(timings, nf_idx);
+            let nf_ms_len = if has_nf { min(16, number_width(nf_ms, 2) + 2) } else { 0 };
+
             let pct = int(round(u.glass_opacity * 100.0));
             let th_len = theme_label_len(u.theme_id);
-            let pw = float(digit_count(pct)) * adv;
-            let px = ftr.hi.x - 10.0 * k - pw;
-            let tx = px - 6.0 * k - float(th_len) * adv;
+            let right_w = if has_nf { float(nf_ms_len) * adv } else { float(digit_count(pct)) * adv };
+            let px = ftr.hi.x - 10.0 * k - right_w;
+            let mid_len = if has_nf { 3 } else { th_len };
+            let tx = px - 6.0 * k - float(mid_len) * adv;
             let hint_hi_x = if has_err { ftr.hi.x - 8.0 * k } else { max(ftr.lo.x + 24.0 * k, tx - 10.0 * k) };
 
             if id == 57 {
@@ -430,6 +464,11 @@ kernel studio.emit_chrome@1 {
             }
             if id == 58 {
                 let dcol = if has_err { vec4(1.0, 0.32, 0.40, 1.0) }
+                    else if has_nf {
+                        if st.preview_node == nf_idx || nf.is_output { th.accent2 }
+                        else if nf.is_stateful { th.state_accent }
+                        else { th.accent }
+                    }
                     else if u.search_open || u.hover_port >= 0 || u.drag_mode == 8 || u.hover_kind == 69 || u.hover_kind == 70 { th.accent2 }
                     else if st.paused || st.dirty { th.state_accent }
                     else { th.accent };
@@ -437,13 +476,20 @@ kernel studio.emit_chrome@1 {
             }
             if id == 62 {
                 if has_err || tx <= ftr.lo.x + 80.0 * k { return up_empty(); }
+                if has_nf {
+                    let dev_t0 = if nf_gpu { ivec4(up_pack4(71, 80, 85, 0), 0, 0, 0) } else { ivec4(up_pack4(67, 80, 85, 0), 0, 0, 0) };
+                    return up_text_packed(vec2(tx, ty), ch, 3, dev_t0, ivec4(0, 0, 0, 0), f4, if nf_gpu { th.accent2 } else { th.accent });
+                }
                 return up_text_slot(vec2(tx, ty), ch, theme_label_slot(u.theme_id), th_len, f4, vec4(th.dim.rgb, 0.88));
             }
             if id == 63 {
                 if has_err || tx <= ftr.lo.x + 80.0 * k { return up_empty(); }
+                if has_nf {
+                    return up_text_packed(vec2(px, ty), ch, nf_ms_len, chrome_pack_ms(nf_ms), ivec4(0, 0, 0, 0), f4, th.ink);
+                }
                 return up_text_packed(vec2(px, ty), ch, digit_count(pct), up_pack_int(pct), ivec4(0, 0, 0, 0), f4, th.accent2);
             }
-            // id == 59: Dynamic Contextual Hint / Error / Port / Shortcut Readout
+            // id == 59: Dynamic Contextual Hint / Error / Single-Pane Node Telemetry / Port / Shortcut Readout
             let hclip = vec4(ftr.lo.x + 18.0 * k, ftr.lo.y, hint_hi_x, ftr.hi.y);
             let hx = ftr.lo.x + 19.0 * k;
             let max_c = clamp(int(floor(max(1.0, hint_hi_x - hx) / adv)), 4, 32);
@@ -503,6 +549,9 @@ kernel studio.emit_chrome@1 {
             }
             if u.hover_kind == 77 {
                 return up_text_packed(vec2(hx, ty), ch, min(20, max_c), ivec4(up_pack4(84, 65, 66, 32), up_pack4(79, 82, 32, 67), up_pack4(76, 73, 67, 75), up_pack4(32, 67, 79, 77)), ivec4(up_pack4(80, 76, 69, 84), 0, 0, 0), hclip, th.accent2);
+            }
+            if has_nf {
+                return up_text_packed(vec2(hx, ty), ch, min(20, max_c), up_pack_arr20_t0(nf.id), up_pack_arr20_t1(nf.id), hclip, if st.preview_node == nf_idx { th.accent2 } else { th.ink });
             }
             if u.hover_kind == 43 || u.hover_kind == 45 || u.hover_kind == 73 {
                 return up_text_packed(vec2(hx, ty), ch, min(24, max_c), ivec4(up_pack4(67, 76, 73, 67), up_pack4(75, 32, 73, 78), up_pack4(83, 80, 69, 67), up_pack4(84, 32, 47, 32)), ivec4(up_pack4(68, 66, 76, 32), up_pack4(74, 85, 77, 80), 0, 0), hclip, vec4(th.ink.rgb, 0.82));

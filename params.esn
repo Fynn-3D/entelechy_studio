@@ -1,0 +1,183 @@
+//! Pluggable Entelechy Studio — Lightweight Lookdev `PARAMS` Preset (`params.esn`):
+//! Full 4-edge dockable optical-quartz Studio Chassis (`SOUL`/`NOIR`/`BLENDER`/`MONO`,
+//! header drag-to-dock, DOCK/OVER split viewport, hover-reveal feathered breathing sash & collapse,
+//! Save/Revert/Undo/Redo/Pause/Reset controls) mounting ONLY the Live Parameter & Lookdev Deck:
+//!   - Scalar `Float`/`Int` sliders with declared/inferred ranges, default notches, type badges,
+//!     1-click Reset, `Shift+Drag` 8x fine precision & double-click inline exact numeric entry
+//!   - `Bool` toggles, GPU HSV/RGBA Color Wheel + live-gradient R/G/B/A Sliders, `@palette`/`@toolbox`/`Enum` decks
+//!   - Live 11x11 Pixel Probe Magnifier Loupe (`P`)
+//!   - Zero Nebula, zero Debug, zero Proto (`ShellBridge` skips all 7 other unused world tables at `0.00 ms`!)
+//!
+//! Mount over any live world with:
+//!   entelechy-player <world.esn|world.entc> --shell ./entelechy_studio/params.esn --window 1280x720
+//! Toggle live with F12.
+
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "proto.entpkg";
+use "kernels/types.ent";
+use "kernels/layout.ent";
+use "kernels/theme.ent";
+use "kernels/font.ent";
+use "kernels/icon_atlas.ent";
+use "kernels/glass.ent";
+use "kernels/color_wheel.ent";
+use "kernels/workbench.ent";
+use "kernels/card_eval.ent";
+use "kernels/studio_prims.ent";
+use "kernels/emit_chrome.ent";
+use "kernels/emit_cards.ent";
+use "kernels/dock_chassis.ent";
+use "kernels/params_chassis.ent";
+use "kernels/params_view.ent";
+
+// Live Host IO device (`= stage` zero-copy GPU picture).
+input world: Image = stage;
+
+// Minimal 3-table reflection subscription (`ShellBridge` skips all 7 unused tables automatically!).
+input status: Rows<StatusRow> = "__world__/status.json";
+input params: Rows<ParamRow> = "__world__/params.json";
+input swatches: Rows<SwatchRow> = "__world__/swatches.json";
+
+// Shared Studio Frame-0 GPU Atlas Bakes (`0.00 ms` steady-state).
+node ascii: studio.ascii_codes@1 { domain = 95; }
+node ttf: font "assets/CascadiaMono.ttf" { codes <- ascii.result; }
+node font_atlas: studio.font_bake@1 {
+    glyphs <- ttf.glyphs;
+    outlines <- ttf.outlines;
+    metrics <- ttf.metrics;
+    domain = vec2(384, 216);
+}
+node icon_atlas: studio.icon_bake@1 { domain = vec2(512, 128); }
+
+// Pluggable Studio Docking Chassis state + WYSIWYG Scene Param Cards (`domain = 32` JIT).
+node ui_init: params_chassis.state_init@1 { domain = 1; }
+node widgets_pre: params_chassis.widgets@1 {
+    ui <~ ui_state.result from ui_init.result;
+    status <- status;
+    domain = 24;
+}
+node cards_pre: params_chassis.cards@1 {
+    ui <~ ui_state.result from ui_init.result;
+    status <- status;
+    params <- params;
+    domain = 32;
+}
+node ui_state: params_chassis.state_step@1 {
+    previous <~ ui_state.result from ui_init.result;
+    widgets <- widgets_pre.result;
+    cards <- cards_pre.result;
+    status <- status;
+    params <- params;
+    swatches <- swatches;
+    domain = 1;
+}
+node workspace: params_chassis.workspace@1 {
+    ui <- ui_state.result;
+    domain = 1;
+}
+node widgets: params_chassis.widgets@1 {
+    ui <- ui_state.result;
+    status <- status;
+    domain = 24;
+}
+node cards: params_chassis.cards@1 {
+    ui <- ui_state.result;
+    status <- status;
+    params <- params;
+    domain = 32;
+}
+
+// 64px-aligned 1/4-res optical-quartz frosted backdrop blur (drawer-scissored early-out).
+node blur_h: params_chassis.blur_h@1 {
+    world <- world;
+    workspace <- workspace.result;
+    ui <- ui_state.result;
+    domain = max(vec2(64, 64), floor(window() / vec2(256, 4)) * vec2(64, 1));
+}
+node blur_v: params_chassis.blur_v@1 {
+    blur_h <- blur_h.result;
+    workspace <- workspace.result;
+    ui <- ui_state.result;
+    domain = size(blur_h);
+}
+
+// Stage router (`to stage`) & typed Creation Protocol emitter (`to protocol`).
+node route: params_chassis.route@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    domain = 7;
+}
+node cmd: params_chassis.cmd@1 {
+    ui <- ui_state.result;
+    params <- params;
+    domain = 1;
+}
+
+// Pure-JIT `Rows<UiPrim>` Emitters (Chassis chrome + Lookdev param cards) + 32x32 Tile Compositor.
+node prims_c: params_chassis.emit_chrome@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    status <- status;
+    widgets <- widgets.result;
+    domain = 64;
+}
+node prims_p0: params_chassis.emit_panel@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    status <- status;
+    params <- params;
+    swatches <- swatches;
+    cards <- cards.result;
+    base = 0;
+    domain = 64;
+}
+node prims_p1: params_chassis.emit_panel@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    status <- status;
+    params <- params;
+    swatches <- swatches;
+    cards <- cards.result;
+    base = 64;
+    domain = 64;
+}
+node prims_p2: params_chassis.emit_panel@1 {
+    ui <- ui_state.result;
+    workspace <- workspace.result;
+    status <- status;
+    params <- params;
+    swatches <- swatches;
+    cards <- cards.result;
+    base = 128;
+    domain = 64;
+}
+node prims_all: ui_ecs.prim_merge4@1 {
+    a <- prims_p0.result;
+    b <- prims_p1.result;
+    c <- prims_p2.result;
+    d <- prims_c.result;
+    domain = 256;
+}
+node tile_bins: ui_ecs.tile_bin@1 {
+    prims <- prims_all.result;
+    domain = max(vec2(1, 1), ceil(window() / 32));
+}
+
+node view: params_chassis.view@1 {
+    world <- world;
+    glass_bg <- blur_v.result;
+    font_atlas <- font_atlas.result;
+    icon_atlas <- icon_atlas.result;
+    tile_bins <- tile_bins.result;
+    prims <- prims_all.result;
+    swatches <- swatches;
+    workspace <- workspace.result;
+    ui <- ui_state.result;
+    domain = window();
+}
+
+output result <- view.result;
+output stage_route <- route.result to stage;
+output proto_cmd <- cmd.result to protocol;

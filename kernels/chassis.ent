@@ -1,7 +1,5 @@
-// Pluggable Studio Docking Chassis (`chassis.ent`):
-// Reusable 4-edge frosted-glass Studio Shell foundation (`ui_solve_workspace` + Studio header dock/theme/
-// opacity/world-controls + feathered breathing sash + hover collapse) hosting mounted `.entpkg` panels
-// such as `proto.entpkg` with zero Graph/Nebula/Inspector overhead!
+// Pluggable Studio Docking Chassis — Lightweight `PROTO` Preset (`chassis.ent`):
+// Thin plugin cartridge binding `proto.entpkg` onto the shared 4-edge `dock_chassis.ent` foundation.
 use "text.entpkg";
 use "ui.entpkg";
 use "ui_ecs.entpkg";
@@ -9,16 +7,17 @@ use "proto.entpkg";
 use "types.ent";
 use "layout.ent";
 use "theme.ent";
+use "dock_chassis.ent";
 
-/// Persistent state of the Pluggable Studio Docking Chassis + mounted `proto.entpkg` panel plugin.
+/// Persistent state of the Pluggable `PROTO` Preset (flat chassis fields + mounted `proto.entpkg`).
 struct ChassisState {
-    dock_edge: Int;          // 0=RIGHT, 1=LEFT, 2=BOTTOM, 3=TOP
+    dock_edge: Int;
     drawer_extent: Float;
     drawer_collapsed: Bool;
     split_viewport: Bool;
     hdr_icons_open: Bool;
     hdr_icon_scroll: Float;
-    theme_id: Int;           // 0=SOUL, 1=NOIR, 2=BLENDER, 3=MONO
+    theme_id: Int;
     glass_opacity: Float;
 
     prev_down: Bool;
@@ -29,16 +28,16 @@ struct ChassisState {
     prev_bs: Bool;
     prev_esc: Bool;
     prev_tab: Bool;
-    drag_mode: Int;          // 0=none, 1=outer sash, 2=header drag-to-dock, 3=opacity scrubber, 4=hdr hscroll
+    drag_mode: Int;
     drag_moved: Bool;
     drag_anchor: Vec2;
     drag_orig: Float;
     drag_preview_edge: Int;
-    hover_kind: Int;         // 0=none, 1=reopen, 2=outer_collapse, 3=outer_sash, 4=header
+    hover_kind: Int;
     hover_wid: Int;
 
     cmd_seq: Int;
-    cmd_kind: Int;           // 0=none/plugin, 1=pause, 2=reset, 3=undo, 4=redo, 5=save, 6=revert
+    cmd_kind: Int;
     proto: ProtoPanelState;
 
     capture_ptr: Bool;
@@ -46,159 +45,52 @@ struct ChassisState {
     cursor_id: Int;
 }
 
-/// Declarative 4-edge dock workspace spec for single-slot Pluggable Studio Chassis.
-fn chassis_dock_spec(c: ChassisState) -> UiDockSpec {
-    return UiDockSpec {
-        dock_edge: c.dock_edge,
-        drawer_extent: c.drawer_extent,
-        drawer_collapsed: c.drawer_collapsed,
-        split_viewport: c.split_viewport,
-        split_ratio: 0.5,
-        split_collapsed: 1,
-        header_h: 30.0,
-        tabbar_h: 0.0,
-        pad_x: 10.0,
-        pad_y: 8.0
+fn chassis_to_dock(c: ChassisState) -> DockChassis {
+    return DockChassis {
+        dock_edge: c.dock_edge, drawer_extent: c.drawer_extent, drawer_collapsed: c.drawer_collapsed,
+        split_viewport: c.split_viewport, hdr_icons_open: c.hdr_icons_open, hdr_icon_scroll: c.hdr_icon_scroll,
+        theme_id: c.theme_id, glass_opacity: c.glass_opacity,
+        prev_down: c.prev_down, prev_z: c.prev_z, prev_y: c.prev_y, prev_s: c.prev_s,
+        drag_mode: c.drag_mode, drag_moved: c.drag_moved, drag_anchor: c.drag_anchor, drag_orig: c.drag_orig,
+        drag_preview_edge: c.drag_preview_edge, hover_kind: c.hover_kind, hover_wid: c.hover_wid,
+        cmd_seq: c.cmd_seq, cmd_kind: c.cmd_kind,
+        capture_ptr: c.capture_ptr, capture_kbd: c.capture_kbd, cursor_id: c.cursor_id
     };
 }
 
-fn chassis_workspace(win: Vec2, s: Float, c: ChassisState) -> UiWorkspace {
-    return ui_solve_workspace(win, s, chassis_dock_spec(c));
-}
-
-/// Active plugin content rect & padded inner area filling the Chassis drawer body below the header.
-fn chassis_plugin_area(body: Rect, s: Float) -> Rect {
-    let k = ui_scale(s);
-    return Rect {
-        lo: vec2(body.lo.x + 10.0 * k, body.lo.y + 8.0 * k),
-        hi: vec2(max(body.lo.x + 14.0 * k, body.hi.x - 10.0 * k), max(body.lo.y + 14.0 * k, body.hi.y - 8.0 * k))
+fn chassis_from_dock(dc: DockChassis, proto: ProtoPanelState, k_enter: Bool, k_bs: Bool, k_esc: Bool, k_tab: Bool) -> ChassisState {
+    return ChassisState {
+        dock_edge: dc.dock_edge, drawer_extent: dc.drawer_extent, drawer_collapsed: dc.drawer_collapsed,
+        split_viewport: dc.split_viewport, hdr_icons_open: dc.hdr_icons_open, hdr_icon_scroll: dc.hdr_icon_scroll,
+        theme_id: dc.theme_id, glass_opacity: dc.glass_opacity,
+        prev_down: dc.prev_down, prev_z: dc.prev_z, prev_y: dc.prev_y, prev_s: dc.prev_s,
+        prev_enter: k_enter, prev_bs: k_bs, prev_esc: k_esc, prev_tab: k_tab,
+        drag_mode: dc.drag_mode, drag_moved: dc.drag_moved, drag_anchor: dc.drag_anchor, drag_orig: dc.drag_orig,
+        drag_preview_edge: dc.drag_preview_edge, hover_kind: dc.hover_kind, hover_wid: dc.hover_wid,
+        cmd_seq: dc.cmd_seq, cmd_kind: dc.cmd_kind, proto: proto,
+        capture_ptr: dc.capture_ptr, capture_kbd: dc.capture_kbd, cursor_id: dc.cursor_id
     };
 }
 
-/// Pre-solves `UiWorkspace` ONCE per frame on JIT (`domain = 1`, 0.001 ms).
 kernel chassis.workspace@1 {
     requires { field.read; field.write; input.read; }
     input ui: Rows<ChassisState>;
     output result: Rows<UiWorkspace>;
-    compute {
-        let win = max(window(), vec2(320.0, 180.0));
-        return chassis_workspace(win, scale(), at(ui, 0));
-    }
+    compute { return dock_chassis_workspace(max(window(), vec2(320.0, 180.0)), scale(), chassis_to_dock(at(ui, 0))); }
 }
 
-/// Pure-JIT Studio Chassis Chrome ECS widget table (`domain = 24`, identical icons & layout to Full Studio!).
 kernel chassis.widgets@1 {
     requires { field.read; field.write; input.read; }
     input ui: Rows<ChassisState>;
     input status: Rows<StatusRow>;
     output result: Rows<UiWidget>;
-    compute {
-        let id = element();
-        let c = at(ui, 0);
-        let st = at(status, 0);
-        let win = max(window(), vec2(320.0, 180.0));
-        let s = scale();
-        let ws = chassis_workspace(win, s, c);
-        let win4 = vec4(0.0, 0.0, win.x, win.y);
-
-        if id == 0 {
-            return UiWidget {
-                valid: true, visible: c.drawer_collapsed, enabled: true, active: false,
-                rect: ui_r2v(ws.collapsed_tab), clip: win4,
-                z: 95, region: 0, kind: 5, glyph: 0, action: 1, aux: -1, cursor: 1,
-                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
-            };
-        }
-        if c.drawer_collapsed { return ui_empty_widget(); }
-
-        let dr = ws.drawer;
-        let hdr = ws.header;
-        let hdr4 = ui_r2v(hdr);
-        let h_strip = hdr_icon_strip_rect(dr, s);
-        let h_max_s = hdr_icon_max_scroll(dr, s);
-        let hs = clamp(c.hdr_icon_scroll, 0.0, h_max_s);
-        let h_strip4 = ui_r2v(h_strip);
-
-        if id == 1 {
-            return UiWidget {
-                valid: true, visible: true, enabled: true, active: false,
-                rect: ui_r2v(ws.outer_collapse), clip: win4,
-                z: 90, region: 0, kind: 5, glyph: 0, action: 2, aux: -1, cursor: 1,
-                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
-            };
-        }
-        if id == 2 {
-            return UiWidget {
-                valid: true, visible: true, enabled: true, active: false,
-                rect: ui_r2v(ws.outer_sash), clip: win4,
-                z: 85, region: 0, kind: 4, glyph: 0, action: 3, aux: -1,
-                cursor: if ui_is_side_dock(c.dock_edge) { 4 } else { 5 },
-                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
-            };
-        }
-        if id == 3 {
-            return UiWidget {
-                valid: true, visible: true, enabled: true, active: c.hdr_icons_open,
-                rect: ui_r2v(header_toggle_btn_rect(dr, s)), clip: hdr4,
-                z: 60, region: 1, kind: 1, glyph: 1, action: 5, aux: -1, cursor: 1,
-                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
-            };
-        }
-        if id >= 4 && id <= 16 {
-            let slot_idx = id - 4;
-            let btn_which = match slot_idx {
-                0 => 11, 1 => 12, 2 => 9, 3 => 10, 4 => 0, 5 => 1,
-                6 => 2, 7 => 3, 8 => 4, 9 => 5, 10 => 6, 11 => 7, _ => 8
-            };
-            let en = match slot_idx { 0 => st.dirty, 1 => st.dirty, 2 => st.can_undo, 3 => st.can_redo, _ => true };
-            let is_act = match slot_idx {
-                0 => st.dirty, 1 => st.dirty, 4 => st.paused, 6 => c.split_viewport,
-                9 => c.dock_edge == 1, 10 => c.dock_edge == 0, 11 => c.dock_edge == 2, 12 => c.dock_edge == 3, _ => false
-            };
-            let glyph_id = match slot_idx { 0 => 2, 1 => 3, 2 => 4, 3 => 5, 4 => 6, 5 => 7, 6 => 8, 7 => 9, 8 => 10, _ => 11 };
-            let aux_v = match slot_idx { 9 => 1, 10 => 0, 11 => 2, 12 => 3, _ => -1 };
-            return UiWidget {
-                valid: true, visible: c.hdr_icons_open, enabled: en, active: is_act,
-                rect: ui_r2v(header_btn_rect_scrolled(dr, s, btn_which, hs)), clip: h_strip4,
-                z: 55, region: 1, kind: if slot_idx == 8 { 3 } else { 1 }, glyph: glyph_id,
-                action: 6 + slot_idx, aux: aux_v, cursor: 1,
-                hint_slot: -1, hint_len: 0, val0: c.glass_opacity, val1: 0.0, val2: 0.0
-            };
-        }
-        if id == 17 {
-            return UiWidget {
-                valid: true, visible: true, enabled: true, active: false,
-                rect: hdr4, clip: hdr4, z: 45, region: 1, kind: 4, glyph: 0, action: 19, aux: -1, cursor: 1,
-                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
-            };
-        }
-        if id == 18 {
-            return UiWidget {
-                valid: true, visible: c.hdr_icons_open && h_max_s > 1.0, enabled: true, active: false,
-                rect: ui_r2v(hdr_hscroll_track_rect(dr, s)), clip: hdr4,
-                z: 58, region: 5, kind: 6, glyph: 0, action: 60, aux: 4, cursor: 1,
-                hint_slot: -1, hint_len: 0, val0: hs, val1: h_max_s, val2: rect_size(h_strip).x
-            };
-        }
-        return ui_empty_widget();
-    }
+    compute { return dock_chassis_widget_slot(element(), chassis_to_dock(at(ui, 0)), at(status, 0), max(window(), vec2(320.0, 180.0)), scale()); }
 }
 
 kernel chassis.state_init@1 {
     requires { field.write; }
     output result: Rows<ChassisState>;
-    compute {
-        return ChassisState {
-            dock_edge: 0, drawer_extent: 0.0, drawer_collapsed: false, split_viewport: false,
-            hdr_icons_open: true, hdr_icon_scroll: 0.0, theme_id: 0, glass_opacity: 0.62,
-            prev_down: false, prev_z: false, prev_y: false, prev_s: false,
-            prev_enter: false, prev_bs: false, prev_esc: false, prev_tab: false,
-            drag_mode: 0, drag_moved: false, drag_anchor: vec2(0.0, 0.0), drag_orig: 0.0,
-            drag_preview_edge: -1, hover_kind: 0, hover_wid: -1,
-            cmd_seq: 0, cmd_kind: 0, proto: proto_panel_init(),
-            capture_ptr: false, capture_kbd: false, cursor_id: 0
-        };
-    }
+    compute { return chassis_from_dock(dock_chassis_init(), proto_panel_init(), false, false, false, false); }
 }
 
 kernel chassis.state_step@1 {
@@ -214,7 +106,6 @@ kernel chassis.state_step@1 {
         let st = at(status, 0);
         let win = max(window(), vec2(320.0, 180.0));
         let s = scale();
-        let k = ui_scale(s);
         let q = pointer();
         let down = pointer_down();
         let clicked = down && !prev.prev_down;
@@ -231,155 +122,40 @@ kernel chassis.state_step@1 {
         let press_bs = k_bs && !prev.prev_bs;
         let press_esc = k_esc && !prev.prev_esc;
         let press_tab = k_tab && !prev.prev_tab;
-        let t0 = typed(0); let t1 = typed(1); let t2 = typed(2);
 
-        let ws = chassis_workspace(win, s, prev);
-        let dr = ws.drawer;
-        let h_strip = hdr_icon_strip_rect(dr, s);
-        let h_max_s = hdr_icon_max_scroll(dr, s);
+        let dc0 = chassis_to_dock(prev);
+        let ws = dock_chassis_workspace(win, s, dc0);
+        let dc1 = dock_chassis_step(dc0, widgets, st, win, s, q, down, clicked, released, wy, k_z, k_y, k_s, press_z, press_y, press_s);
 
-        let h_wid = ui_pick_widget(widgets, q);
-        let hw = if h_wid >= 0 && h_wid < size(widgets) { at(widgets, h_wid) } else { ui_empty_widget() };
-        let h_act = if hw.valid { hw.action } else { 0 };
-        let hk = if h_act == 1 { 1 } else if h_act == 2 { 2 } else if h_act == 3 { 3 } else if h_act >= 5 { 4 } else { 0 };
-
-        // Start / continue Chassis drags (1=outer sash, 2=header drag-to-dock, 3=opacity, 4=hdr hscroll)
-        let start_sash = clicked && h_act == 3;
-        let start_dock = clicked && h_act == 19;
-        let start_op = clicked && h_act == 14;
-        let start_hsb = clicked && h_act == 60;
-        let next_drag = if !down { 0 }
-            else if start_sash { 1 }
-            else if start_dock { 2 }
-            else if start_op { 3 }
-            else if start_hsb { 4 }
-            else { prev.drag_mode };
-        let next_anchor = if clicked { q } else { prev.drag_anchor };
-        let next_moved = if !down { false } else if clicked { false } else { prev.drag_moved || length(q - prev.drag_anchor) > 4.0 * k };
-
-        // 4-edge docking: either click 4 edge icons (`action 15..18`) OR drag-and-drop header bar (`drag_mode == 2`)
-        let drop_dock = released && prev.drag_mode == 2 && prev.drag_moved && prev.drag_preview_edge >= 0;
-        let click_edge = clicked && h_act >= 15 && h_act <= 18;
-        let next_edge = if drop_dock { prev.drag_preview_edge }
-            else if click_edge { hw.aux }
-            else { prev.dock_edge };
-        let next_preview_edge = if next_drag == 2 && next_moved { ui_nearest_dock_edge(q, win) } else { -1 };
-
-        // Outer sash resize & drag-to-collapse on any of the 4 edges
-        let raw_ext = match prev.dock_edge {
-            0 => floor(win.x - q.x),
-            1 => floor(q.x),
-            2 => floor(win.y - q.y),
-            _ => floor(q.y)
-        };
-        let drag_collapse = next_drag == 1 && raw_ext < 86.0 * k;
-        let next_collapsed = if clicked && h_act == 1 { false }
-            else if clicked && h_act == 2 { true }
-            else if drag_collapse { true }
-            else { prev.drawer_collapsed };
-        let lim_ext = if ui_is_side_dock(next_edge) { win.x } else { win.y };
-        let min_ext = if ui_is_side_dock(next_edge) { 240.0 * k } else { 170.0 * k };
-        let next_ext = if drop_dock || click_edge { 0.0 }
-            else if next_drag == 1 && !drag_collapse { clamp(raw_ext, min(lim_ext, min_ext), lim_ext) }
-            else { prev.drawer_extent };
-
-        let next_split = if clicked && h_act == 12 { !prev.split_viewport } else { prev.split_viewport };
-        let next_icons_open = if clicked && h_act == 5 { !prev.hdr_icons_open } else { prev.hdr_icons_open };
-        let next_theme = if clicked && h_act == 13 { (prev.theme_id + 1) % 4 } else { prev.theme_id };
-
-        let op_rect = header_btn_rect_scrolled(dr, s, 4, clamp(prev.hdr_icon_scroll, 0.0, h_max_s));
-        let op_tr_lo = op_rect.lo.x + 16.0 * k;
-        let op_tr_hi = max(op_tr_lo + 4.0 * k, op_rect.hi.x - 5.5 * k);
-        let next_opacity = if next_drag == 3 {
-            clamp(mix(0.22, 0.96, saturate((q.x - op_tr_lo) / max(1.0, op_tr_hi - op_tr_lo))), 0.22, 0.96)
-        } else { prev.glass_opacity };
-
-        let d_hsb = if next_drag == 4 {
-            ui_scrollbar_drag_h_right(hdr_hscroll_track_rect(dr, s), prev.hdr_icon_scroll, prev.drag_orig, prev.drag_anchor.x, h_max_s, rect_size(h_strip).x, s, start_hsb, q)
-        } else { prev.hdr_icon_scroll };
-        let next_orig = if start_hsb { d_hsb } else { prev.drag_orig };
-        let next_hscroll = if next_drag == 4 { d_hsb }
-            else if !next_collapsed && prev.hdr_icons_open && h_max_s > 1.0 && contains(h_strip, q) { clamp(prev.hdr_icon_scroll - wy * 28.0 * k, 0.0, h_max_s) }
-            else { clamp(prev.hdr_icon_scroll, 0.0, h_max_s) };
-
-        // Header world commands (`1=pause, 2=reset, 3=undo, 4=redo, 5=save, 6=revert`)
-        let hdr_cmd = if (clicked && h_act == 10) { 1 }
-            else if (clicked && h_act == 11) { 2 }
-            else if (clicked && h_act == 8 && st.can_undo) || (press_z && st.can_undo) { 3 }
-            else if (clicked && h_act == 9 && st.can_redo) || (press_y && st.can_redo) { 4 }
-            else if (clicked && h_act == 6 && st.dirty) || (press_s && st.dirty) { 5 }
-            else if (clicked && h_act == 7 && st.dirty) { 6 }
-            else { 0 };
-
-        // Delegate drawer body directly to the mounted `proto.entpkg` panel plugin!
-        let plugin_area = chassis_plugin_area(ws.body, s);
-        let plugin_blocked = prev.drag_mode != 0 || next_drag != 0 || h_wid >= 0;
+        let area = dock_chassis_plugin_area(ws.body, s);
+        let blocked = prev.drag_mode != 0 || dc1.drag_mode != 0 || dc1.hover_wid >= 0;
         let next_proto = proto_panel_step(
-            prev.proto, plugin_area, ws.body, !next_collapsed, plugin_blocked,
+            prev.proto, area, ws.body, !dc1.drawer_collapsed, blocked,
             proto_log, reply, [0; 20], [0; 24], q, down, clicked, wy,
-            press_enter, press_bs, press_esc, press_tab, t0, t1, t2, s
+            press_enter, press_bs, press_esc, press_tab, typed(0), typed(1), typed(2), s
         );
 
-        let fired = hdr_cmd != 0 || next_proto.cmd_kind != 0;
-        let next_seq = if fired { prev.cmd_seq + 1 } else { prev.cmd_seq };
-
-        let next_c = ChassisState {
-            dock_edge: next_edge, drawer_extent: next_ext, drawer_collapsed: next_collapsed,
-            split_viewport: next_split, hdr_icons_open: next_icons_open, hdr_icon_scroll: next_hscroll,
-            theme_id: next_theme, glass_opacity: next_opacity,
-            prev_down: down, prev_z: k_z, prev_y: k_y, prev_s: k_s,
-            prev_enter: k_enter, prev_bs: k_bs, prev_esc: k_esc, prev_tab: k_tab,
-            drag_mode: next_drag, drag_moved: next_moved, drag_anchor: next_anchor, drag_orig: next_orig,
-            drag_preview_edge: next_preview_edge, hover_kind: hk, hover_wid: h_wid,
-            cmd_seq: next_seq, cmd_kind: hdr_cmd, proto: next_proto,
-            capture_ptr: false, capture_kbd: false, cursor_id: 0
-        };
-        let ws_next = chassis_workspace(win, s, next_c);
-        let cap_ptr = next_drag != 0 || next_proto.drag_mode != 0 || (if next_collapsed {
-            contains(ws_next.collapsed_tab, q)
-        } else {
-            contains(ws_next.drawer, q) || contains(ws_next.outer_sash, q)
-        });
-        let cap_kbd = next_proto.capture_kbd || cap_ptr;
-        let cur_id = if next_drag == 1 { if ui_is_side_dock(next_edge) { 4 } else { 5 } }
-            else if next_drag == 2 || next_drag == 3 || next_drag == 4 { 3 }
-            else if next_proto.cursor_id != 0 { next_proto.cursor_id }
-            else if hw.valid { hw.cursor }
-            else { 0 };
-        return ChassisState { ..next_c, capture_ptr: cap_ptr, capture_kbd: cap_kbd, cursor_id: cur_id };
+        let fired = dc1.cmd_kind != 0 || next_proto.cmd_kind != 0;
+        let dc2 = dock_chassis_finalize(dc1, widgets, win, s, q, next_proto.drag_mode != 0, next_proto.capture_kbd, next_proto.cursor_id, false, fired);
+        return chassis_from_dock(dc2, next_proto, k_enter, k_bs, k_esc, k_tab);
     }
 }
 
-/// Emits typed `Rows<ProtoCmd>` (`domain = 1`) from EITHER the Chassis header OR the mounted `proto.entpkg` plugin.
 kernel chassis.cmd@1 {
     requires { field.read; field.write; }
     input ui: Rows<ChassisState>;
     output result: Rows<ProtoCmd>;
     compute {
         let c = at(ui, 0);
-        if c.cmd_kind != 0 {
-            let code = match c.cmd_kind { 1 => 1, 2 => 2, 3 => 5, 4 => 6, 5 => 8, _ => 9 };
-            return proto_cmd_simple(c.cmd_seq, code);
-        }
+        if c.cmd_kind != 0 { return dock_chassis_header_cmd(chassis_to_dock(c)); }
         return proto_panel_cmd(c.proto, c.cmd_seq);
     }
 }
 
-/// Emits 7-slot Stage routing (`to stage`, including live `split_viewport` world sub-viewport!).
 kernel chassis.route@1 {
     requires { field.read; field.write; input.read; }
     input ui: Rows<ChassisState>;
     input workspace: Rows<UiWorkspace>;
     output result: Rows<Float>;
-    compute {
-        let c = at(ui, 0);
-        let ws = at(workspace, 0);
-        return proto_route_slot(StageRoute {
-            capture_ptr: c.capture_ptr,
-            capture_kbd: c.capture_kbd,
-            vp_lo: ws.world_viewport.lo,
-            vp_hi: ws.world_viewport.hi,
-            cursor_id: c.cursor_id
-        }, element());
-    }
+    compute { return dock_chassis_route_slot(chassis_to_dock(at(ui, 0)), at(workspace, 0), element()); }
 }

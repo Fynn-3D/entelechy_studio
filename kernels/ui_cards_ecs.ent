@@ -105,7 +105,7 @@ kernel studio.ui_cards_emit@1 {
         let u = UiState {
             ..raw_u,
             drawer_extent: if auto_galaxy && raw_u.drawer_extent < 1.0 { floor(win.x) } else { raw_u.drawer_extent },
-            split_collapsed: if auto_galaxy && p_count == 0 { 2 } else { raw_u.split_collapsed }
+            split_collapsed: if raw_u.split_collapsed == 3 { 3 } else if auto_galaxy && p_count == 0 { 2 } else { raw_u.split_collapsed }
         };
         if u.drawer_collapsed { return uc_empty_card(); }
 
@@ -114,7 +114,7 @@ kernel studio.ui_cards_emit@1 {
         let pa_area = ws.pane_a_area;
         let pb_area = ws.pane_b_area;
         let pa_vis = u.split_collapsed != 1;
-        let pb_vis = u.split_collapsed != 2;
+        let pb_vis = u.split_collapsed != 2 && u.split_collapsed != 3;
 
         // ---- Pane B (`0..31`): mutually exclusive `PARAMS` (0..31) OR `INSPECT` (params 0..19 + ports 20..31)
         if id < 32 {

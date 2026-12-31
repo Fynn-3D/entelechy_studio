@@ -1,0 +1,161 @@
+# Pluggable Entelechy Studio — Standalone GPU `NEBULA` & Live Node Editor Preset (`nebula.esn`) Replay:
+# Verifies single-pane full-drawer Nebula mode (`split_collapsed = 3`, subscribing only to the 7 graph tables):
+#   - Full-drawer Nebula canvas directly below header (zero Pane A/B tabbars, zero inner sash)
+#   - 4-edge docking, DOCK/OVER split viewport, 4 themes, collapse (`need_nebula = 0`) & reopen (`need_nebula = 1`)
+#   - Floating top-left Nebula HUD pill, all 5 layouts (`DAG`/`UPFLOW`/`NEBULA`/`RADIAL`/`GRID`), `FIT` (`F`), live thumbs (`T`)
+#   - Searchable `+ Add Node` kernel picker emitting typed `compose` `ProtoCmd`
+#   - `Ctrl+K` Global Search Node/Action Palette, Radial Pie Menu (`Tab`), & `P` Live Pixel Probe Loupe!
+scene ../nebula.esn
+window 1280 720 1
+
+# Frame 0: single-pane Nebula mode (`split_collapsed = 3`), RIGHT dock, OVER mode, SOUL theme
+pointer 200 360 up
+frame 0.000
+expect ui_state.result[0].split_collapsed = 3
+expect ui_state.result[0].pane_a_tab = 0
+expect ui_state.result[0].dock_edge = 0
+expect ui_state.result[0].split_viewport = false
+expect ui_state.result[0].drawer_collapsed = false
+expect need_nebula.result[0] = 1
+expect route.result[0] = 0.0
+expect route.result[4] = 1280.0
+expect workspace.result[0].pane_a_content.lo.y < 26.0
+expect workspace.result[0].pane_a_content.hi.y > 700.0
+
+# 1. Expand header icon strip (1265, 13) -> DOCK/OVER (1074, 13) carves viewport to `852` -> Theme Orb (1095, 13) -> NOIR (1)
+pointer 1265 13 down
+frame 0.016
+expect ui_state.result[0].hdr_icons_open = true
+pointer 1265 13 up
+frame 0.032
+pointer 1074 13 down
+frame 0.048
+expect ui_state.result[0].split_viewport = true
+expect route.result[4] = 852.0
+pointer 1074 13 up
+frame 0.064
+pointer 1095 13 down
+frame 0.080
+expect ui_state.result[0].theme_id = 1
+pointer 1095 13 up
+frame 0.096
+
+# 2. Collapse drawer via outer chevron (852, 380) -> `need_nebula = 0` & `need_glass = 0` -> reopen via whisper tab (1274, 360)
+pointer 852 380 down
+frame 0.112
+expect ui_state.result[0].drawer_collapsed = true
+expect need_nebula.result[0] = 0
+expect need_glass.result[0] = 0
+pointer 852 380 up
+frame 0.128
+pointer 1274 360 down
+frame 0.144
+expect ui_state.result[0].drawer_collapsed = false
+expect ui_state.result[0].split_collapsed = 3
+expect need_nebula.result[0] = 1
+pointer 1274 360 up
+frame 0.160
+
+# 3. Open floating top-left Nebula HUD pill directly below header (870, 42) -> switch layouts: DAG (0), UPFLOW (4), GRID (3)
+pointer 870 42 down
+frame 0.176
+expect ui_state.result[0].neb_icons_open = true
+pointer 870 42 up
+frame 0.192
+pointer 952 42 down
+frame 0.208
+expect ui_state.result[0].layout_mode = 0
+pointer 952 42 up
+frame 0.224
+pointer 971 42 down
+frame 0.240
+expect ui_state.result[0].layout_mode = 4
+pointer 971 42 up
+frame 0.256
+pointer 1029 42 down
+frame 0.272
+expect ui_state.result[0].layout_mode = 3
+pointer 1029 42 up
+frame 0.288
+
+# 4. Toggle live thumbnails via `T` (key 84) -> emits typed `thumbs` `ProtoCmd` (`cmd_kind = 16`)
+key 84 down
+frame 0.304
+expect ui_state.result[0].thumbs_enabled = true
+expect ui_state.result[0].cmd_kind = 16
+expect cmd.result[0].op.0 = 116
+expect cmd.result[0].enabled = true
+key 84 up
+frame 0.320
+
+# 5. Open `+ Add Node` picker (891, 42) -> type "pbr" -> pick first matching kernel (940, 126) -> emits `compose` `ProtoCmd`!
+pointer 891 42 down
+frame 0.336
+expect ui_state.result[0].add_menu_open = true
+pointer 891 42 up
+type "pbr"
+frame 0.352
+expect ui_state.result[0].add_qlen = 3
+pointer 940 126 down
+frame 0.368
+expect ui_state.result[0].add_menu_open = false
+expect ui_state.result[0].cmd_kind = 11
+expect cmd.result[0].op.0 = 99
+expect cmd.result[0].text.0 = 110
+pointer 940 126 up
+frame 0.384
+
+# 6. Click header `[⌕]` Search button (1245, 13) -> type "fit" -> press Enter -> executes `FIT VIEW` and closes search!
+pointer 1245 13 down
+frame 0.400
+expect ui_state.result[0].search_open = true
+expect need_search.result[0] = 1
+pointer 1245 13 up
+type "fit"
+frame 0.416
+expect ui_state.result[0].search_qlen = 3
+key 13 down
+frame 0.432
+expect ui_state.result[0].search_open = false
+expect ui_state.result[0].split_collapsed = 3
+key 13 up
+frame 0.448
+
+# 7. Press `Ctrl+K` (keys 17 + 75) -> type "bloom" -> Enter -> flies to & selects node 4 (`bloom`) for live footer telemetry!
+key 17 down
+key 75 down
+frame 0.464
+expect ui_state.result[0].search_open = true
+expect need_search.result[0] = 1
+key 75 up
+key 17 up
+type "blo"
+frame 0.480
+expect ui_state.result[0].search_qlen = 3
+type "om"
+frame 0.488
+expect ui_state.result[0].search_qlen = 5
+key 13 down
+frame 0.496
+expect ui_state.result[0].search_open = false
+expect ui_state.result[0].selected_node = 4
+expect ui_state.result[0].split_collapsed = 3
+key 13 up
+frame 0.512
+
+# 8. Press `Tab` (key 9) -> Radial Pie Menu opens -> press `Esc` (27) closes; `P` (80) toggles Pixel Probe
+key 9 down
+frame 0.528
+expect ui_state.result[0].pie_open = true
+key 9 up
+frame 0.544
+key 27 down
+frame 0.560
+expect ui_state.result[0].pie_open = false
+key 27 up
+frame 0.576
+key 80 down
+frame 0.592
+expect ui_state.result[0].probe_enabled = true
+key 80 up
+frame 0.608

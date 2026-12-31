@@ -21,6 +21,7 @@ use "kernels/icon_atlas.ent";
 use "kernels/glass.ent";
 use "kernels/studio_prims.ent";
 use "kernels/emit_chrome.ent";
+use "kernels/dock_chassis.ent";
 use "kernels/chassis.ent";
 use "kernels/chassis_view.ent";
 

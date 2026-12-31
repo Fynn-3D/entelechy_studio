@@ -1,0 +1,40 @@
+// Lightweight 1-element dummy table producers for standalone `nebula.esn` preset.
+// Lets `nebula.esn` reuse `studio.*` Nebula/UI kernels while subscribing ONLY to the
+// 7 graph world tables (`status`, `raw_nodes`, `timings`, `edges`, `ports`, `kernels`, `thumbs`)
+// so `ShellBridge` skips `params`, `swatches`, and `proto_log` at `0.00 ms`.
+use "proto.entpkg";
+
+kernel nebula_preset.empty_params@1 {
+    requires { field.write; }
+    output result: Rows<ParamRow>;
+    compute {
+        return ParamRow {
+            index: -1, valid: false, node: -1, scene_param: -1,
+            name: [0; 24], kind: 0, widget: 0,
+            value: 0.0, x: 0.0, y: 0.0, z: 0.0, w: 0.0,
+            default_value: 0.0, min: 0.0, max: 0.0, step: 0.0, overridden: false
+        };
+    }
+}
+
+kernel nebula_preset.empty_swatches@1 {
+    requires { field.write; }
+    output result: Rows<SwatchRow>;
+    compute {
+        return SwatchRow {
+            index: -1, valid: false, kind: 0, param_index: -1, slot: 0,
+            r: 0.0, g: 0.0, b: 0.0, a: 1.0, icon: 0
+        };
+    }
+}
+
+kernel nebula_preset.empty_proto_log@1 {
+    requires { field.write; }
+    output result: Rows<ProtoLogRow>;
+    compute {
+        return ProtoLogRow {
+            index: -1, valid: false, seq: 0, origin: 0, ok: true, ms: 0.0,
+            op: [0; 16], channel: [0; 16], req: [0; 96], rep: [0; 96]
+        };
+    }
+}

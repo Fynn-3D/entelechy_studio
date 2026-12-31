@@ -1,0 +1,376 @@
+// Pluggable Studio Docking Chassis Renderer — Lightweight Optical `DEBUG` Preset (`debug_view.ent`):
+// Delegates shared blur, chrome, Pixel Probe, and common tile primitives to `dock_chassis.ent`,
+// adding only Optical `DEBUG` Profiler prim emission and dual-trace GPU+CPU scope (`tag = 7`).
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "proto.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+use "icon_atlas.ent";
+use "glass.ent";
+use "studio_prims.ent";
+use "emit_debug.ent";
+use "dock_chassis.ent";
+use "debug_chassis.ent";
+
+kernel debug_chassis.blur_h@1 {
+    requires { field.read; field.write; input.read; }
+    input world: Image;
+    input workspace: Rows<UiWorkspace>;
+    input ui: Rows<DebugChassisState>;
+    output result: Grid<Vec4 as unorm8>;
+    compute { return dock_blur_h_px(world, at(workspace, 0), at(ui, 0).drawer_collapsed, max(window(), vec2(320.0, 180.0)), scale(), coord()); }
+}
+
+kernel debug_chassis.blur_v@1 {
+    requires { field.read; field.write; input.read; }
+    input blur_h: Grid<Vec4 as unorm8>;
+    input workspace: Rows<UiWorkspace>;
+    input ui: Rows<DebugChassisState>;
+    output result: Grid<Vec4 as unorm8>;
+    compute { return dock_blur_v_px(blur_h, at(workspace, 0), at(ui, 0).drawer_collapsed, max(window(), vec2(320.0, 180.0)), scale(), coord()); }
+}
+
+kernel debug_chassis.emit_chrome@1 {
+    requires { field.read; field.write; input.read; }
+    input ui: Rows<DebugChassisState>;
+    input workspace: Rows<UiWorkspace>;
+    input status: Rows<StatusRow>;
+    input widgets: Rows<UiWidget>;
+    output result: Rows<UiPrim>;
+    compute {
+        let id = element();
+        let c = at(ui, 0);
+        let ws = at(workspace, 0);
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let ptr = pointer();
+        if id >= 22 && id <= 27 { return dock_chassis_probe_slot(id, c.probe_enabled, c.capture_ptr, ws, win, s, get_theme(c.theme_id), ptr); }
+        return dock_chassis_chrome_slot(id, dbg_to_dock(c), ws, at(status, 0), widgets, win, s, ptr, false);
+    }
+}
+
+/// Pure-JIT Lightweight Optical `DEBUG` Panel Emitter (`domain = 64`, `base = 0 / 64` -> 128 slots!).
+kernel debug_chassis.emit_panel@1 {
+    requires { field.read; field.write; input.read; }
+    input ui: Rows<DebugChassisState>;
+    input workspace: Rows<UiWorkspace>;
+    input status: Rows<StatusRow>;
+    input nodes: Rows<RawNodeRow>;
+    input timings: Rows<TimingRow>;
+    input rank: Rows<Int>;
+    input perf_hist: Rows<Vec2>;
+    param base: Int = 0;
+    output result: Rows<UiPrim>;
+    compute {
+        let slot = base + element();
+        let c = at(ui, 0);
+        if c.drawer_collapsed { return up_empty(); }
+        let ws = at(workspace, 0);
+        let s = scale();
+        let k = ui_scale(s);
+        let st = at(status, 0);
+        let th = get_theme(c.theme_id);
+        let op = c.glass_opacity;
+        let area = dock_chassis_plugin_area(ws.body, s);
+        let area4 = ui_r2v(area);
+        let list_r = debug_list_rect(area, s);
+        let list4 = ui_r2v(list_r);
+        let n_count = max(0, min(st.node_count, size(nodes)));
+        let row_cnt = if c.mode == 0 { min(n_count, min(size(rank), 16)) } else { n_count };
+        let pitch = debug_row_pitch(s);
+        let list_vh = max(16.0 * k, rect_size(list_r).y);
+        let list_max_s = max(0.0, float(row_cnt) * pitch + 6.0 * k - list_vh);
+        let scr = clamp(c.list_scroll, 0.0, list_max_s);
+        let has_gpu = st.gpu_ms >= 0.0;
+        let cur_pri = if has_gpu { st.gpu_ms } else { st.frame_ms };
+
+        if slot == 127 {
+            if list_max_s <= 1.0 || !(contains(ws.body, pointer()) || c.drag_mode == 5) { return up_empty(); }
+            return up_scrollbar(debug_list_sb_rect(area, s), scr, list_max_s, list_vh, false, c.dbg_hover_kind == 5, c.drag_mode == 5, s, ui_r2v(ws.body));
+        }
+
+        if slot <= 9 {
+            let hr = debug_header_rect(area, s);
+            let h4 = ui_r2v(hr);
+            let mid_y = rect_middle(hr).y;
+            let stat_col = if !st.loaded || dbg_has_error(st) { vec4(0.98, 0.32, 0.38, 1.0) } else if st.paused { th.state_accent } else { th.accent2 };
+            let ch = 12.6 * k;
+            let ty = mid_y - ch * 0.5;
+            let adv = ttf_advance(ch);
+            if slot == 0 {
+                let ca = mix(0.56, 0.90, op);
+                return up_sharp_box(hr, area4, 1.0, vec4(th.card_rgb * 1.08, ca), vec4(th.card_rgb * 0.90, ca), vec4(stat_col.rgb, 0.78), vec4(th.accent.rgb, 0.32), vec4(th.border_rgb, 0.14), 0.08, stat_col, 2.2 * k, 0.0, th.accent.rgb, th.accent2.rgb);
+            }
+            if slot == 1 { return up_ring_disc(vec2(hr.lo.x + 11.0 * k, mid_y), 4.4 * k, 0.85 * k, 2.2 * k, h4, vec4(stat_col.rgb, 0.45), stat_col); }
+            let bk_r = Rect { lo: vec2(hr.hi.x - 34.0 * k, mid_y - 7.5 * k), hi: vec2(hr.hi.x - 5.0 * k, mid_y + 7.5 * k) };
+            if slot == 6 { return up_rect(bk_r, h4, 2.5 * k, vec4(th.accent.rgb, 0.16), 0.85, vec4(th.accent.rgb, 0.50)); }
+            let fps_w = float(number_width(st.fps, 0)) * adv;
+            let ms_x = hr.lo.x + 20.0 * k + fps_w + 26.0 * k;
+            let ms_dec = if cur_pri < 10.0 { 2 } else { 1 };
+            let ms_w = float(number_width(cur_pri, ms_dec)) * adv;
+            let ch_b = 10.2 * k;
+            let fr_w = float(digit_count(st.frame)) * ttf_advance(ch_b);
+            let fr_x = debug_chip_rect(area, s, 0).lo.x - 7.0 * k - fr_w;
+            if (slot == 8 || slot == 9) && fr_x <= ms_x + ms_w + 26.0 * k { return up_empty(); }
+            let org = match slot { 2 => vec2(hr.lo.x + 20.0 * k, ty), 3 => vec2(hr.lo.x + 22.0 * k + fps_w, ty), 4 => vec2(ms_x, ty), 5 => vec2(ms_x + ms_w + 3.5 * k, ty), 7 => vec2(bk_r.lo.x + 5.5 * k, mid_y - ch_b * 0.5), 8 => vec2(fr_x, mid_y - ch_b * 0.5), _ => vec2(fr_x - ttf_advance(ch_b), mid_y - ch_b * 0.5) };
+            let len = match slot { 2 => number_width(st.fps, 0), 3 => 3, 4 => number_width(cur_pri, ms_dec), 5 => 2, 7 => 3, 8 => digit_count(st.frame), _ => 1 };
+            let t0 = match slot { 2 => up_pack_float(st.fps, 0), 3 => ivec4(up_pack4(70, 80, 83, 0), 0, 0, 0), 4 => up_pack_float(cur_pri, ms_dec), 5 => ivec4(up_pack4(77, 83, 0, 0), 0, 0, 0), 7 => ivec4(up_pack4(dbg_upper(st.backend[0]), dbg_upper(st.backend[1]), dbg_upper(st.backend[2]), 0), 0, 0, 0), 8 => up_pack_int(st.frame), _ => ivec4(35, 0, 0, 0) };
+            let col = match slot { 2 => th.ink, 4 => if has_gpu { th.accent2 } else { th.accent }, 7 => th.accent, 8 => vec4(th.ink.rgb, 0.72), _ => th.dim };
+            return up_text_packed(org, if slot >= 7 { ch_b } else { ch }, len, t0, ivec4(0, 0, 0, 0), h4, col);
+        }
+
+        if slot >= 10 && slot <= 21 {
+            let col_i = (slot - 10) / 3;
+            let sub = (slot - 10) % 3;
+            let br = debug_breakdown_rect(area, s, col_i);
+            let b4 = ui_r2v(br);
+            let mid_y = rect_middle(br).y;
+            let val = match col_i { 0 => if has_gpu { st.gpu_ms } else { -1.0 }, 1 => st.cpu_ms, 2 => st.wait_ms, _ => st.present_ms };
+            let col_acc = match col_i { 0 => if has_gpu { th.accent2 } else { th.dim }, 1 => th.accent, 2 => if st.wait_ms >= 0.15 { th.state_accent } else { vec4(th.dim.rgb, 0.85) }, _ => vec4(th.dim.rgb, 0.85) };
+            if sub == 0 {
+                let ca = mix(0.52, 0.88, op);
+                return up_sharp_box(br, area4, 1.0, vec4(th.card_rgb * 1.04, ca), vec4(th.card_rgb * 0.88, ca), vec4(col_acc.rgb, 0.44), vec4(th.border_rgb, 0.18), vec4(th.border_rgb, 0.10), 0.04, col_acc, 2.0 * k, if val > 0.0 { saturate(val / 16.667) } else { 0.0 }, col_acc.rgb, th.accent2.rgb);
+            }
+            if sub == 1 {
+                let ch_l = 9.8 * k;
+                let t0 = match col_i { 0 => ivec4(up_pack4(71, 80, 85, 0), 0, 0, 0), 1 => ivec4(up_pack4(67, 80, 85, 0), 0, 0, 0), 2 => ivec4(up_pack4(87, 65, 73, 84), 0, 0, 0), _ => ivec4(up_pack4(80, 82, 69, 83), 0, 0, 0) };
+                return up_text_packed(vec2(br.lo.x + 6.0 * k, mid_y - ch_l * 0.5), ch_l, if col_i <= 1 { 3 } else { 4 }, t0, ivec4(0, 0, 0, 0), b4, vec4(th.dim.rgb, 0.92));
+            }
+            let ch_v = 11.4 * k;
+            let adv_v = ttf_advance(ch_v);
+            if val < 0.0 { return up_text_packed(vec2(br.hi.x - 5.5 * k - 2.0 * adv_v, mid_y - ch_v * 0.5), ch_v, 2, ivec4(up_pack4(45, 45, 0, 0), 0, 0, 0), ivec4(0, 0, 0, 0), b4, th.dim); }
+            let v_dec = if val < 10.0 { 2 } else { 1 };
+            let vcol = if col_i == 3 || (col_i == 2 && st.wait_ms < 0.15) { vec4(th.ink.rgb, 0.78) } else { col_acc };
+            return up_text_packed(vec2(br.hi.x - 5.5 * k - float(number_width(val, v_dec)) * adv_v, mid_y - ch_v * 0.5), ch_v, number_width(val, v_dec), up_pack_float(val, v_dec), ivec4(0, 0, 0, 0), b4, vcol);
+        }
+
+        if slot >= 22 && slot <= 29 {
+            let sr = debug_scope_rect(area, s);
+            let s4 = ui_r2v(sr);
+            let y_max = dbg_scope_ymax(perf_hist, cur_pri, st.cpu_ms, has_gpu);
+            let inner = Rect { lo: sr.lo + vec2(4.0 * k, 14.5 * k), hi: sr.hi - vec2(4.0 * k, 3.5 * k) };
+            if slot == 22 {
+                let ca = mix(0.66, 0.94, op);
+                return up_sharp_box(sr, area4, 1.0, vec4(th.track_rgb * 1.15, ca), vec4(th.track_rgb * 0.85, ca), vec4(th.accent2.rgb, 0.48), vec4(th.accent.rgb, 0.24), vec4(th.border_rgb, 0.14), 0.04, clear(), 0.0, 0.0, th.accent.rgb, th.accent2.rgb);
+            }
+            if slot == 23 { return st_debug_scope(inner, s4, y_max, cur_pri, k, has_gpu); }
+            let ch_s = 10.2 * k;
+            let adv_s = ttf_advance(ch_s);
+            let v120 = 8.333 / y_max;
+            let v60 = 16.667 / y_max;
+            if (slot == 25 && !has_gpu) || (slot == 29 && v60 >= 0.94) { return up_empty(); }
+            let y_dec = if y_max < 1.0 { 2 } else { 1 };
+            let yw = number_width(y_max, y_dec);
+            let half_v = y_max * 0.5;
+            let h_dec = if half_v < 1.0 { 2 } else { 1 };
+            let org = match slot { 24 => vec2(sr.lo.x + 7.0 * k, sr.lo.y + 2.5 * k), 25 => vec2(sr.lo.x + 7.0 * k + 3.5 * adv_s, sr.lo.y + 2.5 * k), 26 => vec2(sr.hi.x - 7.0 * k - float(yw + 2) * adv_s - 4.0 * k, sr.lo.y + 2.5 * k), 27 => vec2(sr.hi.x - 7.0 * k - 2.0 * adv_s, sr.lo.y + 2.5 * k), 28 => vec2(inner.lo.x + 3.0 * k, max(inner.lo.y, mix(inner.hi.y, inner.lo.y, if v120 < 0.92 { v120 } else { 0.5 }) - ch_s - 1.5 * k)), _ => vec2(inner.lo.x + 3.0 * k, max(inner.lo.y, mix(inner.hi.y, inner.lo.y, v60) - ch_s - 1.5 * k)) };
+            let len = match slot { 24 => 3, 25 => 5, 26 => yw, 27 => 2, 28 => if v120 < 0.92 { 4 } else { number_width(half_v, h_dec) }, _ => 4 };
+            let t0 = match slot { 24 => if has_gpu { ivec4(up_pack4(71, 80, 85, 0), 0, 0, 0) } else { ivec4(up_pack4(67, 80, 85, 0), 0, 0, 0) }, 25 => ivec4(up_pack4(47, 32, 67, 80), up_pack4(85, 0, 0, 0), 0, 0), 26 => up_pack_float(y_max, y_dec), 27 => ivec4(up_pack4(77, 83, 0, 0), 0, 0, 0), 28 => if v120 < 0.92 { ivec4(up_pack4(56, 46, 51, 109), 0, 0, 0) } else { up_pack_float(half_v, h_dec) }, _ => ivec4(up_pack4(49, 54, 46, 54), 0, 0, 0) };
+            let col = match slot { 24 => if has_gpu { th.accent2 } else { th.accent }, 25 => th.accent, 26 => vec4(th.ink.rgb, 0.78), 27 => vec4(th.dim.rgb, 0.78), 28 => vec4(th.accent2.rgb, 0.80), _ => vec4(th.state_accent.rgb, 0.86) };
+            return up_text_packed(org, ch_s, len, t0, ivec4(0, 0, 0, 0), s4, col);
+        }
+
+        if slot >= 30 && slot <= 32 {
+            let ci = slot - 30;
+            let r = debug_chip_rect(area, s, ci);
+            let hov = c.dbg_hover_kind == 1 && c.dbg_hover_idx == ci;
+            let act = (ci == 0 && st.paused) || (ci == 2 && c.probe_enabled);
+            let acc = if ci == 0 && st.paused { th.state_accent } else { th.accent2 };
+            let icon_slot = if ci == 0 { if st.paused { 6 } else { 7 } } else if ci == 1 { 50 } else { 43 };
+            return up_icon_btn(r, area4, k * 0.86, icon_slot, 0, if act { acc } else if hov { th.ink } else { vec4(th.ink.rgb, 0.82) }, if act { vec4(acc.rgb, 0.24) } else if hov { vec4(acc.rgb, 0.16) } else { vec4(th.btn_rgb, 0.45) }, if act || hov { acc } else { vec4(th.border_rgb, 0.30) }, false, false, 0.0, 0.0);
+        }
+
+        if slot >= 42 && slot <= 47 {
+            if slot <= 45 {
+                let mi = (slot - 42) / 2;
+                let sub = (slot - 42) % 2;
+                let pr = debug_mode_pill_rect(area, s, mi);
+                let act = c.mode == mi;
+                let hov = c.dbg_hover_kind == 2 && c.dbg_hover_idx == mi;
+                let acc = if mi == 0 { th.accent2 } else { th.accent };
+                if sub == 0 { return up_rect(pr, area4, 2.5 * k, if act { vec4(acc.rgb, 0.22) } else if hov { vec4(acc.rgb, 0.14) } else { theme_card_bg(th, op, false) }, 1.0, if act || hov { acc } else { theme_border(th) }); }
+                let ch_p = 10.6 * k;
+                let t0 = if mi == 0 { ivec4(up_pack4(72, 79, 84, 0), 0, 0, 0) } else { ivec4(up_pack4(65, 76, 76, 0), 0, 0, 0) };
+                return up_text_packed(vec2(rect_middle(pr).x - 1.5 * ttf_advance(ch_p), rect_middle(pr).y - ch_p * 0.5), ch_p, 3, t0, ivec4(0, 0, 0, 0), area4, if act { acc } else if hov { th.ink } else { th.dim });
+            }
+            let ch = 10.8 * k;
+            let hy = area.lo.y + 124.5 * k;
+            let tot_ms = raw_total_measured_ms(nodes, timings, n_count);
+            let mw = float(number_width(tot_ms, 2)) * ttf_advance(ch);
+            if slot == 46 { return up_text_packed(vec2(area.hi.x - 20.0 * k - mw, hy), ch, number_width(tot_ms, 2), up_pack_float(tot_ms, 2), ivec4(0, 0, 0, 0), area4, th.ink); }
+            return up_text_packed(vec2(area.hi.x - 16.0 * k, hy), ch, 2, ivec4(up_pack4(77, 83, 0, 0), 0, 0, 0), ivec4(0, 0, 0, 0), area4, th.dim);
+        }
+
+        if slot >= 48 && slot <= 125 {
+            if n_count == 0 {
+                if slot == 48 { return up_text_packed(vec2(list_r.lo.x + 6.0 * k, list_r.lo.y + 8.0 * k), 12.6 * k, 8, ivec4(up_pack4(78, 79, 32, 78), up_pack4(79, 68, 69, 83), 0, 0), ivec4(0, 0, 0, 0), list4, th.dim); }
+                return up_empty();
+            }
+            let ri_slot = (slot - 48) / 6;
+            let sub = (slot - 48) % 6;
+            let ri = max(0, int(floor(scr / max(1.0, pitch)))) + ri_slot;
+            if ri >= row_cnt { return up_empty(); }
+            let idx = if c.mode == 0 { at(rank, clamp(ri, 0, max(0, size(rank) - 1))) } else { ri };
+            if idx < 0 || idx >= n_count || !at(nodes, idx).valid { return up_empty(); }
+            let n = at(nodes, idx);
+            let rr = debug_row_rect(list_r, s, ri, scr);
+            if rr.hi.y < list_r.lo.y || rr.lo.y > list_r.hi.y { return up_empty(); }
+            let r4 = vec4(max(list4.x, rr.lo.x), max(list4.y, rr.lo.y), min(list4.z, rr.hi.x), min(list4.w, rr.hi.y));
+            let selected = c.selected_node == idx;
+            let previewed = st.preview_node == idx;
+            let eye_hov = c.dbg_hover_kind == 4 && c.dbg_hover_idx == idx;
+            let hovered = (c.dbg_hover_kind == 3 && c.dbg_hover_idx == idx) || eye_hov;
+            let live_ms = node_live_ms(timings, idx, 0.0);
+            let on_gpu = node_on_gpu(timings, idx);
+            let dev_col = if on_gpu { th.accent2 } else { th.accent };
+            let show_eye = hovered || previewed;
+            let tot_ms = max(0.01, raw_total_measured_ms(nodes, timings, n_count));
+            let pct = clamp(live_ms / tot_ms * 100.0, 0.0, 100.0);
+            let mid_y = rect_middle(rr).y;
+            if sub == 0 {
+                let ca = mix(0.50, 0.88, op);
+                let brgb = if selected || hovered { th.card_hover_rgb } else { th.card_rgb };
+                let hot_col = if previewed { th.accent2 } else if pct >= 28.0 { th.state_accent } else { dev_col };
+                let c0 = if previewed || selected { vec4(hot_col.rgb, 0.90) } else if hovered { vec4(th.accent.rgb, 0.65) } else { vec4(th.border_rgb, 0.24) };
+                return up_sharp_box(rr, list4, 1.0, vec4(brgb * 1.08, ca), vec4(brgb * 0.90, ca), c0, vec4(th.border_rgb, 0.16), vec4(th.border_rgb, 0.10), if selected || hovered { 0.08 } else { 0.02 }, hot_col, 2.2 * k, saturate(pct / 50.0), dev_col.rgb, if pct >= 28.0 { th.state_accent.rgb } else { dev_col.rgb });
+            }
+            if sub == 5 {
+                if !show_eye { return up_empty(); }
+                return up_icon_btn(debug_row_eye_rect(rr, s), r4, k * 0.90, 26, 0, if previewed || eye_hov { th.accent2 } else { vec4(th.ink.rgb, 0.82) }, theme_btn_bg(th, op, previewed, eye_hov), theme_btn_bd(th, previewed, eye_hov), false, false, 0.0, 0.0);
+            }
+            let eye_r = debug_row_eye_rect(rr, s);
+            let rx = if show_eye { eye_r.lo.x - 6.0 * k } else { rr.hi.x - 8.0 * k };
+            let ch_b = 9.8 * k; let ch_n = 12.6 * k; let ch_m = 11.8 * k;
+            let adv_m = ttf_advance(ch_m);
+            let mw = float(number_width(live_ms, 2)) * adv_m;
+            let pct_i = int(round(pct));
+            let plen = digit_count(pct_i) + 1;
+            let org = match sub { 1 => vec2(rr.lo.x + 7.5 * k, mid_y - ch_b * 0.5), 2 => vec2(rr.lo.x + 31.0 * k, mid_y - ch_n * 0.5), 3 => vec2(rx - 4.0 * adv_m - 6.0 * k - mw, mid_y - ch_m * 0.5), _ => vec2(rx - float(plen) * adv_m, mid_y - ch_m * 0.5) };
+            let t0 = match sub { 1 => if on_gpu { ivec4(up_pack4(71, 80, 85, 0), 0, 0, 0) } else { ivec4(up_pack4(67, 80, 85, 0), 0, 0, 0) }, 2 => up_pack_arr20_t0(n.id), 3 => up_pack_float(live_ms, 2), _ => dbg_pack_pct_t0(pct_i) };
+            let col = match sub { 1 => dev_col, 2 => if previewed { th.accent2 } else { th.ink }, 3 => dev_col, _ => if pct >= 28.0 { th.state_accent } else { th.dim } };
+            return up_text_packed(org, match sub { 1 => ch_b, 2 => ch_n, _ => ch_m }, match sub { 1 => 3, 2 => 16, 3 => number_width(live_ms, 2), _ => plen }, t0, if sub == 2 { up_pack_arr20_t1(n.id) } else { ivec4(0, 0, 0, 0) }, r4, col);
+        }
+        return up_empty();
+    }
+}
+
+fn dv_eval_scope(perf_hist: Rows<Vec2>, box_r: Rect, pp: Vec4, th: ThemePalette, now: Float, q: Vec2) -> Vec4 {
+    if !contains(box_r, q) { return clear(); }
+    let y_max = max(0.1, pp.x);
+    let k = max(0.5, pp.z);
+    let has_gpu = pp.w > 0.5;
+    let sz = max(vec2(1.0, 1.0), rect_size(box_r));
+    let u = saturate((q.x - box_r.lo.x) / sz.x);
+    let v = saturate((box_r.hi.y - q.y) / sz.y);
+
+    let gx = abs(fract(u * 8.0 + 0.5) - 0.5) * (sz.x / 8.0);
+    let gy = abs(fract(v * 4.0 + 0.5) - 0.5) * (sz.y / 4.0);
+    var px = vec4(th.border_rgb, max(cover(gx - 0.45), cover(gy - 0.45)) * 0.12);
+
+    let dash = if fract((q.x - box_r.lo.x) / (7.0 * k)) < 0.58 { 1.0 } else { 0.0 };
+    if 8.333 < y_max * 0.92 {
+        px = over(px, vec4(th.accent2.rgb, cover(abs(q.y - mix(box_r.hi.y, box_r.lo.y, 8.333 / y_max)) - 0.55) * dash * 0.42));
+    } else {
+        px = over(px, vec4(th.accent2.rgb, cover(abs(q.y - mix(box_r.hi.y, box_r.lo.y, 0.5)) - 0.55) * dash * 0.34));
+    }
+    if 16.667 < y_max * 0.96 {
+        px = over(px, vec4(th.state_accent.rgb, cover(abs(q.y - mix(box_r.hi.y, box_r.lo.y, 16.667 / y_max)) - 0.55) * dash * 0.46));
+    }
+
+    let n_lim = max(2, min(size(perf_hist), 60));
+    let fx = u * float(n_lim - 1);
+    let i0 = clamp(int(floor(fx)), 0, n_lim - 1);
+    let i1 = clamp(i0 + 1, 0, n_lim - 1);
+    let frac = fx - float(i0);
+    let p0 = at(perf_hist, i0);
+    let p1 = at(perf_hist, i1);
+    let seg_dx = max(1.0, sz.x / float(n_lim - 1));
+
+    if has_gpu {
+        let yc_cur = mix(box_r.hi.y, box_r.lo.y, saturate(mix(p0.y, p1.y, frac) / y_max));
+        let c_slope = (mix(box_r.hi.y, box_r.lo.y, saturate(p1.y / y_max)) - mix(box_r.hi.y, box_r.lo.y, saturate(p0.y / y_max))) / seg_dx;
+        let dc_px = abs(q.y - yc_cur) / sqrt(1.0 + c_slope * c_slope);
+        if q.y >= yc_cur { px = over(px, vec4(th.accent.rgb, mix(0.14, 0.01, saturate((q.y - yc_cur) / max(1.0, box_r.hi.y - yc_cur))))); }
+        px = over(px, vec4(th.accent.rgb, exp(-(dc_px * dc_px) / max(1.0, 10.0 * k * k)) * 0.28));
+        px = over(px, vec4(mix(th.accent.rgb, th.ink.rgb, 0.20), cover(dc_px - 0.90 * k) * 0.88));
+        px = over(px, disc(vec2(box_r.hi.x - 2.5 * k, mix(box_r.hi.y, box_r.lo.y, saturate(at(perf_hist, n_lim - 1).y / y_max))), 1.7 * k, vec4(th.accent.rgb, 0.92), q));
+    }
+
+    let ms_val = mix(p0.x, p1.x, frac);
+    let y_cur = mix(box_r.hi.y, box_r.lo.y, saturate(ms_val / y_max));
+    let slope = (mix(box_r.hi.y, box_r.lo.y, saturate(p1.x / y_max)) - mix(box_r.hi.y, box_r.lo.y, saturate(p0.x / y_max))) / seg_dx;
+    let d_px = abs(q.y - y_cur) / sqrt(1.0 + slope * slope);
+
+    let warn_rgb = vec3(1.0, 0.30, 0.38);
+    let base_rgb = if has_gpu { th.accent2.rgb } else { th.accent.rgb };
+    let beam_rgb = if ms_val <= 8.333 { mix(base_rgb, th.accent.rgb, saturate(ms_val / 8.333) * 0.28) }
+        else if ms_val <= 16.667 { mix(base_rgb, th.state_accent.rgb, saturate((ms_val - 8.333) / 8.334)) }
+        else { mix(th.state_accent.rgb, warn_rgb, saturate((ms_val - 16.667) / 10.0)) };
+
+    if q.y >= y_cur {
+        px = over(px, vec4(beam_rgb, mix(0.26, 0.03, saturate((q.y - y_cur) / max(1.0, box_r.hi.y - y_cur))) * (0.88 + 0.12 * sin(q.y * 1.6))));
+    }
+    px = over(px, vec4(beam_rgb, exp(-(d_px * d_px) / max(1.0, 16.0 * k * k)) * 0.44));
+    px = over(px, vec4(mix(beam_rgb, th.ink.rgb, 0.28), cover(d_px - 1.15 * k) * 0.98));
+
+    let head_p = vec2(box_r.hi.x - 2.5 * k, mix(box_r.hi.y, box_r.lo.y, saturate(at(perf_hist, n_lim - 1).x / y_max)));
+    let pulse = 0.5 + 0.5 * sin(now * 5.0);
+    let hd = length(q - head_p);
+    return over(px, over(vec4(beam_rgb, exp(-(hd * hd) / max(1.0, 22.0 * k * k)) * mix(0.32, 0.62, pulse)), disc(head_p, mix(2.0, 2.7, pulse) * k, vec4(mix(beam_rgb, th.ink.rgb, 0.55), 0.98), q)));
+}
+
+kernel debug_chassis.view@1 {
+    requires { field.read; field.write; input.read; time.read; }
+    input world: Image;
+    input glass_bg: Grid<Vec4 as unorm8>;
+    input font_atlas: Grid<Float as unorm8>;
+    input icon_atlas: Grid<Float as unorm8>;
+    input tile_bins: Grid<UiTileBin>;
+    input prims: Rows<UiPrim>;
+    input perf_hist: Rows<Vec2>;
+    input workspace: Rows<UiWorkspace>;
+    input ui: Rows<DebugChassisState>;
+    output result: Image;
+    compute {
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let k = ui_scale(s);
+        let q = coord() + 0.5;
+        let c = at(ui, 0);
+        let ws = at(workspace, 0);
+        let bg = sample_world_fitted(world, ws.world_viewport, q);
+
+        let tsz = size(tile_bins);
+        let tc = icoord() / 32;
+        let bin = at(tile_bins, ivec2(clamp(tc.x, 0, max(0, int(tsz.x) - 1)), clamp(tc.y, 0, max(0, int(tsz.y) - 1))));
+        let in_apron = !c.drawer_collapsed && near_rect(ws.drawer, q, 48.0 * k);
+        if bin.n <= 0 && !in_apron { return vec4(bg, 1.0); }
+
+        let th = get_theme(c.theme_id);
+        let now = time();
+        let glass = if in_apron { draw_glass_drawer(glass_bg, win, ws.drawer, c.dock_edge, c.split_viewport, th, c.glass_opacity, k, now, pointer(), q) } else { clear() };
+        let base_rgb = onto(bg, glass);
+        if bin.n <= 0 { return vec4(base_rgb, 1.0); }
+
+        var ui_px = clear();
+        loop bin.n {
+            let p = at(prims, ut_get(bin, index()));
+            if ui_pt_in4(p.clip, q) && ui_pt_in4(p.rect, q) {
+                let col = match p.body {
+                    UiPrimBody.Custom { v0, v1, v2, v3, v4, p: pp, iv0, iv1, a0, a1 } => match iv1.x {
+                        6 => dock_eval_probe(world, ui_v2r(p.rect), ui_v2r(v0), pp, th, q),
+                        7 => dv_eval_scope(perf_hist, ui_v2r(p.rect), pp, th, now, q),
+                        _ => dock_eval_custom_chrome(iv1.x, v0, v1, v2, v3, v4, pp, iv0, a0, a1, th, q)
+                    },
+                    _ => dock_eval_prim_common(p, font_atlas, icon_atlas, th, q)
+                };
+                ui_px = over(ui_px, col);
+            }
+        }
+        return vec4(onto(base_rgb, ui_px), 1.0);
+    }
+}

@@ -1,0 +1,500 @@
+// Pluggable Studio Docking Chassis — Lightweight Lookdev `PARAMS` Preset (`params_chassis.ent`):
+// Thin plugin cartridge binding Studio's live Lookdev Parameter Deck (scalar sliders, Shift fine-drag,
+// Bool toggles, 1-click Reset, double-click inline numeric entry, GPU HSV/RGBA Color Wheel & Sliders,
+// `@palette`/`@toolbox`/`Enum` decks, and `P` 11x11 Pixel Probe) onto the shared `dock_chassis.ent`!
+// Subscribes ONLY to 3 world tables (`status`, `params`, `swatches`) — zero Nebula/Debug/Proto overhead!
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "proto.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "color_wheel.ent";
+use "workbench.ent";
+use "dock_chassis.ent";
+
+/// Persistent state of the Lightweight Lookdev `PARAMS` Preset.
+struct ParamsChassisState {
+    dock_edge: Int;
+    drawer_extent: Float;
+    drawer_collapsed: Bool;
+    split_viewport: Bool;
+    hdr_icons_open: Bool;
+    hdr_icon_scroll: Float;
+    theme_id: Int;
+    glass_opacity: Float;
+
+    list_scroll: Float;
+    probe_enabled: Bool;
+    color_open_kind: Int;      // 0=auto single color, 1=open `color_open_idx`, -1=all folded
+    color_open_idx: Int;
+    color_sliders_mode: Bool;
+    color_hsv_owner: Int;
+    color_hsv: Vec3;
+    num_edit_kind: Int;        // 0=none, 1=editing `num_edit_idx`
+    num_edit_idx: Int;
+    num_edit_buf: [Int; 12];
+    num_edit_len: Int;
+    last_click_t: Float;
+    last_click_idx: Int;
+
+    prev_down: Bool;
+    prev_z: Bool;
+    prev_y: Bool;
+    prev_s: Bool;
+    prev_p: Bool;
+    prev_enter: Bool;
+    prev_bs: Bool;
+    prev_esc: Bool;
+    drag_mode: Int;            // 0..4 DockChassis, 5=list sb, 6=scalar slider, 7=color wheel/sliders
+    drag_moved: Bool;
+    drag_index: Int;
+    drag_chan: Int;
+    drag_value: Float;
+    drag_rgba: Vec4;
+    drag_anchor: Vec2;
+    drag_orig: Float;
+    drag_preview_edge: Int;
+    hover_kind: Int;
+    hover_wid: Int;
+    p_hover_kind: Int;         // 0=none, 1=card, 2=reset btn, 3=sb
+    p_hover_idx: Int;
+
+    cmd_seq: Int;
+    cmd_kind: Int;             // 0..6 header, 10=float, 11=int, 12=bool, 13=color(vec3/vec4)
+    cmd_param: Int;
+    cmd_value: Float;
+    cmd_rgba: Vec4;
+
+    capture_ptr: Bool;
+    capture_kbd: Bool;
+    cursor_id: Int;
+}
+
+fn params_to_dock(c: ParamsChassisState) -> DockChassis {
+    return DockChassis {
+        dock_edge: c.dock_edge, drawer_extent: c.drawer_extent, drawer_collapsed: c.drawer_collapsed,
+        split_viewport: c.split_viewport, hdr_icons_open: c.hdr_icons_open, hdr_icon_scroll: c.hdr_icon_scroll,
+        theme_id: c.theme_id, glass_opacity: c.glass_opacity,
+        prev_down: c.prev_down, prev_z: c.prev_z, prev_y: c.prev_y, prev_s: c.prev_s,
+        drag_mode: if c.drag_mode <= 4 { c.drag_mode } else { 0 }, drag_moved: c.drag_moved,
+        drag_anchor: c.drag_anchor, drag_orig: c.drag_orig, drag_preview_edge: c.drag_preview_edge,
+        hover_kind: c.hover_kind, hover_wid: c.hover_wid,
+        cmd_seq: c.cmd_seq, cmd_kind: c.cmd_kind,
+        capture_ptr: c.capture_ptr, capture_kbd: c.capture_kbd, cursor_id: c.cursor_id
+    };
+}
+
+/// Projects `ParamsChassisState` into the minimal `UiState` view needed by `emit_param_card_sub` & `param_card_h`.
+fn params_to_uistate(c: ParamsChassisState) -> UiState {
+    let dm = if c.drag_mode == 6 { 1 } else if c.drag_mode == 7 { 13 } else { 0 };
+    let hk = if c.p_hover_kind == 1 { 52 } else if c.p_hover_kind == 2 { 69 } else { 0 };
+    return UiState {
+        dock_edge: c.dock_edge, drawer_extent: c.drawer_extent, drawer_collapsed: c.drawer_collapsed,
+        split_viewport: c.split_viewport, hdr_icons_open: c.hdr_icons_open, neb_icons_open: false,
+        insp_icons_open: false, hdr_icon_scroll: c.hdr_icon_scroll, neb_icon_scroll: 0.0,
+        theme_id: c.theme_id, glass_opacity: c.glass_opacity,
+        split_ratio: 0.5, split_collapsed: 1, pane_a_tab: 0, pane_b_tab: 0,
+        pane_a_scroll: 0.0, pane_b_scroll: c.list_scroll, inspect_scroll: 0.0,
+        proto_scroll: 0.0, proto_log_scroll: 0.0, proto_split: 0.48, proto_filter: 0, proto_sel_seq: 0,
+        proto_focus: false, proto_buf: [0; 64], proto_len: 0,
+        layout_mode: 0, layout_epoch: 0, nebula_ticks: 0, cam_pos: vec2(0.0, 0.0), cam_zoom: 1.0,
+        snap_enabled: false, thumbs_enabled: false, prev_st_thumbs: false, groups_inited: false,
+        group_folded: [0; 32], focus_group: -1, focus_last_group: -1, focus_fade: 0.0,
+        selected_node: -1, add_menu_open: false, add_scroll: 0.0, add_cat: 0, add_query: [0; 12], add_qlen: 0,
+        wire_src_port: -1, hover_port: -1,
+        pie_open: false, pie_pos: vec2(0.0, 0.0), pie_hover: -1, pie_from_tab: false,
+        rmb_down: false, rmb_start: vec2(0.0, 0.0), rmb_dragged: false, probe_enabled: c.probe_enabled,
+        last_click_t: c.last_click_t, last_frame_t: 0.0, prev_scene_sig: 0, last_click_hk: 0, last_click_hi: c.last_click_idx,
+        num_edit_kind: c.num_edit_kind, num_edit_idx: c.num_edit_idx, num_edit_buf: c.num_edit_buf, num_edit_len: c.num_edit_len,
+        color_open_kind: c.color_open_kind, color_open_idx: c.color_open_idx, color_sliders_mode: c.color_sliders_mode,
+        color_hsv_owner: c.color_hsv_owner, color_hsv: c.color_hsv,
+        sel_op: 0, sel_target: -1, sel_box_lo: vec2(0.0, 0.0), sel_box_hi: vec2(0.0, 0.0),
+        box_lo: vec2(0.0, 0.0), box_hi: vec2(0.0, 0.0), cut_a: vec2(0.0, 0.0), cut_b: vec2(0.0, 0.0),
+        drag_world_delta: vec2(0.0, 0.0),
+        search_open: false, search_query: [0; 16], search_qlen: 0, search_sel: 0,
+        prev_down: c.prev_down, prev_pan_down: false, prev_key_a: false, prev_key_s: c.prev_s,
+        prev_key_z: c.prev_z, prev_key_y: c.prev_y, prev_key_f: false, prev_key_g: false,
+        prev_key_t: false, prev_key_p: c.prev_p, prev_key_tab: false, prev_key_enter: c.prev_enter,
+        prev_key_del: false, prev_key_bs: c.prev_bs, prev_key_esc: c.prev_esc,
+        prev_key_k: false, prev_key_up: false, prev_key_down: false,
+        drag_mode: dm, drag_moved: c.drag_moved, drag_index: c.drag_index, drag_chan: c.drag_chan,
+        drag_value: c.drag_value, drag_rgba: c.drag_rgba, drag_anchor: c.drag_anchor, drag_orig: vec2(c.drag_orig, 0.0),
+        drag_preview_edge: c.drag_preview_edge, hover_kind: hk, hover_index: c.p_hover_idx, hover_wid: c.hover_wid,
+        cmd_seq: c.cmd_seq, cmd_kind: 0, cmd_param: c.cmd_param, cmd_aux: -1, cmd_value: c.cmd_value, cmd_rgba: c.cmd_rgba,
+        capture_ptr: c.capture_ptr, capture_kbd: c.capture_kbd, cursor_id: c.cursor_id
+    };
+}
+
+fn params_sb_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    return Rect { lo: vec2(area.hi.x + 2.0 * k, area.lo.y + 2.0 * k), hi: vec2(area.hi.x + 8.5 * k, max(area.lo.y + 4.0 * k, area.hi.y - 2.0 * k)) };
+}
+
+fn pc_snap_param(p: ParamRow, t: Float) -> Float {
+    let rng = param_ui_range(p);
+    let raw = mix(rng.x, rng.y, saturate(t));
+    if p.kind == 1 { return clamp(round(raw), rng.x, rng.y); }
+    if p.step > 0.0 { return clamp(rng.x + round((raw - rng.x) / p.step) * p.step, rng.x, rng.y); }
+    return clamp(raw, rng.x, rng.y);
+}
+
+fn pc_parse_num12(buf: [Int; 12], len: Int) -> Vec2 {
+    if len <= 0 { return vec2(0.0, 0.0); }
+    let lim = min(len, 12);
+    let res = loop lim with st = vec4(0.0, 0.0, 1.0, 0.0) {
+        let i = index();
+        let ch = buf[clamp(i, 0, 11)];
+        if ch == 45 && i == 0 { vec4(st.x, 1.0, st.z, st.w) }
+        else if ch == 46 && st.z > 0.5 { vec4(st.x, st.y, 0.1, st.w) }
+        else if ch >= 48 && ch <= 57 {
+            let d = float(ch - 48);
+            if st.z > 0.5 { vec4(st.x * 10.0 + d, st.y, st.z, st.w + 1.0) }
+            else { vec4(st.x + d * st.z, st.y, st.z * 0.1, st.w + 1.0) }
+        } else { st }
+    };
+    return if res.w > 0.5 { vec2(1.0, if res.y > 0.5 { -res.x } else { res.x }) } else { vec2(0.0, 0.0) };
+}
+
+fn pc_num_ok(ch: Int, cur_len: Int) -> Bool {
+    return (ch >= 48 && ch <= 57) || ch == 46 || (ch == 45 && cur_len == 0);
+}
+
+kernel params_chassis.workspace@1 {
+    requires { field.read; field.write; input.read; }
+    input ui: Rows<ParamsChassisState>;
+    output result: Rows<UiWorkspace>;
+    compute { return dock_chassis_workspace(max(window(), vec2(320.0, 180.0)), scale(), params_to_dock(at(ui, 0))); }
+}
+
+kernel params_chassis.widgets@1 {
+    requires { field.read; field.write; input.read; }
+    input ui: Rows<ParamsChassisState>;
+    input status: Rows<StatusRow>;
+    output result: Rows<UiWidget>;
+    compute { return dock_chassis_widget_slot(element(), params_to_dock(at(ui, 0)), at(status, 0), max(window(), vec2(320.0, 180.0)), scale()); }
+}
+
+/// Pure-JIT WYSIWYG Scene Parameter Card Table (`domain = 32`, single source for picking + rendering!).
+kernel params_chassis.cards@1 {
+    requires { field.read; field.write; input.read; }
+    input ui: Rows<ParamsChassisState>;
+    input status: Rows<StatusRow>;
+    input params: Rows<ParamRow>;
+    output result: Rows<UiCard>;
+    compute {
+        let slot = element();
+        let c = at(ui, 0);
+        if c.drawer_collapsed { return uc_empty_card(); }
+        let st = at(status, 0);
+        let p_count = max(0, min(st.param_count, min(size(params), 32)));
+        if slot >= p_count { return uc_empty_card(); }
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let k = ui_scale(s);
+        let ws = dock_chassis_workspace(win, s, params_to_dock(c));
+        let area = dock_chassis_plugin_area(ws.body, s);
+        let u = params_to_uistate(c);
+
+        let color_cnt = loop p_count with cc = 0 {
+            let pr = at(params, index());
+            if pr.valid && (pr.kind == 4 || pr.kind == 5) { cc + 1 } else { cc }
+        };
+        let single_c = color_cnt == 1;
+        let gap = 6.0 * k;
+        let acc = loop p_count with a = vec2(0.0, 0.0) {
+            let i = index();
+            let h = param_card_h(at(params, i), i, single_c, u, s) + gap;
+            vec2(if i < slot { a.x + h } else { a.x }, a.y + h)
+        };
+        let tot_h = acc.y + 6.0 * k;
+        let max_s = max(0.0, tot_h - rect_size(area).y);
+        let scr = clamp(c.list_scroll, 0.0, max_s);
+        let p = at(params, slot);
+        let h = param_card_h(p, slot, single_c, u, s);
+        let y0 = area.lo.y + acc.x - scr;
+        let rr = Rect { lo: vec2(area.lo.x, y0), hi: vec2(area.hi.x, y0 + h) };
+        let vis = rr.hi.y >= area.lo.y && rr.lo.y <= area.hi.y;
+        let is_c = p.kind == 4 || p.kind == 5;
+        let is_mod = !is_c && abs(p.value - p.default_value) > 0.0005;
+        let rst_r = param_reset_btn_rect(rr, s, p.kind == 2);
+        return UiCard {
+            valid: true, visible: vis,
+            rect: uc_r2v(rr),
+            aux_rect: if is_mod { uc_r2v(rst_r) } else { vec4(0.0, 0.0, 0.0, 0.0) },
+            clip: uc_r2v(area),
+            pane: 1,
+            action: 1,
+            aux_action: if is_mod { 2 } else { 0 },
+            target_idx: slot,
+            aux_idx: color_cnt,
+            flags: (if is_c { 1 } else { 0 }) + (if single_c { 4 } else { 0 }),
+            total_h: tot_h
+        };
+    }
+}
+
+kernel params_chassis.state_init@1 {
+    requires { field.write; }
+    output result: Rows<ParamsChassisState>;
+    compute {
+        let dc = dock_chassis_init();
+        return ParamsChassisState {
+            dock_edge: dc.dock_edge, drawer_extent: dc.drawer_extent, drawer_collapsed: dc.drawer_collapsed,
+            split_viewport: dc.split_viewport, hdr_icons_open: dc.hdr_icons_open, hdr_icon_scroll: dc.hdr_icon_scroll,
+            theme_id: dc.theme_id, glass_opacity: dc.glass_opacity,
+            list_scroll: 0.0, probe_enabled: false,
+            color_open_kind: 0, color_open_idx: -1, color_sliders_mode: false, color_hsv_owner: -1, color_hsv: vec3(0.0, 0.0, 1.0),
+            num_edit_kind: 0, num_edit_idx: -1, num_edit_buf: [0; 12], num_edit_len: 0,
+            last_click_t: -9.0, last_click_idx: -1,
+            prev_down: false, prev_z: false, prev_y: false, prev_s: false, prev_p: false,
+            prev_enter: false, prev_bs: false, prev_esc: false,
+            drag_mode: 0, drag_moved: false, drag_index: -1, drag_chan: 0,
+            drag_value: 0.0, drag_rgba: vec4(1.0, 1.0, 1.0, 1.0), drag_anchor: vec2(0.0, 0.0), drag_orig: 0.0,
+            drag_preview_edge: -1, hover_kind: 0, hover_wid: -1, p_hover_kind: 0, p_hover_idx: -1,
+            cmd_seq: 0, cmd_kind: 0, cmd_param: -1, cmd_value: 0.0, cmd_rgba: vec4(1.0, 1.0, 1.0, 1.0),
+            capture_ptr: false, capture_kbd: false, cursor_id: 0
+        };
+    }
+}
+
+kernel params_chassis.state_step@1 {
+    requires { field.read; field.write; input.read; time.read; }
+    input previous: Rows<ParamsChassisState>;
+    input widgets: Rows<UiWidget>;
+    input cards: Rows<UiCard>;
+    input status: Rows<StatusRow>;
+    input params: Rows<ParamRow>;
+    input swatches: Rows<SwatchRow>;
+    output result: Rows<ParamsChassisState>;
+    compute {
+        let prev = at(previous, 0);
+        let st = at(status, 0);
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let k = ui_scale(s);
+        let now = time();
+        let q = pointer();
+        let down = pointer_down();
+        let clicked = down && !prev.prev_down;
+        let released = !down && prev.prev_down;
+        let wy = wheel().y;
+        let fine = key(16);
+
+        let ctrl = key(17) || key(91);
+        let k_z = key(90); let k_y = key(89); let k_s = key(83); let k_p = key(80);
+        let k_enter = key(13); let k_bs = key(8); let k_esc = key(27);
+        let typing = prev.num_edit_kind != 0;
+        let press_z = !typing && ctrl && k_z && !prev.prev_z;
+        let press_y = !typing && ctrl && k_y && !prev.prev_y;
+        let press_s = !typing && ctrl && k_s && !prev.prev_s;
+        let press_p = !typing && !ctrl && k_p && !prev.prev_p;
+        let press_enter = k_enter && !prev.prev_enter;
+        let press_bs = k_bs && !prev.prev_bs;
+        let press_esc = k_esc && !prev.prev_esc;
+
+        let dc0 = params_to_dock(prev);
+        let ws = dock_chassis_workspace(win, s, dc0);
+        let dc1 = dock_chassis_step(dc0, widgets, st, win, s, q, down, clicked, released, wy, k_z, k_y, k_s, press_z, press_y, press_s);
+
+        let area = dock_chassis_plugin_area(ws.body, s);
+        let sb_r = params_sb_rect(area, s);
+        let p_count = max(0, min(st.param_count, min(size(params), 32)));
+        let sw_count = max(0, min(st.swatch_count, size(swatches)));
+        let tot_h = if p_count > 0 && at(cards, 0).valid { at(cards, 0).total_h } else { 0.0 };
+        let list_vh = max(16.0 * k, rect_size(area).y);
+        let list_max_s = max(0.0, tot_h - list_vh);
+
+        var phk = 0;
+        var phi = -1;
+        let blocked = prev.drawer_collapsed || prev.drag_mode != 0 || dc1.drag_mode != 0 || dc1.hover_wid >= 0;
+        if !blocked && contains(ws.body, q) {
+            if list_max_s > 1.0 && contains(sb_r, q) { phk = 3; }
+            else if contains(area, q) && p_count > 0 {
+                loop p_count {
+                    let ci = index();
+                    let cc = at(cards, ci);
+                    if cc.valid && cc.visible && ui_pt_in4(cc.rect, q) {
+                        if cc.aux_action == 2 && ui_pt_in4(cc.aux_rect, q) { phk = 2; phi = ci; break; }
+                        phk = 1; phi = ci; break;
+                    }
+                }
+            }
+        }
+
+        let is_dbl = clicked && phk == 1 && phi >= 0 && phi == prev.last_click_idx && (now - prev.last_click_t) < 0.36;
+        let next_click_t = if clicked && phk == 1 { now } else { prev.last_click_t };
+        let next_click_idx = if clicked && phk == 1 { phi } else { prev.last_click_idx };
+
+        let hit_p = if phi >= 0 && phi < p_count { at(params, phi) } else { at(params, 0) };
+        let hit_c = if phi >= 0 && phi < size(cards) { at(cards, phi) } else { uc_empty_card() };
+        let hit_rect = uc_v2r(hit_c.rect);
+        let hit_is_color = phi >= 0 && (hit_p.kind == 4 || hit_p.kind == 5);
+        let hit_single_c = (hit_c.flags / 4) % 2 != 0;
+        let u_prev = params_to_uistate(prev);
+        let hit_c_open = hit_is_color && cw_is_open(u_prev, 1, phi, hit_single_c);
+        let hit_hh = cw_header_h(hit_c_open, s);
+        let click_card = !blocked && clicked && phk == 1 && phi >= 0;
+        let click_rst = !blocked && clicked && phk == 2 && phi >= 0;
+        let click_c_mode = click_card && hit_c_open && contains(cw_mode_btn_rect(hit_rect, s), q);
+        let click_c_hdr = click_card && hit_is_color && !click_c_mode && q.y <= hit_rect.lo.y + hit_hh;
+        let c_zone_hit = if click_card && hit_c_open && !click_c_mode && !click_c_hdr {
+            cw_hit_body_zone(hit_rect, hit_p.kind == 5, prev.color_sliders_mode, s, q)
+        } else { -1 };
+
+        // Color drawer expand/collapse & Wheel/Sliders toggle
+        let next_c_sliders = if click_c_mode { !prev.color_sliders_mode } else { prev.color_sliders_mode };
+        let next_c_open_kind = if click_c_hdr { if hit_c_open { -1 } else { 1 } } else { prev.color_open_kind };
+        let next_c_open_idx = if click_c_hdr { if hit_c_open { -1 } else { phi } } else { prev.color_open_idx };
+
+        // Inline double-click numeric entry on scalar Float/Int cards
+        let dbl_num = !blocked && is_dbl && !hit_is_color && hit_p.kind != 2 && !(hit_p.widget == 1 || hit_p.widget == 2 || hit_p.widget == 4);
+        let ne_cancel = prev.num_edit_kind != 0 && (press_esc || (clicked && !dbl_num));
+        let ne_commit = prev.num_edit_kind != 0 && press_enter && !ne_cancel;
+        let ne_parsed = if ne_commit { pc_parse_num12(prev.num_edit_buf, prev.num_edit_len) } else { vec2(0.0, 0.0) };
+        let ne_valid = ne_commit && ne_parsed.x > 0.5 && prev.num_edit_idx >= 0 && prev.num_edit_idx < p_count;
+        let ne_val = if ne_valid {
+            let np = at(params, prev.num_edit_idx);
+            let nr = param_ui_range(np);
+            let cl = clamp(ne_parsed.y, nr.x, nr.y);
+            if np.kind == 1 { round(cl) } else { cl }
+        } else { 0.0 };
+        var ne_buf = if dbl_num || ne_cancel || ne_commit { [0; 12] } else { prev.num_edit_buf };
+        var ne_len = if dbl_num || ne_cancel || ne_commit { 0 } else { prev.num_edit_len };
+        let ne_active = !dbl_num && prev.num_edit_kind != 0 && !ne_cancel && !ne_commit;
+        if ne_active && press_bs && ne_len > 0 { ne_len -= 1; ne_buf[ne_len] = 0; }
+        if ne_active {
+            let t0 = typed(0); let t1 = typed(1); let t2 = typed(2);
+            if pc_num_ok(t0, ne_len) && ne_len < 12 { ne_buf[ne_len] = t0; ne_len += 1; }
+            if pc_num_ok(t1, ne_len) && ne_len < 12 { ne_buf[ne_len] = t1; ne_len += 1; }
+            if pc_num_ok(t2, ne_len) && ne_len < 12 { ne_buf[ne_len] = t2; ne_len += 1; }
+        }
+        let next_ne_kind = if dbl_num { 1 } else if ne_active { prev.num_edit_kind } else { 0 };
+        let next_ne_idx = if dbl_num { phi } else if ne_active { prev.num_edit_idx } else { -1 };
+
+        // Click Bool / Deck / Start Scalar Slider or Color Drag / Scrollbar Drag
+        let is_deck = click_card && !hit_is_color && (hit_p.widget == 1 || hit_p.widget == 2 || hit_p.widget == 4);
+        let deck_cnt = if is_deck {
+            if hit_p.widget == 1 { count_swatches_for_param(swatches, sw_count, 0, phi) }
+            else if hit_p.widget == 2 { count_swatches_for_param(swatches, sw_count, 1, phi) }
+            else { clamp(int(round(param_ui_range(hit_p).y - param_ui_range(hit_p).x)) + 1, 2, 8) }
+        } else { 0 };
+        let click_deck = is_deck && deck_cnt > 0 && contains(param_deck_rect(hit_rect, s), q);
+        let click_bool = click_card && !hit_is_color && hit_p.kind == 2;
+        let start_scalar = click_card && !hit_is_color && !click_bool && !click_deck && !dbl_num;
+        let start_color = click_card && c_zone_hit >= 0;
+        let start_sb = !blocked && clicked && phk == 3;
+
+        let next_drag = if !down { 0 }
+            else if dc1.drag_mode != 0 { dc1.drag_mode }
+            else if start_sb || prev.drag_mode == 5 { 5 }
+            else if start_scalar || prev.drag_mode == 6 { 6 }
+            else if start_color || prev.drag_mode == 7 { 7 }
+            else { 0 };
+        let next_drag_idx = if start_scalar || start_color { phi } else if next_drag == 6 || next_drag == 7 { prev.drag_index } else { -1 };
+        let next_drag_chan = if start_color { c_zone_hit } else if next_drag == 7 { prev.drag_chan } else { 0 };
+
+        // Evaluate continuous scalar slider drag (with Shift 8x fine precision!)
+        let dr_p = if next_drag_idx >= 0 && next_drag_idx < p_count { at(params, next_drag_idx) } else { at(params, 0) };
+        let dr_card = if next_drag_idx >= 0 && next_drag_idx < size(cards) { uc_v2r(at(cards, next_drag_idx).rect) } else { area };
+        let s_tr = param_slider_rect(dr_card, s);
+        let raw_t = saturate((q.x - s_tr.lo.x) / max(1.0, s_tr.hi.x - s_tr.lo.x));
+        let cur_rng = param_ui_range(dr_p);
+        let prev_t = saturate((prev.drag_value - cur_rng.x) / max(0.0001, cur_rng.y - cur_rng.x));
+        let eval_t = if !start_scalar && fine { mix(prev_t, raw_t, 0.16) } else { raw_t };
+        let next_drag_val = if next_drag == 6 { pc_snap_param(dr_p, eval_t) } else { prev.drag_value };
+
+        // Evaluate continuous Color Wheel / RGBA Sliders drag with Hue/Sat lock
+        let base_rgba = if start_color { vec4(dr_p.x, dr_p.y, dr_p.z, if dr_p.kind == 5 { dr_p.w } else { 1.0 }) } else { prev.drag_rgba };
+        let c_owner = 10000 + next_drag_idx;
+        let base_hsv = if start_color { cw_resolve_hsv(base_rgba.rgb, c_owner, u_prev) } else { prev.color_hsv };
+        let next_hsv = if next_drag == 7 { cw_eval_drag_hsv(dr_card, next_drag_chan, base_hsv, base_rgba, fine, s, q) } else { prev.color_hsv };
+        let next_hsv_owner = if next_drag == 7 { c_owner } else { prev.color_hsv_owner };
+        let next_drag_rgba = if next_drag == 7 { cw_eval_drag_rgba(dr_card, next_drag_chan, next_hsv, base_rgba, dr_p.kind == 5, fine, s, q) } else { prev.drag_rgba };
+
+        // Scrollbar drag & wheel
+        let d_sb = if next_drag == 5 { ui_scrollbar_drag_v(sb_r, prev.list_scroll, prev.drag_orig, prev.drag_anchor.y, list_max_s, list_vh, s, start_sb, q) } else { prev.list_scroll };
+        let next_orig = if start_sb { d_sb } else { dc1.drag_orig };
+        let next_scroll = if next_drag == 5 { d_sb }
+            else if !blocked && contains(ws.body, q) { clamp(prev.list_scroll - wy * 30.0 * k, 0.0, list_max_s) }
+            else { clamp(prev.list_scroll, 0.0, list_max_s) };
+
+        // Protocol command synthesis (`10=float, 11=int, 12=bool, 13=color`)
+        let deck_val = if click_deck {
+            let slot_hit = deck_hit_slot(param_deck_rect(hit_rect, s), deck_cnt, q);
+            if hit_p.widget == 4 { param_ui_range(hit_p).x + float(slot_hit) } else { float(slot_hit) }
+        } else { 0.0 };
+        let p_cmd_kind = if click_rst { if hit_p.kind == 2 { 12 } else if hit_p.kind == 1 { 11 } else { 10 } }
+            else if ne_valid { if at(params, prev.num_edit_idx).kind == 1 { 11 } else { 10 } }
+            else if click_bool { 12 }
+            else if click_deck { if hit_p.kind == 1 { 11 } else { 10 } }
+            else if next_drag == 6 { if dr_p.kind == 1 { 11 } else { 10 } }
+            else if next_drag == 7 { 13 }
+            else { 0 };
+        let p_cmd_idx = if click_rst || click_bool || click_deck { phi }
+            else if ne_valid { prev.num_edit_idx }
+            else if next_drag == 6 || next_drag == 7 { next_drag_idx }
+            else { -1 };
+        let p_cmd_val = if click_rst { hit_p.default_value }
+            else if ne_valid { ne_val }
+            else if click_bool { if hit_p.value > 0.5 { 0.0 } else { 1.0 } }
+            else if click_deck { deck_val }
+            else if next_drag == 6 { next_drag_val }
+            else { 0.0 };
+
+        let cmd_kind = if dc1.cmd_kind != 0 { dc1.cmd_kind } else { p_cmd_kind };
+        let next_probe = if press_p { !prev.probe_enabled } else { prev.probe_enabled };
+        let p_cur = if next_drag >= 5 { 3 } else if phk != 0 { 1 } else { 0 };
+        let dc2 = dock_chassis_finalize(
+            DockChassis { ..dc1, cmd_kind: cmd_kind, drag_orig: next_orig },
+            widgets, win, s, q, next_drag >= 5, next_ne_kind != 0, p_cur, next_probe, cmd_kind != 0
+        );
+
+        return ParamsChassisState {
+            dock_edge: dc2.dock_edge, drawer_extent: dc2.drawer_extent, drawer_collapsed: dc2.drawer_collapsed,
+            split_viewport: dc2.split_viewport, hdr_icons_open: dc2.hdr_icons_open, hdr_icon_scroll: dc2.hdr_icon_scroll,
+            theme_id: dc2.theme_id, glass_opacity: dc2.glass_opacity,
+            list_scroll: next_scroll, probe_enabled: next_probe,
+            color_open_kind: next_c_open_kind, color_open_idx: next_c_open_idx, color_sliders_mode: next_c_sliders,
+            color_hsv_owner: next_hsv_owner, color_hsv: next_hsv,
+            num_edit_kind: next_ne_kind, num_edit_idx: next_ne_idx, num_edit_buf: ne_buf, num_edit_len: ne_len,
+            last_click_t: next_click_t, last_click_idx: next_click_idx,
+            prev_down: dc2.prev_down, prev_z: dc2.prev_z, prev_y: dc2.prev_y, prev_s: dc2.prev_s, prev_p: k_p,
+            prev_enter: k_enter, prev_bs: k_bs, prev_esc: k_esc,
+            drag_mode: next_drag, drag_moved: dc2.drag_moved, drag_index: next_drag_idx, drag_chan: next_drag_chan,
+            drag_value: next_drag_val, drag_rgba: next_drag_rgba, drag_anchor: dc2.drag_anchor, drag_orig: dc2.drag_orig,
+            drag_preview_edge: dc2.drag_preview_edge, hover_kind: dc2.hover_kind, hover_wid: dc2.hover_wid,
+            p_hover_kind: phk, p_hover_idx: phi,
+            cmd_seq: dc2.cmd_seq, cmd_kind: dc2.cmd_kind, cmd_param: p_cmd_idx, cmd_value: p_cmd_val, cmd_rgba: next_drag_rgba,
+            capture_ptr: dc2.capture_ptr, capture_kbd: dc2.capture_kbd, cursor_id: dc2.cursor_id
+        };
+    }
+}
+
+kernel params_chassis.cmd@1 {
+    requires { field.read; field.write; }
+    input ui: Rows<ParamsChassisState>;
+    input params: Rows<ParamRow>;
+    output result: Rows<ProtoCmd>;
+    compute {
+        let c = at(ui, 0);
+        if c.cmd_kind >= 1 && c.cmd_kind <= 6 { return dock_chassis_header_cmd(params_to_dock(c)); }
+        if c.cmd_param < 0 || c.cmd_param >= size(params) { return proto_cmd_empty(); }
+        let p = at(params, c.cmd_param);
+        if !p.valid { return proto_cmd_empty(); }
+        if c.cmd_kind == 10 { return proto_cmd_param_scalar(c.cmd_seq, p.name, false, c.cmd_value); }
+        if c.cmd_kind == 11 { return proto_cmd_param_scalar(c.cmd_seq, p.name, true, c.cmd_value); }
+        if c.cmd_kind == 12 { return proto_cmd_param_bool(c.cmd_seq, p.name, c.cmd_value > 0.5); }
+        if c.cmd_kind == 13 { return proto_cmd_param_vec(c.cmd_seq, p.name, if p.kind == 5 { 5 } else { 4 }, c.cmd_rgba); }
+        return proto_cmd_empty();
+    }
+}
+
+kernel params_chassis.route@1 {
+    requires { field.read; field.write; input.read; }
+    input ui: Rows<ParamsChassisState>;
+    input workspace: Rows<UiWorkspace>;
+    output result: Rows<Float>;
+    compute { return dock_chassis_route_slot(params_to_dock(at(ui, 0)), at(workspace, 0), element()); }
+}

@@ -71,7 +71,7 @@ kernel studio.emit_pane_b@1 {
     compute {
         let slot = base + element();
         let u = at(ui, 0);
-        if u.drawer_collapsed || u.split_collapsed == 2 {
+        if u.drawer_collapsed || u.split_collapsed == 2 || u.split_collapsed == 3 {
             return up_empty();
         }
         let ws = at(workspace, 0);

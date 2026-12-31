@@ -1,0 +1,161 @@
+// Pluggable Studio Docking Chassis Renderer — Lightweight Lookdev `PARAMS` Preset (`params_view.ent`):
+// Delegates shared blur, chrome, Pixel Probe, common tile primitives to `dock_chassis.ent`,
+// card emission to `emit_cards.ent`, and Color Wheel/Sliders/Deck evaluation to `card_eval.ent`!
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "proto.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+use "icon_atlas.ent";
+use "glass.ent";
+use "emit_cards.ent";
+use "card_eval.ent";
+use "dock_chassis.ent";
+use "params_chassis.ent";
+
+kernel params_chassis.blur_h@1 {
+    requires { field.read; field.write; input.read; }
+    input world: Image;
+    input workspace: Rows<UiWorkspace>;
+    input ui: Rows<ParamsChassisState>;
+    output result: Grid<Vec4 as unorm8>;
+    compute { return dock_blur_h_px(world, at(workspace, 0), at(ui, 0).drawer_collapsed, max(window(), vec2(320.0, 180.0)), scale(), coord()); }
+}
+
+kernel params_chassis.blur_v@1 {
+    requires { field.read; field.write; input.read; }
+    input blur_h: Grid<Vec4 as unorm8>;
+    input workspace: Rows<UiWorkspace>;
+    input ui: Rows<ParamsChassisState>;
+    output result: Grid<Vec4 as unorm8>;
+    compute { return dock_blur_v_px(blur_h, at(workspace, 0), at(ui, 0).drawer_collapsed, max(window(), vec2(320.0, 180.0)), scale(), coord()); }
+}
+
+kernel params_chassis.emit_chrome@1 {
+    requires { field.read; field.write; input.read; }
+    input ui: Rows<ParamsChassisState>;
+    input workspace: Rows<UiWorkspace>;
+    input status: Rows<StatusRow>;
+    input widgets: Rows<UiWidget>;
+    output result: Rows<UiPrim>;
+    compute {
+        let id = element();
+        let c = at(ui, 0);
+        let ws = at(workspace, 0);
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let ptr = pointer();
+        if id >= 22 && id <= 27 { return dock_chassis_probe_slot(id, c.probe_enabled, c.capture_ptr, ws, win, s, get_theme(c.theme_id), ptr); }
+        return dock_chassis_chrome_slot(id, params_to_dock(c), ws, at(status, 0), widgets, win, s, ptr, true);
+    }
+}
+
+/// Pure-JIT Scene Parameter Cards Emitter (`domain = 64`, `base = 0 / 64 / 128` -> up to 23 cards + scrollbar!).
+kernel params_chassis.emit_panel@1 {
+    requires { field.read; field.write; input.read; }
+    input ui: Rows<ParamsChassisState>;
+    input workspace: Rows<UiWorkspace>;
+    input status: Rows<StatusRow>;
+    input params: Rows<ParamRow>;
+    input swatches: Rows<SwatchRow>;
+    input cards: Rows<UiCard>;
+    param base: Int = 0;
+    output result: Rows<UiPrim>;
+    compute {
+        let slot = base + element();
+        let c = at(ui, 0);
+        if c.drawer_collapsed { return up_empty(); }
+        let ws = at(workspace, 0);
+        let s = scale();
+        let k = ui_scale(s);
+        let st = at(status, 0);
+        let th = get_theme(c.theme_id);
+        let area = dock_chassis_plugin_area(ws.body, s);
+        let area4 = ui_r2v(area);
+        let p_count = max(0, min(st.param_count, min(size(params), 32)));
+
+        if slot == 191 {
+            let tot_h = if p_count > 0 && at(cards, 0).valid { at(cards, 0).total_h } else { 0.0 };
+            let list_vh = max(16.0 * k, rect_size(area).y);
+            let max_s = max(0.0, tot_h - list_vh);
+            if max_s <= 1.0 || !(contains(ws.body, pointer()) || c.drag_mode == 5) { return up_empty(); }
+            return up_scrollbar(params_sb_rect(area, s), clamp(c.list_scroll, 0.0, max_s), max_s, list_vh, false, c.p_hover_kind == 3, c.drag_mode == 5, s, ui_r2v(ws.body));
+        }
+        if p_count == 0 {
+            if slot == 0 {
+                return up_text_packed(vec2(area.lo.x + 8.0 * k, area.lo.y + 10.0 * k), 13.6 * k, 8, ivec4(up_pack4(78, 79, 32, 80), up_pack4(65, 82, 65, 77), 0, 0), ivec4(0, 0, 0, 0), area4, th.dim);
+            }
+            return up_empty();
+        }
+        let ci = slot / 8;
+        let sub = slot % 8;
+        if ci >= 23 || ci >= size(cards) { return up_empty(); }
+        let pc = at(cards, ci);
+        if !pc.valid || !pc.visible { return up_empty(); }
+        let idx = pc.target_idx;
+        if idx < 0 || idx >= p_count { return up_empty(); }
+        let p = at(params, idx);
+        if !p.valid { return up_empty(); }
+        let is_c = (pc.flags % 2) != 0;
+        let single_c = (pc.flags / 4) % 2 != 0;
+        let sw_count = max(0, min(st.swatch_count, size(swatches)));
+        return emit_param_card_sub(false, sub, p, idx, is_c, single_c, uc_v2r(pc.rect), area4, swatches, sw_count, params_to_uistate(c), th, s);
+    }
+}
+
+kernel params_chassis.view@1 {
+    requires { field.read; field.write; input.read; time.read; }
+    input world: Image;
+    input glass_bg: Grid<Vec4 as unorm8>;
+    input font_atlas: Grid<Float as unorm8>;
+    input icon_atlas: Grid<Float as unorm8>;
+    input tile_bins: Grid<UiTileBin>;
+    input prims: Rows<UiPrim>;
+    input swatches: Rows<SwatchRow>;
+    input workspace: Rows<UiWorkspace>;
+    input ui: Rows<ParamsChassisState>;
+    output result: Image;
+    compute {
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let k = ui_scale(s);
+        let q = coord() + 0.5;
+        let c = at(ui, 0);
+        let ws = at(workspace, 0);
+        let bg = sample_world_fitted(world, ws.world_viewport, q);
+
+        let tsz = size(tile_bins);
+        let tc = icoord() / 32;
+        let bin = at(tile_bins, ivec2(clamp(tc.x, 0, max(0, int(tsz.x) - 1)), clamp(tc.y, 0, max(0, int(tsz.y) - 1))));
+        let in_apron = !c.drawer_collapsed && near_rect(ws.drawer, q, 48.0 * k);
+        if bin.n <= 0 && !in_apron { return vec4(bg, 1.0); }
+
+        let th = get_theme(c.theme_id);
+        let glass = if in_apron { draw_glass_drawer(glass_bg, win, ws.drawer, c.dock_edge, c.split_viewport, th, c.glass_opacity, k, time(), pointer(), q) } else { clear() };
+        let base_rgb = onto(bg, glass);
+        if bin.n <= 0 { return vec4(base_rgb, 1.0); }
+
+        var ui_px = clear();
+        loop bin.n {
+            let p = at(prims, ut_get(bin, index()));
+            if ui_pt_in4(p.clip, q) && ui_pt_in4(p.rect, q) {
+                let col = match p.body {
+                    UiPrimBody.ColorSwatch { rgba, bd, p: pp, is_rgba } => eval_color_swatch(ui_v2r(p.rect), rgba, bd, pp.x, is_rgba, q),
+                    UiPrimBody.ColorWheel { card, rgba, hsv_s, p: pp, flags, zone } => eval_color_wheel(ui_v2r(card), rgba, hsv_s, pp, flags, zone, th, q),
+                    UiPrimBody.ColorSliders { card, rgba, hsv_s, p: pp, flags, zone } => eval_color_sliders(font_atlas, ui_v2r(card), rgba, hsv_s, pp, flags, zone, th, q),
+                    UiPrimBody.Custom { v0, v1, v2, v3, v4, p: pp, iv0, iv1, a0, a1 } => match iv1.x {
+                        4 => eval_deck(font_atlas, icon_atlas, swatches, ui_v2r(p.rect), pp, a0, a1, th, q),
+                        6 => dock_eval_probe(world, ui_v2r(p.rect), ui_v2r(v0), pp, th, q),
+                        _ => dock_eval_custom_chrome(iv1.x, v0, v1, v2, v3, v4, pp, iv0, a0, a1, th, q)
+                    },
+                    _ => dock_eval_prim_common(p, font_atlas, icon_atlas, th, q)
+                };
+                ui_px = over(ui_px, col);
+            }
+        }
+        return vec4(onto(base_rgb, ui_px), 1.0);
+    }
+}

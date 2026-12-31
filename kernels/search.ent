@@ -159,9 +159,9 @@ kernel studio.search_match@1 {
         let qlen = u.search_qlen;
         let p_lim = min(max(0, min(st.param_count, size(params))), 64);
         let n_lim = min(max(0, min(st.node_count, size(nodes))), 256);
-        // When query is empty, show curated mix: up to 3 params + up to 4 nodes + actions!
+        // When query is empty, show curated mix: up to 3 params + 4 nodes (or 6 nodes in single-pane Nebula) + actions!
         let p_cap = if qlen == 0 { min(p_lim, 3) } else { p_lim };
-        let n_cap = if qlen == 0 { min(n_lim, 4) } else { n_lim };
+        let n_cap = if qlen == 0 { min(n_lim, if u.split_collapsed == 3 { 6 } else { 4 }) } else { n_lim };
 
         let want = if slot < 10 { slot } else { 999999 };
 
@@ -187,10 +187,11 @@ kernel studio.search_match@1 {
             }
         } else { r1 };
 
-        // 3. Scan 10 Studio Quick Actions (`kind = 2`)
+        // 3. Scan 10 Studio Quick Actions (`kind = 2`; skip DEBUG/PROTO tab actions in single-pane Nebula mode)
         let r3 = loop 10 with acc = r2 {
             let ai = index();
-            if srch_match_action(ai, q, qlen) {
+            let allowed = !(u.split_collapsed == 3 && (ai == 0 || ai == 2));
+            if allowed && srch_match_action(ai, q, qlen) {
                 if acc.x == want && acc.y < 0 { ivec3(acc.x + 1, 2, ai) } else { ivec3(acc.x + 1, acc.y, acc.z) }
             } else { acc }
         };
@@ -330,6 +331,15 @@ fn emit_search_slot(
     if slot == 11 {
         if u.search_qlen > 0 {
             return up_text_packed(vec2(tx_q, ty_q), ch_q, min(16, u.search_qlen), up_pack_arr16(u.search_query), ivec4(0, 0, 0, 0), inp4, th.ink);
+        }
+        if u.split_collapsed == 3 {
+            // Placeholder: `SEARCH NODES ACTIONS`
+            return up_text_packed(
+                vec2(tx_q, ty_q), ch_q, 20,
+                ivec4(up_pack4(83, 69, 65, 82), up_pack4(67, 72, 32, 78), up_pack4(79, 68, 69, 83), up_pack4(32, 65, 67, 84)),
+                ivec4(up_pack4(73, 79, 78, 83), 0, 0, 0),
+                inp4, vec4(th.dim.rgb, 0.66)
+            );
         }
         // Placeholder: `SEARCH NODES PARAMS`
         return up_text_packed(

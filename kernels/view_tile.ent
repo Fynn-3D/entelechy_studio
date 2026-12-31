@@ -16,6 +16,7 @@ use "type_preview.ent";
 use "glass.ent";
 use "color_wheel.ent";
 use "workbench.ent";
+use "card_eval.ent";
 use "pie_menu.ent";
 use "studio_prims.ent";
 
@@ -220,130 +221,6 @@ fn eval_text_wrap(
         vec4(c0.rgb, 0.98)
     };
     return over(scan_bg, faded(col_px, cov));
-}
-
-fn eval_color_swatch(sw: Rect, rgba: Vec4, bd: Vec4, k: Float, is_rgba: Int, q: Vec2) -> Vec4 {
-    let rgb = saturate(rgba.rgb);
-    let mid_x = rect_middle(sw).x;
-    let frgb = if is_rgba == 0 || q.x < mid_x { rgb } else { let ck = cw_checker_luma(q, k); mix(vec3(ck, ck, ck), rgb, saturate(rgba.w)) };
-    let seam = if is_rgba != 0 && abs(q.x - mid_x) < 0.55 { vec4(0.0, 0.0, 0.0, 0.45) } else { clear() };
-    return over(over(vec4(frgb, 1.0), seam), outline(sw, 0.0, 1.0, bd, q));
-}
-
-fn eval_color_wheel(card: Rect, rgba: Vec4, hsv_s: Vec4, pp: Vec4, flags: Int, azone: Int, th: ThemePalette, q: Vec2) -> Vec4 {
-    let k = pp.x;
-    let hh = pp.y;
-    let s = hsv_s.w;
-    let is_rgba = (flags % 2) != 0;
-    let active = (flags / 2) != 0;
-    let rgb = saturate(rgba.rgb);
-    let alpha = if is_rgba { saturate(rgba.w) } else { 1.0 };
-    let hsv = hsv_s.xyz;
-    let sep = if abs(q.y - (card.lo.y + hh)) < 0.55 && q.x >= card.lo.x + 6.0 * k && q.x <= card.hi.x - 6.0 * k {
-        vec4(th.border_rgb, 0.24)
-    } else { clear() };
-    let c = cw_wheel_center(card, s);
-    let rad = cw_wheel_radii(card, s);
-    let sv = cw_sv_rect(card, s);
-    let d = q - c;
-    let dist = length(d);
-    let ring_px = if dist >= rad.x - 2.5 * k && dist <= rad.y + 2.5 * k {
-        let h_px = fract(atan2(d.y, d.x) / 6.28318530718 + 1.0);
-        let cov = cover(dist - rad.y) * cover(rad.x - dist);
-        let er = max(cover(abs(dist - rad.y) - 0.55), cover(abs(dist - rad.x) - 0.55));
-        over(vec4(cw_hsv_to_rgb(vec3(h_px, 1.0, 1.0)), cov), vec4(th.border_rgb, 0.36 * er))
-    } else { clear() };
-    let h_ang = hsv.x * 6.28318530718;
-    let h_ret = cw_draw_reticle(c + vec2(cos(h_ang), sin(h_ang)) * (0.5 * (rad.x + rad.y)), if active && azone == 0 { 5.4 * k } else { 4.3 * k }, cw_hsv_to_rgb(vec3(hsv.x, 1.0, 1.0)), true, k, q);
-    let sv_px = if contains(sv, q) {
-        let sz = max(vec2(1.0, 1.0), rect_size(sv));
-        let sq = cw_hsv_to_rgb(vec3(hsv.x, saturate((q.x - sv.lo.x) / sz.x), saturate(1.0 - (q.y - sv.lo.y) / sz.y)));
-        over(vec4(sq, 1.0), outline(sv, 0.0, 1.0, vec4(th.border_rgb, 0.58), q))
-    } else { clear() };
-    let sv_ret = cw_draw_reticle(vec2(mix(sv.lo.x, sv.hi.x, saturate(hsv.y)), mix(sv.hi.y, sv.lo.y, saturate(hsv.z))), if active && azone == 1 { 5.4 * k } else { 4.2 * k }, rgb, true, k, q);
-    let a_px = if is_rgba {
-        let ar = cw_alpha_rect(card, s);
-        if q.y < ar.lo.y - 6.0 * k || q.y > ar.hi.y + 6.0 * k { clear() } else {
-            let bar = if contains(ar, q) {
-                let t = saturate((q.x - ar.lo.x) / max(1.0, ar.hi.x - ar.lo.x));
-                let ck = cw_checker_luma(q, k);
-                over(vec4(mix(vec3(ck, ck, ck), rgb, t), 1.0), outline(ar, 0.0, 1.0, vec4(th.border_rgb, 0.52), q))
-            } else { clear() };
-            let ax = clamp(mix(ar.lo.x, ar.hi.x, alpha), ar.lo.x + 2.0 * k, ar.hi.x - 2.0 * k);
-            over(bar, cw_draw_reticle(vec2(ax, rect_middle(ar).y), if active && azone == 2 { 5.0 * k } else { 3.9 * k }, rgb, false, k, q))
-        }
-    } else { clear() };
-    return over(over(sep, over(over(ring_px, sv_px), over(h_ret, sv_ret))), a_px);
-}
-
-fn eval_color_sliders(atlas: Grid<Float as unorm8>, card: Rect, rgba: Vec4, hsv_s: Vec4, pp: Vec4, flags: Int, azone: Int, th: ThemePalette, q: Vec2) -> Vec4 {
-    let k = pp.x;
-    let hh = pp.y;
-    let s = hsv_s.w;
-    let is_rgba = (flags % 2) != 0;
-    let active = (flags / 2) != 0;
-    let rgb = saturate(rgba.rgb);
-    let alpha = if is_rgba { saturate(rgba.w) } else { 1.0 };
-    let sep = if abs(q.y - (card.lo.y + hh)) < 0.55 && q.x >= card.lo.x + 6.0 * k && q.x <= card.hi.x - 6.0 * k {
-        vec4(th.border_rgb, 0.24)
-    } else { clear() };
-    let count_c = if is_rgba { 4 } else { 3 };
-    let ci = clamp(int(floor((q.y - (card.lo.y + 29.0 * k)) / (17.0 * k))), 0, 3);
-    if ci >= count_c { return sep; }
-    let tr = cw_slider_rect(card, ci, s);
-    if q.y < tr.lo.y - 5.0 * k || q.y > tr.hi.y + 5.0 * k { return sep; }
-    let cv = if ci == 0 { rgb.x } else if ci == 1 { rgb.y } else if ci == 2 { rgb.z } else { alpha };
-    let bar_px = if contains(tr, q) {
-        let t = saturate((q.x - tr.lo.x) / max(1.0, tr.hi.x - tr.lo.x));
-        let grgb = if ci == 0 { vec3(t, rgb.y, rgb.z) }
-            else if ci == 1 { vec3(rgb.x, t, rgb.z) }
-            else if ci == 2 { vec3(rgb.x, rgb.y, t) }
-            else { let ck = cw_checker_luma(q, k); mix(vec3(ck, ck, ck), rgb, t) };
-        over(vec4(grgb, 1.0), outline(tr, 0.0, 1.0, vec4(th.border_rgb, 0.48), q))
-    } else { clear() };
-    let kx = clamp(mix(tr.lo.x, tr.hi.x, saturate(cv)), tr.lo.x + 2.0 * k, tr.hi.x - 2.0 * k);
-    let knob = cw_draw_reticle(vec2(kx, rect_middle(tr).y), if active && azone == (10 + ci) { 4.8 * k } else { 3.6 * k }, rgb, false, k, q);
-    let ch = 11.6 * k;
-    let cc = if ci == 0 { 82 } else if ci == 1 { 71 } else if ci == 2 { 66 } else { 65 };
-    let ctint = if ci == 0 { vec4(1.0, 0.42, 0.46, 1.0) } else if ci == 1 { vec4(0.36, 0.94, 0.58, 1.0) } else if ci == 2 { vec4(0.42, 0.72, 1.0, 1.0) } else { th.ink };
-    let luv = vec2((q.x - (card.lo.x + 7.5 * k)) / ttf_advance(ch), (q.y - (rect_middle(tr).y - ch * 0.5)) / ch);
-    let lcov = ttf_glyph_uv(atlas, cc, luv, ch);
-    let lbl = if lcov > 0.002 { faded(ctint, lcov) } else { clear() };
-    return over(over(sep, over(lbl, bar_px)), knob);
-}
-
-fn eval_deck(atlas: Grid<Float as unorm8>, icon_atlas: Grid<Float as unorm8>, swatches: Rows<SwatchRow>, deck: Rect, pp: Vec4, param_idx: Int, widget: Int, th: ThemePalette, q: Vec2) -> Vec4 {
-    let cnt = int(round(pp.x));
-    let dval = pp.y;
-    let pmin = pp.z;
-    let s = pp.w;
-    let k = ui_scale(s);
-    let slot = deck_hit_slot(deck, cnt, q);
-    let cell = deck_cell_rect(deck, cnt, slot, s);
-    if widget == 1 {
-        let sw_idx = find_swatch_row(swatches, size(swatches), 0, param_idx, slot);
-        let col = if sw_idx >= 0 { let sw = at(swatches, sw_idx); vec4(sw.r, sw.g, sw.b, 1.0) } else { vec4(0.35, 0.35, 0.42, 1.0) };
-        let is_cur = int(round(dval)) == slot;
-        return over(fill(cell, 3.5 * k, col, q), outline(cell, 3.5 * k, if is_cur { 1.8 * k } else { 0.8 }, if is_cur { th.ink } else { vec4(0.0, 0.0, 0.0, 0.35) }, q));
-    }
-    if widget == 2 {
-        let sw_idx = find_swatch_row(swatches, size(swatches), 1, param_idx, slot);
-        let icon_k = if sw_idx >= 0 { at(swatches, sw_idx).icon } else { slot + 1 };
-        let is_cur = int(round(dval)) == slot;
-        let bg = fill(cell, 4.0 * k, if is_cur { vec4(th.accent.rgb, 0.28) } else { vec4(th.track_rgb, 0.82) }, q);
-        let bd = outline(cell, 4.0 * k, 1.0, if is_cur { th.accent } else { vec4(th.border_rgb, 0.22) }, q);
-        return over(over(bg, bd), draw_tool_glyph_atlas(icon_atlas, rect_middle(cell), icon_k, if is_cur { th.ink } else { th.dim }, k, q));
-    }
-    let is_cur = int(round(dval - pmin)) == slot;
-    let bg = fill(cell, 4.0 * k, if is_cur { th.accent } else { vec4(th.track_rgb, 0.86) }, q);
-    let bd = outline(cell, 4.0 * k, 1.0, if is_cur { th.accent } else { vec4(th.border_rgb, 0.22) }, q);
-    let ch = 12.0 * k;
-    let nv = int(round(pmin)) + slot;
-    let code = 48 + clamp(abs(nv) % 10, 0, 9);
-    let org = vec2(rect_middle(cell).x - ttf_advance(ch) * 0.5, rect_middle(cell).y - ch * 0.5);
-    let uv = vec2((q.x - org.x) / ttf_advance(ch), (q.y - org.y) / ch);
-    let cov = ttf_glyph_uv(atlas, code, uv, ch);
-    return over(over(bg, bd), if cov > 0.002 { faded(if is_cur { th.on_accent } else { th.dim }, cov) } else { clear() });
 }
 
 fn eval_pie(pp: Vec4, hov: Int, act_mask: Int, u: UiState, th: ThemePalette, q: Vec2) -> Vec4 {

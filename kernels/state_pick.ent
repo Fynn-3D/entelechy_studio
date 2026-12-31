@@ -344,7 +344,7 @@ fn hit_test_studio(
         return ivec3(46, -1, -1);
     }
 
-    if prev.split_collapsed != 2 && contains(ws.pane_b, q) {
+    if prev.split_collapsed != 2 && prev.split_collapsed != 3 && contains(ws.pane_b, q) {
         if prev.pane_b_tab == 0 {
             let c_pm = uc_hit_slice(cards, 0, 32, q);
             if c_pm.x > 0 { return ivec3(c_pm.x, c_pm.y, -1); }

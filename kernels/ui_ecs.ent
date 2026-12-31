@@ -36,7 +36,7 @@ kernel studio.ui_emit@1 {
         let u = UiState {
             ..raw_u,
             drawer_extent: if auto_galaxy && raw_u.drawer_extent < 1.0 { floor(win.x) } else { raw_u.drawer_extent },
-            split_collapsed: if auto_galaxy && p_count == 0 { 2 } else { raw_u.split_collapsed }
+            split_collapsed: if raw_u.split_collapsed == 3 { 3 } else if auto_galaxy && p_count == 0 { 2 } else { raw_u.split_collapsed }
         };
 
         let ws = studio_workspace(win, s, u);
@@ -64,9 +64,10 @@ kernel studio.ui_emit@1 {
         let h_strip = hdr_icon_strip_rect(dr, s);
         let h_max_s = hdr_icon_max_scroll(dr, s);
         let hs = clamp(u.hdr_icon_scroll, 0.0, h_max_s);
-        let n_strip = neb_icon_strip_rect(pa, s);
-        let n_max_s = neb_icon_max_scroll(pa, s, g_count > 0);
+        let n_strip = neb_icon_strip_rect(neb_canvas, s);
+        let n_max_s = neb_icon_max_scroll(neb_canvas, s, g_count > 0);
         let ns = clamp(u.neb_icon_scroll, 0.0, n_max_s);
+        let single_neb = u.split_collapsed == 3;
 
         let hdr4 = ui_r2v(hdr);
         let body4 = ui_r2v(body);
@@ -147,7 +148,7 @@ kernel studio.ui_emit@1 {
         // 18..20: Inner bidirectional split collapse buttons & inner feathered divider sash
         if id == 18 {
             return UiWidget {
-                valid: true, visible: u.split_collapsed != 2, enabled: true, active: false,
+                valid: true, visible: !single_neb && u.split_collapsed != 2, enabled: true, active: false,
                 rect: ui_r2v(ws.inner_collapse_a), clip: body4,
                 z: 82, region: 0, kind: 5, glyph: 0, action: 20, aux: 0, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
@@ -155,7 +156,7 @@ kernel studio.ui_emit@1 {
         }
         if id == 19 {
             return UiWidget {
-                valid: true, visible: u.split_collapsed != 1, enabled: true, active: false,
+                valid: true, visible: !single_neb && u.split_collapsed != 1, enabled: true, active: false,
                 rect: ui_r2v(ws.inner_collapse_b), clip: body4,
                 z: 82, region: 0, kind: 5, glyph: 0, action: 21, aux: 1, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
@@ -163,7 +164,7 @@ kernel studio.ui_emit@1 {
         }
         if id == 20 {
             return UiWidget {
-                valid: true, visible: true, enabled: true, active: false,
+                valid: true, visible: !single_neb, enabled: true, active: false,
                 rect: ui_r2v(ws.inner_sash), clip: body4,
                 z: 78, region: 0, kind: 4, glyph: 0, action: 22, aux: -1,
                 cursor: if ws.split_horiz { 4 } else { 5 },
@@ -175,7 +176,7 @@ kernel studio.ui_emit@1 {
         let pa_vis = u.split_collapsed != 1;
         if id == 21 {
             return UiWidget {
-                valid: true, visible: pa_vis, enabled: true, active: u.pane_a_tab == 0,
+                valid: true, visible: pa_vis && !single_neb, enabled: true, active: u.pane_a_tab == 0,
                 rect: ui_r2v(pane_tab_rect(pa, s, 0)), clip: pa4,
                 z: 50, region: 2, kind: 2, glyph: 0, action: 30, aux: 0, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
@@ -183,7 +184,7 @@ kernel studio.ui_emit@1 {
         }
         if id == 22 {
             return UiWidget {
-                valid: true, visible: pa_vis, enabled: true, active: u.pane_a_tab == 1 || u.pane_a_tab == 2,
+                valid: true, visible: pa_vis && !single_neb, enabled: true, active: u.pane_a_tab == 1 || u.pane_a_tab == 2,
                 rect: ui_r2v(pane_tab_rect(pa, s, 1)), clip: pa4,
                 z: 50, region: 2, kind: 2, glyph: 5, action: 31, aux: 1, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
@@ -193,7 +194,7 @@ kernel studio.ui_emit@1 {
         // 23: Floating Top-Left Nebula Canvas HUD toggle (`:›` / `‹`)
         let neb_tab = pa_vis && u.pane_a_tab == 0;
         if id == 23 {
-            let tog_r = neb_toolbar_toggle_btn_rect(pa, s);
+            let tog_r = neb_toolbar_toggle_btn_rect(neb_canvas, s);
             let fits = rect_size(neb_canvas).x > 34.0 * k && rect_size(neb_canvas).y > 34.0 * k;
             return UiWidget {
                 valid: true, visible: neb_tab && fits, enabled: true, active: u.neb_icons_open,
@@ -218,14 +219,14 @@ kernel studio.ui_emit@1 {
             let h_len = match ti { 1 => 6, 2 => 3, 3 => 6, 4 => 6, 5 => 6, 6 => 4, 7 => 3, 8 => 4, 9 => 8, _ => 0 };
             return UiWidget {
                 valid: true, visible: vis, enabled: true, active: is_act,
-                rect: ui_r2v(neb_tool_btn_rect_scrolled(pa, s, which, ns)), clip: n_strip4,
+                rect: ui_r2v(neb_tool_btn_rect_scrolled(neb_canvas, s, which, ns)), clip: n_strip4,
                 z: 58, region: 2, kind: 1, glyph: 12 + ti, action: act, aux: -1, cursor: 1,
                 hint_slot: h_slot, hint_len: h_len, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
 
         // 34: Pane B Tab 0 (`INSPECT` — unified Scene Params + Selected Node Inspector)
-        let pb_vis = u.split_collapsed != 2;
+        let pb_vis = u.split_collapsed != 2 && !single_neb;
         let pb_scope_fits = pane_b_scope_pill_rect(pb, s, 0).lo.x > pane_tab_rect(pb, s, 1).hi.x + 6.0 * k;
         if id == 34 {
             return UiWidget {
@@ -333,7 +334,7 @@ kernel studio.ui_emit@1 {
         if id == 46 {
             return UiWidget {
                 valid: true, visible: neb_tab && u.neb_icons_open && n_max_s > 1.0, enabled: true, active: false,
-                rect: ui_r2v(neb_hscroll_track_rect(pa, s)), clip: neb4,
+                rect: ui_r2v(neb_hscroll_track_rect(neb_canvas, s)), clip: neb4,
                 z: 61, region: 5, kind: 6, glyph: 0, action: 60, aux: 5, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: n_max_s - ns, val1: n_max_s, val2: rect_size(n_strip).x
             };
@@ -397,7 +398,7 @@ kernel studio.ui_emit@1 {
             let fits = rect_size(neb_canvas).x > 34.0 * k && rect_size(neb_canvas).y > 34.0 * k;
             return UiWidget {
                 valid: true, visible: neb_tab && fits, enabled: true, active: false,
-                rect: ui_r2v(neb_hud_pill_rect(pa, s, u.neb_icons_open, g_count > 0)), clip: neb4,
+                rect: ui_r2v(neb_hud_pill_rect(neb_canvas, s, u.neb_icons_open, g_count > 0)), clip: neb4,
                 z: 54, region: 2, kind: 8, glyph: 0, action: 46, aux: -1, cursor: 0,
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
             };

@@ -263,7 +263,8 @@ fn emit_param_card_sub(
             let slen = if on { 2 } else { 3 };
             let ch_b = (if is_node { 11.6 } else { 12.2 }) * k;
             let org = vec2(rect_middle(pill).x - float(slen) * ttf_advance(ch_b) * 0.5, rect_middle(pill).y - ch_b * 0.5);
-            return up_text_slot(org, ch_b, if on { 10 } else { 11 }, slen, clip, if on { th.on_accent } else { th.dim });
+            let t0 = if on { ivec4(up_pack4(79, 78, 0, 0), 0, 0, 0) } else { ivec4(up_pack4(79, 70, 70, 0), 0, 0, 0) };
+            return up_text_packed(org, ch_b, slen, t0, ivec4(0, 0, 0, 0), clip, if on { th.on_accent } else { th.dim });
         }
         return up_empty();
     }

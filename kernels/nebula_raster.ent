@@ -47,19 +47,9 @@ kernel studio.neb_raster_key@1 {
 }
 
 fn rk_canvas(win: Vec2, s: Float, rk: NebRasterKey) -> Rect {
-    let spec = UiDockSpec {
-        dock_edge: rk.dock_edge,
-        drawer_extent: rk.drawer_extent,
-        drawer_collapsed: rk.drawer_collapsed,
-        split_viewport: false,
-        split_ratio: rk.split_ratio,
-        split_collapsed: rk.split_collapsed,
-        header_h: 30.0,
-        tabbar_h: 28.0,
-        pad_x: 10.0,
-        pad_y: 6.0
-    };
-    return ui_solve_workspace(win, s, spec).pane_a_content;
+    return studio_pane_a_content_from(
+        win, s, rk.dock_edge, rk.drawer_extent, rk.drawer_collapsed, rk.split_ratio, rk.split_collapsed
+    );
 }
 
 fn rk_to_screen(canvas: Rect, rk: NebRasterKey, gp: Vec2) -> Vec2 {
