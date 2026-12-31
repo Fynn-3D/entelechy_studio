@@ -278,10 +278,10 @@ fn eval_color_sliders(atlas: Grid<Float as unorm8>, card: Rect, rgba: Vec4, hsv_
     } else { clear() };
     let kx = clamp(mix(tr.lo.x, tr.hi.x, saturate(cv)), tr.lo.x + 2.0 * k, tr.hi.x - 2.0 * k);
     let knob = cw_draw_reticle(vec2(kx, rect_middle(tr).y), if active && azone == (10 + ci) { 4.8 * k } else { 3.6 * k }, rgb, false, k, q);
-    let ch = 9.2 * k;
+    let ch = 11.6 * k;
     let cc = if ci == 0 { 82 } else if ci == 1 { 71 } else if ci == 2 { 66 } else { 65 };
     let ctint = if ci == 0 { vec4(1.0, 0.42, 0.46, 1.0) } else if ci == 1 { vec4(0.36, 0.94, 0.58, 1.0) } else if ci == 2 { vec4(0.42, 0.72, 1.0, 1.0) } else { th.ink };
-    let luv = vec2((q.x - (card.lo.x + 8.0 * k)) / ttf_advance(ch), (q.y - (tr.lo.y - 0.5 * k)) / ch);
+    let luv = vec2((q.x - (card.lo.x + 7.5 * k)) / ttf_advance(ch), (q.y - (rect_middle(tr).y - ch * 0.5)) / ch);
     let lcov = ttf_glyph_uv(atlas, cc, luv, ch);
     let lbl = if lcov > 0.002 { faded(ctint, lcov) } else { clear() };
     return over(over(sep, over(lbl, bar_px)), knob);
@@ -312,7 +312,7 @@ fn eval_deck(atlas: Grid<Float as unorm8>, icon_atlas: Grid<Float as unorm8>, sw
     let is_cur = int(round(dval - pmin)) == slot;
     let bg = fill(cell, 4.0 * k, if is_cur { th.accent } else { vec4(th.track_rgb, 0.86) }, q);
     let bd = outline(cell, 4.0 * k, 1.0, if is_cur { th.accent } else { vec4(th.border_rgb, 0.22) }, q);
-    let ch = 9.5 * k;
+    let ch = 12.0 * k;
     let nv = int(round(pmin)) + slot;
     let code = 48 + clamp(abs(nv) % 10, 0, 9);
     let org = vec2(rect_middle(cell).x - ttf_advance(ch) * 0.5, rect_middle(cell).y - ch * 0.5);

@@ -64,7 +64,7 @@ kernel studio.emit_pane_b@1 {
         if u.pane_b_tab == 0 {
             let p_count = max(0, min(st.param_count, size(params)));
             if p_count == 0 {
-                if slot == 0 { return up_text_slot(vec2(area.lo.x + 8.0 * k, area.lo.y + 10.0 * k), 12.0 * k, 14, 8, area4, th.dim); }
+                if slot == 0 { return up_text_slot(vec2(area.lo.x + 8.0 * k, area.lo.y + 10.0 * k), 14.0 * k, 14, 8, area4, th.dim); }
                 return up_empty();
             }
             let ci = slot / 7;
@@ -86,7 +86,7 @@ kernel studio.emit_pane_b@1 {
         let n_count = max(0, min(st.node_count, size(nodes)));
         let sel = if u.selected_node >= 0 && u.selected_node < n_count { u.selected_node } else { -1 };
         if sel < 0 {
-            if slot == 0 { return up_text_slot(vec2(area.lo.x + 8.0 * k, area.lo.y + 10.0 * k), 12.0 * k, 27, 7, area4, th.dim); }
+            if slot == 0 { return up_text_slot(vec2(area.lo.x + 8.0 * k, area.lo.y + 10.0 * k), 14.0 * k, 27, 7, area4, th.dim); }
             return up_empty();
         }
         let n = at(nodes, sel);
@@ -98,8 +98,8 @@ kernel studio.emit_pane_b@1 {
 
         // Slots 0..17: Selected Node Header Card + Optional Live Preview Card
         if slot <= 17 {
-            let ch1 = 13.0 * k;
-            let ch2 = 10.5 * k;
+            let ch1 = 15.2 * k;
+            let ch2 = 12.8 * k;
             let y_k = card.lo.y + 38.0 * k;
             let y_t = card.lo.y + 60.0 * k;
             let y_p = card.lo.y + 92.0 * k;
@@ -120,17 +120,17 @@ kernel studio.emit_pane_b@1 {
                 let mw = float(number_width(live_ms, 2)) * ttf_advance(ch2);
                 let org = if slot == 7 { vec2(card.lo.x + 10.0 * k, y_k) }
                     else if slot == 9 { vec2(card.lo.x + 10.0 * k, y_t) }
-                    else if slot == 11 { vec2(card.lo.x + 58.0 * k + mw + 3.0 * k, y_t) }
+                    else if slot == 11 { vec2(card.lo.x + 64.0 * k + mw + 3.0 * k, y_t) }
                     else { vec2(card.lo.x + 10.0 * k, y_p) };
                 let lslot = if slot == 7 { 28 } else if slot == 9 { 29 } else if slot == 11 { 9 } else { 30 };
                 let llen = if slot == 7 || slot == 9 { 6 } else if slot == 11 { 2 } else { 5 };
                 return up_text_slot(org, ch2, lslot, llen, card4, th.dim);
             }
             if slot == 2 || slot == 8 || slot == 10 || slot == 14 || slot == 15 {
-                let org = if slot == 2 { vec2(card.lo.x + 22.0 * k, card.lo.y + 10.5 * k) }
-                    else if slot == 8 { vec2(card.lo.x + 58.0 * k, y_k) }
-                    else if slot == 10 { vec2(card.lo.x + 58.0 * k, y_t) }
-                    else if slot == 14 { vec2(card.lo.x + 76.0 * k, y_p) }
+                let org = if slot == 2 { vec2(card.lo.x + 22.0 * k, card.lo.y + 9.5 * k) }
+                    else if slot == 8 { vec2(card.lo.x + 64.0 * k, y_k) }
+                    else if slot == 10 { vec2(card.lo.x + 64.0 * k, y_t) }
+                    else if slot == 14 { vec2(card.lo.x + 78.0 * k, y_p) }
                     else { vec2(card.lo.x + 132.0 * k, y_p) };
                 let ch = if slot == 2 { ch1 } else { ch2 };
                 let len = if slot == 2 { 14 } else if slot == 8 { 22 } else if slot == 10 { number_width(live_ms, 2) } else if slot == 14 { digit_count(n.inputs) } else { digit_count(n.outputs) };
@@ -178,12 +178,12 @@ kernel studio.emit_pane_b@1 {
         if pidx < 0 || pidx >= port_count { return up_empty(); }
         let p = at(ports, pidx);
         let rr = uc_v2r(pc.rect);
-        let ch = 10.0 * k;
+        let ch = 12.4 * k;
         let ty = rect_middle(rr).y - ch * 0.5;
         if sub == 0 { return up_rect(rr, body_clip, 4.5 * k, theme_card_bg(th, op, false), 1.0, theme_border(th)); }
         if sub == 1 { return up_disc(vec2(rr.lo.x + 8.0 * k, rect_middle(rr).y), 2.3 * k, body_clip, if p.previous { th.state_accent } else { th.accent2 }); }
         if sub == 2 || sub == 3 {
-            let org = if sub == 2 { vec2(rr.lo.x + 15.0 * k, ty) } else { vec2(rr.lo.x + 84.0 * k, ty) };
+            let org = if sub == 2 { vec2(rr.lo.x + 15.0 * k, ty) } else { vec2(rr.lo.x + 96.0 * k, ty) };
             let len = if sub == 2 { 14 } else { 16 };
             let t0 = if sub == 2 { up_pack_arr16(p.name) } else { up_pack_arr24_t0(p.type_name) };
             let t1 = if sub == 2 { ivec4(0, 0, 0, 0) } else { up_pack_arr24_t1(p.type_name) };

@@ -49,12 +49,12 @@ fn emit_color_card_sub(
         return up_color_swatch(sw, clip, rgba, vec4(th.ink.rgb, 0.55), k, is_rgba);
     }
     if sub == 3 {
-        let ch = 10.5 * k;
+        let ch = 13.0 * k;
         return up_text_packed(vec2(sw.hi.x + 6.0 * k, card.lo.y + (hh - ch) * 0.5), ch, 14, name_t0, name_t1, clip, th.ink);
     }
     if sub == 4 {
         // `#RRGGBB` hex readout
-        let ch_hex = 9.0 * k;
+        let ch_hex = 11.8 * k;
         let hex_w = 7.0 * ttf_advance(ch_hex);
         let hex_right = if open { mbtn.lo.x - 5.0 * k } else { card.hi.x - 19.0 * k };
         let hex_x = hex_right - hex_w;
@@ -111,8 +111,8 @@ fn emit_scene_param_sub(
     let active = u.drag_mode == 1 && u.drag_index == idx;
     let hovered = u.hover_kind == 52 && u.hover_index == idx;
     let is_bool = p.kind == 2;
-    let ch = 12.0 * k;
-    let name_y = if is_bool { rect_middle(card).y - ch * 0.5 } else { card.lo.y + 7.0 * k };
+    let ch = 14.0 * k;
+    let name_y = if is_bool { rect_middle(card).y - ch * 0.5 } else { card.lo.y + 6.0 * k };
     let display_val = if active { u.drag_value } else { p.value };
 
     if sub == 0 {
@@ -137,7 +137,7 @@ fn emit_scene_param_sub(
         }
         if sub == 4 {
             let slen = if on { 2 } else { 3 };
-            let ch_b = 10.5 * k;
+            let ch_b = 12.4 * k;
             let org = vec2(rect_middle(pill).x - float(slen) * ttf_advance(ch_b) * 0.5, rect_middle(pill).y - ch_b * 0.5);
             return up_text_slot(org, ch_b, if on { 10 } else { 11 }, slen, clip, if on { th.on_accent } else { th.dim });
         }
@@ -213,8 +213,8 @@ fn emit_node_param_sub(
     }
 
     let is_bool = np.kind == 2;
-    let ch = 10.5 * k;
-    let ny = if is_bool { rect_middle(card).y - ch * 0.5 } else { card.lo.y + 6.5 * k };
+    let ch = 13.0 * k;
+    let ny = if is_bool { rect_middle(card).y - ch * 0.5 } else { card.lo.y + 5.5 * k };
     let val = if active { u.drag_value } else { np.value };
 
     if sub == 0 {
@@ -237,7 +237,7 @@ fn emit_node_param_sub(
         if sub == 3 { return up_rect(pill, clip, 7.0 * k, if on { th.accent } else { vec4(th.track_rgb, 0.90) }, 0.0, clear()); }
         if sub == 4 {
             let slen = if on { 2 } else { 3 };
-            let ch_b = 9.5 * k;
+            let ch_b = 11.8 * k;
             let org = vec2(rect_middle(pill).x - float(slen) * ttf_advance(ch_b) * 0.5, rect_middle(pill).y - ch_b * 0.5);
             return up_text_slot(org, ch_b, if on { 10 } else { 11 }, slen, clip, if on { th.on_accent } else { th.dim });
         }

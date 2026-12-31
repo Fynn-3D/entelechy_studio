@@ -180,7 +180,7 @@ kernel studio.emit_chrome@1 {
         };
         if id == 3 {
             let avail_w = left_limit - (hdr.lo.x + 22.0 * k);
-            let ch_t = 12.0 * k;
+            let ch_t = 14.5 * k;
             if avail_w <= 52.0 * k { return up_empty(); }
             let max_c = clamp(int(floor(min(avail_w, 130.0 * k) / ttf_advance(ch_t))), 4, 20);
             return up_text_packed(
@@ -189,28 +189,28 @@ kernel studio.emit_chrome@1 {
             );
         }
         if id >= 4 && id <= 6 {
-            let ch_tel = 10.5 * k;
+            let ch_tel = 13.0 * k;
             let ty_tel = mid_y - ch_tel * 0.5;
-            let tel_x = hdr.lo.x + 114.0 * k;
-            if tel_x + 98.0 * k >= left_limit { return up_empty(); }
+            let tel_x = hdr.lo.x + 122.0 * k;
+            if tel_x + 112.0 * k >= left_limit { return up_empty(); }
             let fps_w = float(number_width(st.fps, 0)) * ttf_advance(ch_tel);
             if id == 4 {
                 return up_text_packed(vec2(tel_x, ty_tel), ch_tel, number_width(st.fps, 0), up_pack_float(st.fps, 0), ivec4(0, 0, 0, 0), hdr4, th.ink);
             }
             if id == 5 {
-                let ms_x = tel_x + fps_w + 24.0 * k;
+                let ms_x = tel_x + fps_w + 28.0 * k;
                 return up_text_packed(vec2(ms_x, ty_tel), ch_tel, number_width(st.frame_ms, 1), up_pack_float(st.frame_ms, 1), ivec4(0, 0, 0, 0), hdr4, th.accent2);
             }
             // Slot 6: "FPS" at tel_x + fps_w + 3k (and ms label in slot 61!)
             return up_text_slot(vec2(tel_x + fps_w + 3.0 * k, ty_tel), ch_tel, 8, 3, hdr4, th.dim);
         }
         if id == 61 {
-            let ch_tel = 10.5 * k;
+            let ch_tel = 13.0 * k;
             let ty_tel = mid_y - ch_tel * 0.5;
-            let tel_x = hdr.lo.x + 114.0 * k;
-            if tel_x + 98.0 * k >= left_limit { return up_empty(); }
+            let tel_x = hdr.lo.x + 122.0 * k;
+            if tel_x + 112.0 * k >= left_limit { return up_empty(); }
             let fps_w = float(number_width(st.fps, 0)) * ttf_advance(ch_tel);
-            let ms_x = tel_x + fps_w + 24.0 * k;
+            let ms_x = tel_x + fps_w + 28.0 * k;
             let ms_w = float(number_width(st.frame_ms, 1)) * ttf_advance(ch_tel);
             return up_text_slot(vec2(ms_x + ms_w + 2.5 * k, ty_tel), ch_tel, 9, 2, hdr4, th.dim);
         }
@@ -264,8 +264,8 @@ kernel studio.emit_chrome@1 {
                 let act = u.pane_a_tab == ti;
                 let hov = u.hover_kind == (30 + ti);
                 let ink = if act { th.accent } else if hov { th.ink } else { th.dim };
-                let ch = 10.5 * k;
-                return up_text_slot(vec2(r.lo.x + 19.0 * k, rect_middle(r).y - ch * 0.5), ch, if ti == 0 { 18 } else { 17 }, if ti == 0 { 6 } else { 5 }, pa4, ink);
+                let ch = 12.2 * k;
+                return up_text_slot(vec2(r.lo.x + 18.0 * k, rect_middle(r).y - ch * 0.5), ch, if ti == 0 { 18 } else { 17 }, if ti == 0 { 6 } else { 5 }, pa4, ink);
             }
             let n_strip = neb_icon_strip_rect(pa, s);
             let w_nsb = at(widgets, 46);
@@ -318,14 +318,14 @@ kernel studio.emit_chrome@1 {
                 let act = u.pane_b_tab == ti;
                 let hov = (ti == 0 && u.hover_kind == 50) || (ti == 1 && u.hover_kind == 51) || (ti == 2 && u.hover_kind == 62);
                 let ink = if act { th.accent } else if hov { th.ink } else { th.dim };
-                let ch = 10.5 * k;
+                let ch = 12.2 * k;
                 let slot = match ti { 0 => 1, 1 => 26, _ => 54 };
                 let slen = match ti { 0 => 6, 1 => 7, _ => 5 };
-                return up_text_slot(vec2(r.lo.x + 19.0 * k, rect_middle(r).y - ch * 0.5), ch, slot, slen, pb4, ink);
+                return up_text_slot(vec2(r.lo.x + 17.5 * k, rect_middle(r).y - ch * 0.5), ch, slot, slen, pb4, ink);
             }
             let tab2_hi = pane_tab_rect(pb, s, 2).hi.x;
             if bar.hi.x - tab2_hi < 88.0 * k { return up_empty(); }
-            let ch = 10.0 * k;
+            let ch = 12.2 * k;
             let bmid = rect_middle(bar).y;
             let ty = bmid - ch * 0.5;
             if u.hover_port >= 0 && u.hover_port < size(ports) {
@@ -390,7 +390,7 @@ kernel studio.emit_chrome@1 {
             if id == 58 {
                 return up_rect(toast, t4, 5.0 * k, vec4(0.18, 0.04, 0.07, 0.92), 1.0, vec4(1.0, 0.34, 0.42, 0.85));
             }
-            let ch = 10.5 * k;
+            let ch = 12.8 * k;
             let max_c = clamp(int(floor((rect_size(toast).x - 16.0 * k) / ttf_advance(ch))), 4, 32);
             let org = vec2(toast.lo.x + 8.0 * k, rect_middle(toast).y - ch * 0.5);
             let t0 = ivec4(

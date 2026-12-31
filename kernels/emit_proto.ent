@@ -132,7 +132,7 @@ fn emit_proto_slot(
         let hdr_r = proto_header_rect(area, s);
         let h4 = ui_r2v(hdr_r);
         let mid_y = rect_middle(hdr_r).y;
-        let ch = 10.0 * k;
+        let ch = 13.0 * k;
         let ty = mid_y - ch * 0.5;
         let adv = ttf_advance(ch);
         let rx_w = float(digit_count(rep_len)) * adv;
@@ -151,11 +151,11 @@ fn emit_proto_slot(
             let sw = float(digit_count(sq) + 1) * adv;
             let sx = rx_x - 10.0 * k - sw;
             let lx = rx_x - 10.0 * k - 4.0 * adv;
-            if slot == 6 && ((pinned && sx <= hdr_r.lo.x + 98.0 * k) || (!pinned && lx <= hdr_r.lo.x + 98.0 * k)) {
+            if slot == 6 && ((pinned && sx <= hdr_r.lo.x + 114.0 * k) || (!pinned && lx <= hdr_r.lo.x + 114.0 * k)) {
                 return up_empty();
             }
             let org = if slot == 2 { vec2(hdr_r.lo.x + 18.0 * k, ty) }
-                else if slot == 3 { vec2(hdr_r.lo.x + 74.0 * k, ty) }
+                else if slot == 3 { vec2(hdr_r.lo.x + 82.0 * k, ty) }
                 else if slot == 4 { vec2(rx_x, ty) }
                 else if slot == 5 { vec2(rx_x + rx_w, ty) }
                 else if pinned { vec2(sx + adv, ty) }
@@ -200,7 +200,7 @@ fn emit_proto_slot(
             let bd = if hov { th.accent } else if nctx { vec4(th.accent2.rgb, 0.52) } else { theme_border(th) };
             return up_rect(r, area4, 0.0, bg, 1.0, bd);
         }
-        let ch = 9.0 * k;
+        let ch = 12.2 * k;
         let len = match oid { 0 => 6, 1 => 5, 2 => 7, 3 => 3, 4 => 7, 5 => 5, 6 => 5, _ => 4 };
         let t0 = match oid {
             0 => ivec4(up_pack4(83, 84, 65, 84), up_pack4(85, 83, 0, 0), 0, 0),
@@ -219,10 +219,10 @@ fn emit_proto_slot(
     // ---- 23..30: Interactive Console Input (`cards[8]`), `SEND` (`9`), `×` Clear (`10`)
     if slot >= 23 && slot <= 30 {
         let ir = uc_v2r(at(cards, 8).rect);
-        let ch = 10.0 * k;
+        let ch = 13.0 * k;
         let adv = ttf_advance(ch);
         let ty = rect_middle(ir).y - ch * 0.5;
-        let tx0 = ir.lo.x + 15.0 * k;
+        let tx0 = ir.lo.x + 16.0 * k;
         let vis_cols = max(6, int(floor(max(1.0, ir.hi.x - tx0 - 6.0 * k) / adv)));
         let scroll_c = max(0, u.proto_len - vis_cols + 1);
         if slot == 23 {
@@ -254,7 +254,7 @@ fn emit_proto_slot(
             return up_rect(sr, area4, 0.0, if en && shov { th.accent } else if en { vec4(th.accent.rgb, 0.28) } else { vec4(th.btn_rgb, 0.45) }, 1.0, if en { vec4(th.accent.rgb, 0.85) } else { theme_border(th) });
         }
         if slot == 28 {
-            let chs = 9.5 * k;
+            let chs = 11.8 * k;
             let org = vec2(rect_middle(sr).x - 2.0 * ttf_advance(chs), rect_middle(sr).y - chs * 0.5);
             return up_text_packed(org, chs, 4, ivec4(up_pack4(83, 69, 78, 68), 0, 0, 0), ivec4(0, 0, 0, 0), area4, if en && shov { th.on_accent } else if en { th.ink } else { th.dim });
         }
@@ -279,14 +279,14 @@ fn emit_proto_slot(
             if sub == 0 {
                 return up_rect(r, area4, 0.0, if act { vec4(acc.rgb, 0.24) } else if hov { vec4(th.btn_hover_rgb, 0.65) } else { theme_card_bg(th, op, false) }, 1.0, if act { acc } else if hov { vec4(acc.rgb, 0.55) } else { theme_border(th) });
             }
-            let ch = 8.8 * k;
+            let ch = 11.8 * k;
             let len = if fi == 0 { 3 } else { 2 };
             let t0 = match fi { 0 => ivec4(up_pack4(65, 76, 76, 0), 0, 0, 0), 1 => ivec4(up_pack4(65, 73, 0, 0), 0, 0, 0), 2 => ivec4(up_pack4(85, 73, 0, 0), 0, 0, 0), _ => ivec4(up_pack4(70, 83, 0, 0), 0, 0, 0) };
             let org = vec2(rect_middle(r).x - float(len) * ttf_advance(ch) * 0.5, rect_middle(r).y - ch * 0.5);
             return up_text_packed(org, ch, len, t0, ivec4(0, 0, 0, 0), area4, if act { acc } else if hov { th.ink } else { th.dim });
         }
         let match_cnt = max(0, at(cards, 11).aux_idx);
-        let ch = 8.8 * k;
+        let ch = 11.6 * k;
         let adv = ttf_advance(ch);
         let ty = area.lo.y + 113.0 * k - ch * 0.5;
         let cw = float(digit_count(match_cnt)) * adv;
@@ -310,7 +310,7 @@ fn emit_proto_slot(
     }
     if slot == 42 {
         if max(0, at(cards, 11).aux_idx) > 0 { return up_empty(); }
-        return up_text_packed(vec2(log_r.lo.x + 8.0 * k, log_r.lo.y + 8.0 * k), 9.4 * k, 8, ivec4(up_pack4(78, 79, 32, 69), up_pack4(86, 69, 78, 84), 0, 0), ivec4(0, 0, 0, 0), log4, th.dim);
+        return up_text_packed(vec2(log_r.lo.x + 8.0 * k, log_r.lo.y + 8.0 * k), 12.2 * k, 8, ivec4(up_pack4(78, 79, 32, 69), up_pack4(86, 69, 78, 84), 0, 0), ivec4(0, 0, 0, 0), log4, th.dim);
     }
     if slot >= 43 && slot <= 138 {
         let ri = (slot - 43) / 6;
@@ -325,10 +325,10 @@ fn emit_proto_slot(
         let hov = u.hover_kind == 68 && u.hover_index == li;
         let ocol = ep_origin_col(row.origin, th);
         let mid_y = rect_middle(rr).y;
-        let ch_r = 9.0 * k;
+        let ch_r = 12.4 * k;
         let adv = ttf_advance(ch_r);
         let ty = mid_y - ch_r * 0.5;
-        let tag_r = Rect { lo: vec2(rr.lo.x + 3.0 * k, rr.lo.y + 2.5 * k), hi: vec2(rr.lo.x + 23.0 * k, rr.hi.y - 2.5 * k) };
+        let tag_r = Rect { lo: vec2(rr.lo.x + 3.0 * k, rr.lo.y + 2.0 * k), hi: vec2(rr.lo.x + 25.0 * k, rr.hi.y - 2.0 * k) };
 
         if sub == 0 {
             return up_rect(rr, log4, 0.0, if sel { vec4(ocol.rgb, 0.18) } else if hov { vec4(th.btn_hover_rgb, 0.60) } else { vec4(th.card_rgb * 1.05, 0.45) }, 1.0, if sel { vec4(ocol.rgb, 0.85) } else if hov { vec4(ocol.rgb, 0.45) } else { vec4(th.border_rgb, 0.10) });
@@ -337,26 +337,26 @@ fn emit_proto_slot(
             return up_rect(tag_r, log4, 0.0, vec4(ocol.rgb, 0.18), 1.0, vec4(ocol.rgb, 0.62));
         }
         if sub == 2 {
-            let cht = 8.2 * k;
+            let cht = 11.0 * k;
             let org = vec2(rect_middle(tag_r).x - ttf_advance(cht), rect_middle(tag_r).y - cht * 0.5);
             return up_text_packed(org, cht, 2, ep_origin_t0(row.origin), ivec4(0, 0, 0, 0), log4, ocol);
         }
         if sub == 3 {
-            return up_text_packed(vec2(rr.lo.x + 35.0 * k, ty), ch_r, 9, up_pack_arr16(row.op), ivec4(0, 0, 0, 0), log4, if sel { th.ink } else { vec4(th.ink.rgb, 0.92) });
+            return up_text_packed(vec2(rr.lo.x + 31.0 * k, ty), ch_r, 9, up_pack_arr16(row.op), ivec4(0, 0, 0, 0), log4, if sel { th.ink } else { vec4(th.ink.rgb, 0.94) });
         }
         if sub == 4 {
-            let snip_x = rr.lo.x + 89.0 * k;
-            let snip_w = (rr.hi.x - 42.0 * k) - snip_x;
+            let snip_x = rr.lo.x + 96.0 * k;
+            let snip_w = (rr.hi.x - 46.0 * k) - snip_x;
             if snip_w <= 22.0 * k { return up_empty(); }
             let mc = clamp(int(floor(snip_w / adv)), 1, 32);
-            return up_text_packed(vec2(snip_x, ty), ch_r, mc, ep_pack_req32_t0(row.req), ep_pack_req32_t1(row.req), log4, vec4(th.dim.rgb, 0.88));
+            return up_text_packed(vec2(snip_x, ty), ch_r, mc, ep_pack_req32_t0(row.req), ep_pack_req32_t1(row.req), log4, vec4(th.dim.rgb, 0.92));
         }
         // sub == 5: Latency (`0.4ms` or `DISK`)
         if row.origin == 2 && row.ms < 0.01 {
             return up_text_packed(vec2(rr.hi.x - 5.0 * k - 4.0 * adv, ty), ch_r, 4, ivec4(up_pack4(68, 73, 83, 75), 0, 0, 0), ivec4(0, 0, 0, 0), log4, th.state_accent);
         }
         let mw = float(number_width(row.ms, 1)) * adv;
-        let mx = rr.hi.x - 5.0 * k - mw - 2.0 * adv;
+        let mx = rr.hi.x - 5.0 * k - mw;
         return up_text_packed(vec2(mx, ty), ch_r, number_width(row.ms, 1), up_pack_float(row.ms, 1), ivec4(0, 0, 0, 0), log4, th.accent2);
     }
 
@@ -373,34 +373,34 @@ fn emit_proto_slot(
     }
     if slot == 141 {
         let ocol = if use_row { ep_origin_col(at(proto_log, active_idx).origin, th) } else { th.accent };
-        return up_text_packed(vec2(tx_r.lo.x + 7.0 * k, tx_r.lo.y + 3.5 * k), 8.4 * k, 6, ivec4(up_pack4(84, 88, 32, 82), up_pack4(69, 81, 0, 0), 0, 0), ivec4(0, 0, 0, 0), ui_r2v(tx_r), ocol);
+        return up_text_packed(vec2(tx_r.lo.x + 7.0 * k, tx_r.lo.y + 3.5 * k), 11.5 * k, 6, ivec4(up_pack4(84, 88, 32, 82), up_pack4(69, 81, 0, 0), 0, 0), ivec4(0, 0, 0, 0), ui_r2v(tx_r), ocol);
     }
     if slot == 142 {
-        let inner = Rect { lo: vec2(tx_r.lo.x + 7.0 * k, tx_r.lo.y + 14.5 * k), hi: vec2(tx_r.hi.x - 7.0 * k, tx_r.hi.y - 3.0 * k) };
+        let inner = Rect { lo: vec2(tx_r.lo.x + 7.0 * k, tx_r.lo.y + 17.5 * k), hi: vec2(tx_r.hi.x - 7.0 * k, tx_r.hi.y - 3.0 * k) };
         if use_row || (!has_tx && has_top) {
-            return st_text_log_row(inner, ui_r2v(inner), if use_row { active_idx } else { 0 }, 0, 0.0, 9.0 * k, 11.4 * k, th.ink, th.dim, th.accent, th.accent2);
+            return st_text_log_row(inner, ui_r2v(inner), if use_row { active_idx } else { 0 }, 0, 0.0, 13.2 * k, 16.0 * k, th.ink, th.dim, th.accent, th.accent2);
         }
         if has_tx {
-            return st_text_stream(inner, ui_r2v(inner), 1, tx_n, 0.0, 9.0 * k, 11.4 * k, th.ink, th.dim, th.accent, th.accent2);
+            return st_text_stream(inner, ui_r2v(inner), 1, tx_n, 0.0, 13.2 * k, 16.0 * k, th.ink, th.dim, th.accent, th.accent2);
         }
-        return up_text_packed(inner.lo, 9.0 * k, 2, ivec4(up_pack4(45, 45, 0, 0), 0, 0, 0), ivec4(0, 0, 0, 0), ui_r2v(inner), th.dim);
+        return up_text_packed(inner.lo, 13.2 * k, 2, ivec4(up_pack4(45, 45, 0, 0), 0, 0, 0), ivec4(0, 0, 0, 0), ui_r2v(inner), th.dim);
     }
     if slot == 143 {
         let bd = if !active_ok { vec4(0.98, 0.34, 0.40, 0.62) } else if pinned { vec4(ep_origin_col(at(proto_log, active_idx).origin, th).rgb, 0.56) } else if active_has { vec4(th.accent2.rgb, 0.36) } else { theme_border(th) };
         return up_rect(rx_r, area4, 0.0, vec4(th.card_rgb * 0.86, mix(0.62, 0.94, op)), 1.0, bd);
     }
     if slot == 144 {
-        return up_text_packed(vec2(rx_r.lo.x + 7.0 * k, rx_r.lo.y + 4.0 * k), 8.4 * k, 6, ivec4(up_pack4(82, 88, 32, 82), up_pack4(69, 80, 0, 0), 0, 0), ivec4(0, 0, 0, 0), ui_r2v(rx_r), if !active_ok { vec4(0.98, 0.42, 0.48, 1.0) } else { th.accent2 });
+        return up_text_packed(vec2(rx_r.lo.x + 7.0 * k, rx_r.lo.y + 4.0 * k), 11.5 * k, 6, ivec4(up_pack4(82, 88, 32, 82), up_pack4(69, 80, 0, 0), 0, 0), ivec4(0, 0, 0, 0), ui_r2v(rx_r), if !active_ok { vec4(0.98, 0.42, 0.48, 1.0) } else { th.accent2 });
     }
     if slot == 145 {
-        let inner = Rect { lo: vec2(rx_r.lo.x + 7.0 * k, rx_r.lo.y + 18.0 * k), hi: vec2(rx_r.hi.x - 7.0 * k, rx_r.hi.y - 4.0 * k) };
+        let inner = Rect { lo: vec2(rx_r.lo.x + 7.0 * k, rx_r.lo.y + 20.0 * k), hi: vec2(rx_r.hi.x - 7.0 * k, rx_r.hi.y - 4.0 * k) };
         if use_row || (rep_len == 0 && has_top) {
-            return st_text_log_row(inner, ui_r2v(inner), if use_row { active_idx } else { 0 }, 1, u.proto_scroll, 9.4 * k, 12.6 * k, th.ink, th.dim, th.accent, th.accent2);
+            return st_text_log_row(inner, ui_r2v(inner), if use_row { active_idx } else { 0 }, 1, u.proto_scroll, 13.6 * k, 17.2 * k, th.ink, th.dim, th.accent, th.accent2);
         }
         if rep_len > 0 {
-            return st_text_stream(inner, ui_r2v(inner), 0, rep_len, u.proto_scroll, 9.4 * k, 12.6 * k, th.ink, th.dim, th.accent, th.accent2);
+            return st_text_stream(inner, ui_r2v(inner), 0, rep_len, u.proto_scroll, 13.6 * k, 17.2 * k, th.ink, th.dim, th.accent, th.accent2);
         }
-        return up_text_packed(inner.lo, 9.4 * k, 5, ivec4(up_pack4(82, 69, 65, 68), up_pack4(89, 0, 0, 0), 0, 0), ivec4(0, 0, 0, 0), ui_r2v(inner), th.dim);
+        return up_text_packed(inner.lo, 13.6 * k, 5, ivec4(up_pack4(82, 69, 65, 68), up_pack4(89, 0, 0, 0), 0, 0), ivec4(0, 0, 0, 0), ui_r2v(inner), th.dim);
     }
     return up_empty();
 }

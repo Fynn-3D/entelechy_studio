@@ -493,7 +493,7 @@ fn proto_log_scrollbar_rect(area: Rect, s: Float) -> Rect {
 fn proto_tx_rect(area: Rect, s: Float) -> Rect {
     let k = ui_scale(s);
     let y0 = proto_log_rect(area, s).hi.y + 5.0 * k;
-    return Rect { lo: vec2(area.lo.x, y0), hi: vec2(area.hi.x, min(area.hi.y, y0 + 36.0 * k)) };
+    return Rect { lo: vec2(area.lo.x, y0), hi: vec2(area.hi.x, min(area.hi.y, y0 + 48.0 * k)) };
 }
 
 fn proto_rx_rect(area: Rect, s: Float) -> Rect {

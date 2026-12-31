@@ -100,9 +100,10 @@ kernel studio.font_bake@1 {
     }
 }
 
-/// Hardware-bilinear isotropic TrueType glyph coverage with dark-UI stem boost.
+/// Hardware-bilinear area-filtered TrueType glyph coverage with dark-UI stem boost.
 /// Maps `uv` in `[0,1]^2` at 1:1 aspect ratio onto the active 17.28x32.0 texel core
-/// of each 4x4-supersampled 24x36 baked cell via a single hardware `at_linear` tap.
+/// of each 4x4-supersampled 24x36 baked cell. Below 26 px, takes a 2x2 quadrant grid
+/// of `at_linear` taps (4x4 texel footprint) to eliminate minification stem drop!
 fn ttf_glyph_uv(atlas: Grid<Float as unorm8>, code: Int, uv: Vec2, char_h: Float) -> Float {
     if uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0 {
         return 0.0;
@@ -113,10 +114,22 @@ fn ttf_glyph_uv(atlas: Grid<Float as unorm8>, code: Int, uv: Vec2, char_h: Float
     let idx = code - 32;
     let ox = float((idx % 16) * 24);
     let oy = float((idx / 16) * 36);
-    let cx = clamp(12.0 + (uv.x - 0.5) * 17.28, 0.5, 23.499);
-    let cy = clamp(2.0 + uv.y * 32.0, 0.5, 35.499);
-    let cov = at_linear(atlas, vec2(ox + cx, oy + cy));
-    return if cov > 0.002 { pow(saturate(cov), 0.78) } else { 0.0 };
+    let cx = 12.0 + (uv.x - 0.5) * 17.28;
+    let cy = 2.0 + uv.y * 32.0;
+    let cov = if char_h < 26.0 {
+        let step = clamp(32.0 / max(char_h, 6.0), 1.0, 4.5) * 0.25;
+        let x0 = clamp(cx - step, 0.5, 23.499);
+        let x1 = clamp(cx + step, 0.5, 23.499);
+        let y0 = clamp(cy - step, 0.5, 35.499);
+        let y1 = clamp(cy + step, 0.5, 35.499);
+        (at_linear(atlas, vec2(ox + x0, oy + y0))
+            + at_linear(atlas, vec2(ox + x1, oy + y0))
+            + at_linear(atlas, vec2(ox + x0, oy + y1))
+            + at_linear(atlas, vec2(ox + x1, oy + y1))) * 0.25
+    } else {
+        at_linear(atlas, vec2(ox + clamp(cx, 0.5, 23.499), oy + clamp(cy, 0.5, 35.499)))
+    };
+    return if cov > 0.002 { pow(saturate(cov * 1.16), 0.72) } else { 0.0 };
 }
 
 /// Character advance width in pixels for a line height of `char_h`.

@@ -175,8 +175,8 @@ kernel studio.ui_cards_emit@1 {
             //   15..30 = 16 visible sliding-window timeline rows (`action = 68`)
             if u.pane_b_tab == 2 {
                 let rx_r = proto_rx_rect(pb_area, s);
-                let ch_rx = 9.4 * k;
-                let line_h = 12.6 * k;
+                let ch_rx = 13.6 * k;
+                let line_h = 17.2 * k;
                 let cols = max(12, int(floor(max(1.0, rect_size(rx_r).x - 16.0 * k) / ttf_advance(ch_rx))));
                 let raw_n = size(reply);
                 let rep_n = if raw_n > 0 && at(reply, raw_n - 1) == 0 { raw_n - 1 } else { raw_n };
