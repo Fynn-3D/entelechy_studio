@@ -13,20 +13,26 @@ kernel studio.ascii_codes@1 {
     }
 }
 
-/// Evaluates non-zero winding rule at font em-space coordinate `e`.
-fn glyph_winding(outlines: Rows<Vec4>, first: Int, seg_count: Int, e: Vec2) -> Float {
-    let w = loop seg_count with acc = 0 {
+/// Evaluates exact analytical signed distance (positive inside, negative outside) in font
+/// em-space from `e` to all flattened outline segments in a single branch-minimal pass.
+fn glyph_sdf(outlines: Rows<Vec4>, first: Int, seg_count: Int, e: Vec2) -> Float {
+    let res = loop seg_count with acc = vec2(9999.0, 0.0) {
         let s = at(outlines, first + index());
-        let crosses = (s.y <= e.y) != (s.w <= e.y);
-        let denom = if abs(s.w - s.y) > 0.000001 { s.w - s.y } else { 1.0 };
-        let x = s.x + (e.y - s.y) * (s.z - s.x) / denom;
-        if crosses && x > e.x {
-            if s.w > s.y { acc + 1 } else { acc - 1 }
-        } else {
-            acc
-        }
+        let a = s.xy;
+        let b = s.zw;
+        let pa = e - a;
+        let ba = b - a;
+        let h = saturate(dot(pa, ba) / max(dot(ba, ba), 0.00000001));
+        let diff = pa - ba * h;
+        let d2 = min(acc.x, dot(diff, diff));
+        let crosses = (a.y <= e.y) != (b.y <= e.y);
+        let denom = if abs(b.y - a.y) > 0.000001 { b.y - a.y } else { 1.0 };
+        let x = a.x + (e.y - a.y) * (b.x - a.x) / denom;
+        let dw = if crosses && x > e.x { if b.y > a.y { 1.0 } else { -1.0 } } else { 0.0 };
+        vec2(d2, acc.y + dw)
     };
-    return if w != 0 { 1.0 } else { 0.0 };
+    let dist = sqrt(max(0.0, res.x));
+    return if abs(res.y) > 0.5 { dist } else { -dist };
 }
 
 /// Finds the glyph index matching `wanted_code` inside `glyphs` (`-1` if absent).
@@ -48,8 +54,8 @@ fn find_glyph_index(glyphs: Rows<Letterform>, wanted_code: Int) -> Int {
     };
 }
 
-/// Bakes 95 TrueType glyphs into a 384x216 atlas (16x6 cells of 24x36 texels)
-/// with 4x4 subpixel anti-aliasing. Runs once when the font node delivers glyphs.
+/// Bakes 95 TrueType glyphs into a 384x216 exact GPU Signed Distance Field atlas
+/// (16x6 cells of 24x36 texels, +-4.0 texel spread, 0.5 = exact contour). Runs once at Frame 0!
 kernel studio.font_bake@1 {
     requires { field.read; field.write; }
     input glyphs: Rows<Letterform>;
@@ -80,30 +86,20 @@ kernel studio.font_bake@1 {
         let lx = float(p.x % 24);
         let ly = float(p.y % 36);
 
-        // Quick bounding-box reject before 4x4 supersampling.
         let e_mid = vec2((lx + 0.5 - 12.0) * em_scale + adv_em * 0.5, m.ascent - (ly + 0.5 - 2.0) * em_scale);
-        let pad = em_scale * 1.5;
+        let pad = em_scale * 4.5;
         if e_mid.x < g.lo.x - pad || e_mid.x > g.hi.x + pad || e_mid.y < g.lo.y - pad || e_mid.y > g.hi.y + pad {
             return 0.0;
         }
 
-        let sum = loop 16 with acc = 0.0 {
-            let sx = float(index() % 4) * 0.25 + 0.125;
-            let sy = float(index() / 4) * 0.25 + 0.125;
-            let e = vec2(
-                (lx + sx - 12.0) * em_scale + adv_em * 0.5,
-                m.ascent - (ly + sy - 2.0) * em_scale
-            );
-            acc + glyph_winding(outlines, g.first, g.count, e)
-        };
-        return saturate(sum / 16.0);
+        let sd_tex = glyph_sdf(outlines, g.first, g.count, e_mid) / em_scale;
+        return saturate(0.5 + sd_tex / 8.0);
     }
 }
 
-/// Hardware-bilinear area-filtered TrueType glyph coverage with dark-UI stem boost.
-/// Maps `uv` in `[0,1]^2` at 1:1 aspect ratio onto the active 17.28x32.0 texel core
-/// of each 4x4-supersampled 24x36 baked cell. Below 26 px, takes a 2x2 quadrant grid
-/// of `at_linear` taps (4x4 texel footprint) to eliminate minification stem drop!
+/// Single-tap hardware-bilinear GPU SDF TrueType glyph renderer with optical weight sizing:
+/// infinitely crisp vector contours from 6 px to 240 px, automatically thickening dark-UI
+/// stems slightly below 15 px for laser-etched legibility in one `at_linear` tap!
 fn ttf_glyph_uv(atlas: Grid<Float as unorm8>, code: Int, uv: Vec2, char_h: Float) -> Float {
     if uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0 {
         return 0.0;
@@ -114,22 +110,15 @@ fn ttf_glyph_uv(atlas: Grid<Float as unorm8>, code: Int, uv: Vec2, char_h: Float
     let idx = code - 32;
     let ox = float((idx % 16) * 24);
     let oy = float((idx / 16) * 36);
-    let cx = 12.0 + (uv.x - 0.5) * 17.28;
-    let cy = 2.0 + uv.y * 32.0;
-    let cov = if char_h < 26.0 {
-        let step = clamp(32.0 / max(char_h, 6.0), 1.0, 4.5) * 0.25;
-        let x0 = clamp(cx - step, 0.5, 23.499);
-        let x1 = clamp(cx + step, 0.5, 23.499);
-        let y0 = clamp(cy - step, 0.5, 35.499);
-        let y1 = clamp(cy + step, 0.5, 35.499);
-        (at_linear(atlas, vec2(ox + x0, oy + y0))
-            + at_linear(atlas, vec2(ox + x1, oy + y0))
-            + at_linear(atlas, vec2(ox + x0, oy + y1))
-            + at_linear(atlas, vec2(ox + x1, oy + y1))) * 0.25
-    } else {
-        at_linear(atlas, vec2(ox + clamp(cx, 0.5, 23.499), oy + clamp(cy, 0.5, 35.499)))
-    };
-    return if cov > 0.002 { pow(saturate(cov * 1.16), 0.72) } else { 0.0 };
+    let cx = clamp(12.0 + (uv.x - 0.5) * 17.28, 0.5, 23.499);
+    let cy = clamp(2.0 + uv.y * 32.0, 0.5, 35.499);
+    let sd = at_linear(atlas, vec2(ox + cx, oy + cy));
+    if sd <= 0.14 { return 0.0; }
+    let px_tex = 32.0 / max(char_h, 5.5);
+    let aa = clamp(0.52 * px_tex / 8.0, 0.014, 0.21);
+    let opt_bold = clamp((15.0 - char_h) * 0.0040, 0.0, 0.030);
+    let edge = 0.495 - opt_bold;
+    return smoothstep(edge - aa, edge + aa, sd);
 }
 
 /// Character advance width in pixels for a line height of `char_h`.

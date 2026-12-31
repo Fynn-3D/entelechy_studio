@@ -38,29 +38,52 @@ fn draw_nebula_grid(
     n_count: Int,
     q: Vec2
 ) -> Vec4 {
+    let c_mid = rect_middle(canvas);
+    let c_sz = max(vec2(1.0, 1.0), rect_size(canvas));
+    let rel_c = (q - c_mid) / (c_sz * 0.5);
+    let rad_glow = exp(-dot(rel_c, rel_c) * 1.45);
+    let field_aura = vec4(mix(th.accent.rgb, th.accent2.rgb, saturate(0.5 - rel_c.y * 0.45)), rad_glow * 0.052);
+
     if is_galaxy_lod(u.cam_zoom) {
         let gp = screen_to_neb(canvas, u, q);
         let r = length(gp);
         let ring_d = abs(r - round(r / 900.0) * 900.0) * u.cam_zoom;
         let axis_d = min(abs(gp.x), abs(gp.y)) * u.cam_zoom;
-        return over(faded(vec4(th.grid_rgb, 0.07), cover(ring_d - 0.6)), faded(vec4(th.grid_rgb, 0.05), cover(axis_d - 0.5)));
+        let ang = atan2(gp.y, gp.x);
+        let sec = abs(fract(ang / 0.5235988 + 0.5) - 0.5) * 0.5235988 * r * u.cam_zoom;
+        let spoke = faded(vec4(th.accent2.rgb, 0.05), cover(sec - 0.45) * smoothstep(60.0, 320.0, r * u.cam_zoom));
+        let rings = over(faded(vec4(th.grid_rgb, 0.095), cover(ring_d - 0.6)), faded(vec4(th.grid_rgb, 0.06), cover(axis_d - 0.5)));
+        return over(field_aura, over(rings, spoke));
     }
 
     let gp = screen_to_neb(canvas, u, q);
     let step = if u.snap_enabled { 16.0 } else { 32.0 };
+    let major = step * 4.0;
     let nearest = round(gp / step) * step;
     let sp = neb_to_screen(canvas, u, nearest);
-    let base_dot = faded(vec4(th.grid_rgb, 0.12), cover(length(q - sp) - 0.95));
+    let base_dot = faded(vec4(th.grid_rgb, 0.11), cover(length(q - sp) - 0.85));
+
+    // Precision optical major crosshairs `+` at 4x intervals
+    let maj_p = round(gp / major) * major;
+    let msp = neb_to_screen(canvas, u, maj_p);
+    let md = abs(q - msp);
+    let arm = clamp(3.6 * u.cam_zoom, 2.2, 5.2);
+    let cross_cov = max(
+        cover(md.y - 0.45) * cover(md.x - arm),
+        cover(md.x - 0.45) * cover(md.y - arm)
+    );
+    let major_cross = faded(vec4(mix(th.grid_rgb, th.accent2.rgb, 0.45), 0.24), cross_cov);
+    let grid_base = over(field_aura, over(base_dot, major_cross));
 
     if u.drag_mode == 7 && u.snap_enabled && u.drag_index >= 0 && u.drag_index < n_count {
         let np = neb_to_screen(canvas, u, at(poses, u.drag_index).pos);
         let dx = abs(q.x - np.x);
         let dy = abs(q.y - np.y);
-        let vx = faded(vec4(th.accent.rgb, 0.24), exp(-(dx * dx) * 0.45));
-        let hy = faded(vec4(th.accent.rgb, 0.24), exp(-(dy * dy) * 0.45));
-        return over(base_dot, over(vx, hy));
+        let vx = faded(vec4(th.accent2.rgb, 0.30), exp(-(dx * dx) * 0.42));
+        let hy = faded(vec4(th.accent2.rgb, 0.30), exp(-(dy * dy) * 0.42));
+        return over(grid_base, over(vx, hy));
     }
-    return base_dot;
+    return grid_base;
 }
 
 /// O(1) tone-mapped readout of the canvas-local `Grid<IVec2>` edge & half-res Galaxy starlight buffers.
@@ -281,10 +304,26 @@ fn draw_nebula_node_capsule(
         draw_type_preview_atlas(type_atlas, n, thumbs, tr, tbd, q)
     } else { clear() };
 
-    let role_col = if n.is_output { th.accent2 } else if n.is_stateful { th.state_accent } else { vec4(th.dim.rgb, 0.78) };
-    let pip_r = 2.0 * z;
+    let role_col = if n.is_output { th.accent2 } else if n.is_stateful { th.state_accent } else { vec4(th.accent.rgb, 0.85) };
+    let pip_r = 2.1 * z;
     let pip_c = vec2(nr.lo.x + 8.5 * z, nr.lo.y + 9.5 * z);
-    let badge_dot = fill(Rect { lo: pip_c - vec2(pip_r, pip_r), hi: pip_c + vec2(pip_r, pip_r) }, 0.0, role_col, q);
+    let pip_d = length(q - pip_c);
+    let pip_aura = if contains(nr, q) && q.y <= div_y + 2.0 * z {
+        faded(vec4(role_col.rgb, 0.24), exp(-(pip_d * pip_d) / max(1.0, 120.0 * z * z)))
+    } else { clear() };
+    let top_prism = if contains(nr, q) && (q.y - nr.lo.y) <= max(1.2, 1.4 * z) {
+        let tu = saturate((q.x - nr.lo.x) / max(1.0, rect_size(nr).x));
+        let prgb = mix(c0.rgb, th.accent2.rgb, tu);
+        vec4(prgb, 0.42 * (1.0 - abs(tu * 2.0 - 1.0) * 0.65))
+    } else { clear() };
+    let heat_bar = if heat > 0.02 && contains(nr, q) && (nr.hi.y - q.y) <= max(1.5, 1.8 * z) {
+        let hx = saturate((q.x - nr.lo.x) / max(1.0, rect_size(nr).x));
+        if hx <= heat {
+            let hrgb = mix(th.accent.rgb, mix(th.accent2.rgb, vec3(1.0, 0.72, 0.24), heat), hx / max(0.01, heat));
+            vec4(hrgb, 0.85)
+        } else { clear() }
+    } else { clear() };
+    let badge_dot = over(over(over(pip_aura, top_prism), heat_bar), fill(Rect { lo: pip_c - vec2(pip_r, pip_r), hi: pip_c + vec2(pip_r, pip_r) }, 0.0, role_col, q));
 
     let near_port_edge = if vflow { abs(q.y - nr.lo.y) <= 9.0 * z || abs(q.y - nr.hi.y) <= 9.0 * z } else { abs(q.x - nr.lo.x) <= 9.0 * z || abs(q.x - nr.hi.x) <= 9.0 * z };
     let wiring = u.drag_mode == 8 && u.wire_src_port >= 0 && u.wire_src_port < port_count;

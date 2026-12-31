@@ -37,19 +37,26 @@ fn eval_rect_basic(r: Rect, fc: Vec4, bd: Vec4, rad: Float, bw: Float, q: Vec2) 
     return over(fl, b);
 }
 
-fn eval_slider(r: Rect, track_col: Vec4, fill_col: Vec4, knob_col: Vec4, ring_col: Vec4, pp: Vec4, q: Vec2) -> Vec4 {
+fn eval_slider(r: Rect, track_col: Vec4, fill_col: Vec4, knob_col: Vec4, ring_col: Vec4, pp: Vec4, th: ThemePalette, now: Float, q: Vec2) -> Vec4 {
     let rad = pp.x;
     let frac = pp.y;
     let kr = pp.z;
     let rw = pp.w;
-    let fill_hi = r.lo.x + (r.hi.x - r.lo.x) * frac;
+    let span_x = max(1.0, r.hi.x - r.lo.x);
+    let fill_hi = r.lo.x + span_x * frac;
     let filled = Rect { lo: r.lo, hi: vec2(max(r.lo.x + max(1.0, rad * 0.6), fill_hi), r.hi.y) };
-    let track = over(fill(r, rad, track_col, q), fill(filled, rad, fill_col, q));
+    let u_x = saturate((q.x - r.lo.x) / span_x);
+    let v_y = saturate((q.y - r.lo.y) / max(1.0, r.hi.y - r.lo.y));
+    let pulse = 0.5 + 0.5 * sin(u_x * 9.0 - now * 2.6);
+    let bar_rgb = mix(fill_col.rgb, th.accent2.rgb, saturate(u_x * 0.78 + 0.12 * pulse)) + vec3(0.14, 0.14, 0.16) * smoothstep(0.45, 0.0, v_y);
+    let track = over(fill(r, rad, track_col, q), fill(filled, rad, vec4(bar_rgb, fill_col.a), q));
     if kr <= 0.1 { return track; }
     let knob = vec2(clamp(fill_hi, r.lo.x + kr, r.hi.x - kr), rect_middle(r).y);
+    let dk = length(q - knob);
+    let halo = faded(vec4(mix(fill_col.rgb, th.accent2.rgb, frac), 0.34), exp(-(dk * dk) / max(1.0, kr * kr * 2.8)));
     let h_disc = disc(knob, kr, knob_col, q);
-    let h_ring = if rw > 0.1 { ring(knob, kr, rw, ring_col, q) } else { clear() };
-    return over(track, over(h_disc, h_ring));
+    let h_ring = if rw > 0.1 { ring(knob, kr, rw, vec4(mix(ring_col.rgb, th.accent2.rgb, frac), ring_col.a), q) } else { clear() };
+    return over(track, over(halo, over(h_disc, h_ring)));
 }
 
 fn eval_sharp(r: Rect, bg_top: Vec4, bg_bot: Vec4, gc0: Vec4, gc1: Vec4, gc2: Vec4, pp: Vec4, rail_rgb: IVec4, h0: Int, h1: Int, q: Vec2) -> Vec4 {
@@ -124,10 +131,18 @@ fn eval_opacity_ctl(r: Rect, bg: Vec4, bd: Vec4, pp: Vec4, state: Int, fades: In
     return vec4(res.rgb, res.a * f);
 }
 
-fn eval_tab_item(icon_atlas: Grid<Float as unorm8>, r: Rect, ink: Vec4, bg: Vec4, accent: Vec4, k: Float, glyph: Int, active: Int, q: Vec2) -> Vec4 {
+fn eval_tab_item(icon_atlas: Grid<Float as unorm8>, r: Rect, ink: Vec4, bg: Vec4, accent: Vec4, k: Float, glyph: Int, active: Int, th: ThemePalette, now: Float, q: Vec2) -> Vec4 {
     let base = fill(r, 4.0 * k, bg, q);
-    let ind = if active != 0 {
-        fill(Rect { lo: vec2(r.lo.x + 6.0 * k, r.hi.y - 1.8 * k), hi: vec2(r.hi.x - 6.0 * k, r.hi.y) }, 1.0 * k, accent, q)
+    let ind = if active != 0 && contains(r, q) {
+        let u_x = saturate((q.x - r.lo.x) / max(1.0, r.hi.x - r.lo.x));
+        let wave = 0.5 + 0.5 * sin(u_x * 6.2831853 - now * 2.2);
+        let beam_rgb = mix(accent.rgb, th.accent2.rgb, saturate(u_x * 0.72 + wave * 0.28));
+        let dy = max(0.0, r.hi.y - q.y);
+        let edge_fade = smoothstep(0.0, 0.16, u_x) * smoothstep(1.0, 0.84, u_x);
+        let aura = vec4(beam_rgb, exp(-(dy * dy) / max(1.0, 46.0 * k * k)) * 0.22 * edge_fade);
+        let line_r = Rect { lo: vec2(r.lo.x + 5.0 * k, r.hi.y - 1.8 * k), hi: vec2(r.hi.x - 5.0 * k, r.hi.y) };
+        let core = fill(line_r, 1.0 * k, vec4(mix(beam_rgb, th.ink.rgb, 0.22 * wave), 0.98), q);
+        over(aura, core)
     } else { clear() };
     let g = sample_icon_atlas(icon_atlas, 28 + clamp(glyph, 0, 4), vec2(r.lo.x + 11.0 * k, rect_middle(r).y), k, ink, q);
     return over(over(base, ind), g);
@@ -135,7 +150,7 @@ fn eval_tab_item(icon_atlas: Grid<Float as unorm8>, r: Rect, ink: Vec4, bg: Vec4
 
 fn eval_text_inline(atlas: Grid<Float as unorm8>, labels: Rows<Int>, slot: Int, len: Int, org: Vec2, ch: Float, t0: IVec4, t1: IVec4, col: Vec4, q: Vec2) -> Vec4 {
     let adv = ttf_advance(ch);
-    let rel = q - org;
+    let rel = q - floor(org);
     if rel.x < 0.0 || rel.y < 0.0 || rel.y >= ch || rel.x >= float(len) * adv { return clear(); }
     let idx = int(floor(rel.x / adv));
     if idx < 0 || idx >= len { return clear(); }
@@ -158,19 +173,21 @@ fn eval_text_wrap(
     c0: Vec4, c1: Vec4, c2: Vec4, c3: Vec4,
     q: Vec2
 ) -> Vec4 {
-    let scroll_y = pp.x;
+    let scroll_y = floor(pp.x);
     let ch = pp.y;
-    let line_h = pp.z;
+    let line_h = floor(pp.z + 0.5);
     let adv = ttf_advance(ch);
     let cols = max(8, int(floor(max(1.0, rect_size(box_r).x) / adv)));
-    let rel_x = q.x - box_r.lo.x;
-    let rel_y = q.y - box_r.lo.y + scroll_y;
+    let org = floor(box_r.lo);
+    let rel_x = q.x - org.x;
+    let rel_y = q.y - org.y + scroll_y;
     if rel_x < 0.0 || rel_y < 0.0 { return clear(); }
     let row = int(floor(rel_y / line_h));
+    let scan_bg = if (row % 2) == 1 { vec4(c2.rgb, 0.022) } else { clear() };
     let col = int(floor(rel_x / adv));
-    if col < 0 || col >= cols { return clear(); }
+    if col < 0 || col >= cols { return scan_bg; }
     let ly = rel_y - float(row) * line_h;
-    if ly >= ch { return clear(); }
+    if ly >= ch { return scan_bg; }
     let ci = row * cols + col;
     let code = if arg0 < 0 {
         if ci < 0 || ci >= arg1 { 0 }
@@ -181,20 +198,20 @@ fn eval_text_wrap(
         else if arg1 == 0 { at(proto_log, arg0).req[clamp(ci, 0, 95)] }
         else { at(proto_log, arg0).rep[clamp(ci, 0, 95)] }
     };
-    if code <= 32 { return clear(); }
+    if code <= 32 { return scan_bg; }
     let uv = vec2((rel_x - float(col) * adv) / adv, ly / ch);
     let cov = ttf_glyph_uv(atlas, code, uv, ch);
-    if cov <= 0.002 { return clear(); }
+    if cov <= 0.002 { return scan_bg; }
     let col_px = if code == 123 || code == 125 || code == 91 || code == 93 || code == 44 || code == 58 {
-        vec4(c1.rgb, 0.92)
+        vec4(mix(c0.rgb, c1.rgb, 0.42), 0.96)
     } else if code == 34 {
-        vec4(c2.rgb, 0.95)
+        vec4(mix(c2.rgb, vec3(1.0, 1.0, 1.0), 0.18), 0.98)
     } else if (code >= 48 && code <= 57) || code == 45 || code == 46 {
-        c3
+        vec4(mix(c3.rgb, vec3(1.0, 1.0, 1.0), 0.12), 1.0)
     } else {
-        vec4(c0.rgb, 0.94)
+        vec4(c0.rgb, 0.98)
     };
-    return faded(col_px, cov);
+    return over(scan_bg, faded(col_px, cov));
 }
 
 fn eval_color_swatch(sw: Rect, rgba: Vec4, bd: Vec4, k: Float, is_rgba: Int, q: Vec2) -> Vec4 {
@@ -441,8 +458,10 @@ kernel studio.view@1 {
         }
 
         let th = get_theme(u.theme_id);
+        let now = time();
+        let ptr = pointer();
         let glass = if in_apron {
-            draw_glass_drawer(glass_bg, win, ws.drawer, u.dock_edge, u.split_viewport, th, u.glass_opacity, k, q)
+            draw_glass_drawer(glass_bg, win, ws.drawer, u.dock_edge, u.split_viewport, th, u.glass_opacity, k, now, ptr, q)
         } else { clear() };
         let neb_px = if !u.drawer_collapsed && u.split_collapsed != 1 && u.pane_a_tab == 0 && contains(ws.pane_a_content, q) {
             let nsz = size(neb_layer);
@@ -456,7 +475,7 @@ kernel studio.view@1 {
         if bin.n <= 0 {
             return vec4(base_rgb, 1.0);
         }
-        let breath = 0.5 + 0.5 * sin(time() * 2.0);
+        let breath = 0.5 + 0.5 * sin(now * 2.0);
 
         var ui_px = clear();
         loop bin.n {
@@ -471,7 +490,7 @@ kernel studio.view@1 {
                         over(sh, eval_rect_basic(rr, fc, bd, pp.x, pp.y, q))
                     },
                     UiPrimBody.RectFeathered { dr, fill: fc, p: pp, dock } => vec4(fc.rgb, fc.a * drawer_world_edge_mask(ui_v2r(dr), dock, false, pp.x, q)),
-                    UiPrimBody.Slider { track, track_col, fill_col, knob_col, ring_col, p: pp } => eval_slider(ui_v2r(track), track_col, fill_col, knob_col, ring_col, pp, q),
+                    UiPrimBody.Slider { track, track_col, fill_col, knob_col, ring_col, p: pp } => eval_slider(ui_v2r(track), track_col, fill_col, knob_col, ring_col, pp, th, now, q),
                     UiPrimBody.Sharp { bg_top, bg_bot, gc0, gc1, gc2, p: pp, rail_rgb, h0, h1 } => eval_sharp(ui_v2r(p.rect), bg_top, bg_bot, gc0, gc1, gc2, pp, rail_rgb, h0, h1, q),
                     UiPrimBody.Disc { col: dc, p: pp } => disc(pp.xy, pp.z, dc, q),
                     UiPrimBody.RingDisc { ring_col, disc_col, p: pp, center } => over(ring(center.xy, pp.x, pp.y, ring_col, q), disc(center.xy, pp.z, disc_col, q)),
@@ -479,7 +498,7 @@ kernel studio.view@1 {
                     UiPrimBody.Chevron { col: cc, p: pp, dir } => ui_draw_soft_chevron(pp.xy, pp.z, pp.w, dir, cc, q),
                     UiPrimBody.IconGlyph { col: ic, p: pp, slot } => sample_icon_atlas(icon_atlas, slot, pp.xy, pp.z, ic, q),
                     UiPrimBody.IconBtn { r, ink, bg: bbg, bd, p: pp, strip, slot, badge } => eval_icon_btn(icon_atlas, ui_v2r(r), ink, bbg, bd, pp, strip, slot, badge, q),
-                    UiPrimBody.TabItem { r, ink, bg: bbg, accent, p: pp, glyph, active } => eval_tab_item(icon_atlas, ui_v2r(r), ink, bbg, accent, pp.x, glyph, active, q),
+                    UiPrimBody.TabItem { r, ink, bg: bbg, accent, p: pp, glyph, active } => eval_tab_item(icon_atlas, ui_v2r(r), ink, bbg, accent, pp.x, glyph, active, th, now, q),
                     UiPrimBody.TextInline { col: tc2, p: pp, t0, t1, slot, len } => eval_text_inline(font_atlas, labels, slot, len, pp.xy, pp.z, t0, t1, tc2, q),
                     UiPrimBody.Preview { bd, out_kind, thumb_slot } => draw_type_preview_kind(type_atlas, out_kind, thumb_slot, thumbs, ui_v2r(p.rect), bd, q),
                     UiPrimBody.Sash { span, p: pp, state, flags } => ui_draw_feathered_sash(ui_v2r(span), pp.x, (flags % 2) != 0, (flags / 2) != 0, th.sash_base, th.sash_inner, th.accent.rgb, th.accent2.rgb, th.ink.rgb, breath, (state % 2) != 0, (state / 2) != 0, pp.z, q),
