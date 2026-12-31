@@ -354,8 +354,15 @@ kernel studio.state_step@1 {
         let next_focus_last_group = if next_focus_group >= 0 { next_focus_group } else { prev_u.focus_last_group };
         let next_focus_fade = if next_focus_group >= 0 { min(1.0, prev_u.focus_fade + 0.14) } else { max(0.0, prev_u.focus_fade - 0.16) };
 
-        // Scene `PARAMS` slider / deck / HSV+RGBA color wheel (reading exact ECS `cards[0..31]`)
-        let click_param = ui_clicked && hk == 52 && hi >= 0 && hi < p_count;
+        // Scene `PARAMS` slider / deck / HSV+RGBA color wheel / 1-click Reset (ECS `cards[0..31]`)
+        let rst_p_btn = ui_clicked && hk == 69 && hi >= 0 && hi < p_count;
+        let rst_p_alt = ui_clicked && k_alt && hk == 52 && hi >= 0 && hi < p_count;
+        let rst_p_rmb = rmb_tap && !prev_u.pie_open && raw_hk == 52 && raw_hi >= 0 && raw_hi < p_count;
+        let rst_p_idx = if rst_p_btn || rst_p_alt { hi } else if rst_p_rmb { raw_hi } else { -1 };
+        let rsp = if rst_p_idx >= 0 { at(params, rst_p_idx) } else { at(params, 0) };
+        let reset_scene_param = rst_p_idx >= 0 && rsp.valid && rsp.kind <= 2;
+
+        let click_param = ui_clicked && !k_alt && hk == 52 && hi >= 0 && hi < p_count;
         let cp = if click_param { at(params, hi) } else { at(params, 0) };
         let p_single_c = (at(cards, 0).flags / 4) % 2 != 0;
         let cp_is_color = click_param && cp.valid && is_color_param_row(cp);
@@ -403,8 +410,16 @@ kernel studio.state_step@1 {
         let slider_val = if keep_slider && k_shift && slider_p.kind == 0 { round(mix(prev_u.drag_value, raw_slider_val, 0.14) * 1000.0) * 0.001 } else { raw_slider_val };
         let slider_moved = keep_slider && abs(slider_val - prev_u.drag_value) > 0.0005;
 
-        // `INSPECT` node-local params & HSV+RGBA color wheel (unified in `params[p_count..np_end]`, ECS `cards[0..19]`)
-        let click_np = ui_clicked && hk == 58 && hi >= p_count && hi < np_end;
+        // `INSPECT` node-local params & HSV+RGBA color wheel / 1-click Reset (unified in `params[p_count..np_end]`, ECS `cards[0..19]`)
+        let rst_np_btn = ui_clicked && hk == 70 && hi >= p_count && hi < np_end;
+        let rst_np_alt = ui_clicked && k_alt && hk == 58 && hi >= p_count && hi < np_end;
+        let rst_np_rmb = rmb_tap && !prev_u.pie_open && raw_hk == 58 && raw_hi >= p_count && raw_hi < np_end;
+        let rst_np_idx = if rst_np_btn || rst_np_alt { hi } else if rst_np_rmb { raw_hi } else { -1 };
+        let rnp = if rst_np_idx >= p_count && rst_np_idx < np_end { at(params, rst_np_idx) } else { at(params, 0) };
+        let reset_node_param = rst_np_idx >= p_count && rnp.valid && rnp.kind <= 2;
+        let rst_np_uses_scene = reset_node_param && rnp.scene_param >= 0 && rnp.scene_param < p_count;
+
+        let click_np = ui_clicked && !k_alt && hk == 58 && hi >= p_count && hi < np_end;
         let cnp = if click_np { at(params, hi) } else { at(params, 0) };
         let cnp_card = if click_np { uc_find_rect(cards, 0, 20, hi, pb_area) } else { pb_area };
         let np_single_c = (at(cards, 0).flags / 4) % 2 != 0;
@@ -552,6 +567,9 @@ kernel studio.state_step@1 {
             else if toggle_thumbs { 16 } else if ui_clicked && hk == 10 { 4 } else if click_reset_all { 5 }
             else if click_reset_node { 6 } else if click_delete_node { 7 } else if wire_completed { 8 }
             else if click_unwire_port { 9 } else if click_preview_node { 10 } else if pick_kernel { 11 }
+            else if reset_scene_param { if rsp.kind == 2 { 3 } else if rsp.kind == 1 { 2 } else { 1 } }
+            else if rst_np_uses_scene { if rnp.kind == 2 { 3 } else if rnp.kind == 1 { 2 } else { 1 } }
+            else if reset_node_param { 14 }
             else if ne.commit_param { if ne_p_row.kind == 1 { 2 } else { 1 } }
             else if ne_np_uses_scene_param { if ne_np_row.kind == 1 { 2 } else { 1 } }
             else if ne.commit_np { 14 }
@@ -566,12 +584,15 @@ kernel studio.state_step@1 {
         let cmd_param = if click_proto_op { hi } else if pi.fire { 0 }
             else if click_reset_node { reset_node_target } else if click_preview_node { preview_target }
             else if click_unwire_port { unwire_target } else if pick_kernel { hi } else if click_delete_node { del_target }
-            else if wire_completed { wire_in_port } else if ne.commit_param { prev_u.num_edit_idx }
+            else if wire_completed { wire_in_port }
+            else if reset_scene_param { rst_p_idx } else if rst_np_uses_scene { rnp.scene_param } else if reset_node_param { rst_np_idx }
+            else if ne.commit_param { prev_u.num_edit_idx }
             else if ne_np_uses_scene_param { ne_np_row.scene_param } else if ne.commit_np { prev_u.num_edit_idx }
             else if p_edit_color { pc_idx } else if np_color_uses_scene_param || np_uses_scene_param { np_trow.scene_param }
             else if np_edit_scalar || np_edit_rgb { np_target } else if click_deck || click_bool || click_slider { hi }
             else if slider_moved { prev_u.drag_index } else { -1 };
         let cmd_value = if toggle_thumbs { if next_thumbs_enabled { 1.0 } else { 0.0 } }
+            else if reset_scene_param { rsp.default_value } else if reset_node_param { rnp.default_value }
             else if ne.commit_param { ne.p_val } else if ne.commit_np { ne.np_val }
             else if cnp_is_bool { if cnp.value > 0.5 { 0.0 } else { 1.0 } } else if np_edit_scalar { np_scalar_val }
             else if click_bool { if cp.value > 0.5 { 0.0 } else { 1.0 } } else if click_deck || click_slider || slider_moved { slider_val } else { 0.0 };

@@ -395,7 +395,7 @@ fn resolve_studio_cursor(
     let is_ns = (next_drag_mode == 2 && !is_side_dock(next_dock_edge)) || (next_drag_mode == 3 && !ws.split_horiz) || hw_cursor == 5;
     let is_clickable = next_pie_open || hw_cursor == 1
         || hk == 40 || hk == 45 || hk == 47 || hk == 48 || hk == 52 || hk == 56 || hk == 58 || hk == 59
-        || hk == 63 || hk == 65 || hk == 66 || hk == 67 || hk == 68;
+        || hk == 63 || hk == 65 || hk == 66 || hk == 67 || hk == 68 || hk == 69 || hk == 70;
     let drag_wheel_cross = (next_drag_mode == 13 || (next_drag_mode == 9 && np_is_rgb)) && (next_drag_chan == 0 || next_drag_chan == 1);
     return if next_drag_mode == 6 || next_drag_mode == 7 || next_drag_mode == 4 || next_drag_mode == 12 {
         3

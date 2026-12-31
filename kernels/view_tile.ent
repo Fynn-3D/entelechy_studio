@@ -49,7 +49,16 @@ fn eval_slider(r: Rect, track_col: Vec4, fill_col: Vec4, knob_col: Vec4, ring_co
     let v_y = saturate((q.y - r.lo.y) / max(1.0, r.hi.y - r.lo.y));
     let pulse = 0.5 + 0.5 * sin(u_x * 9.0 - now * 2.6);
     let bar_rgb = mix(fill_col.rgb, th.accent2.rgb, saturate(u_x * 0.78 + 0.12 * pulse)) + vec3(0.14, 0.14, 0.16) * smoothstep(0.45, 0.0, v_y);
-    let track = over(fill(r, rad, track_col, q), fill(filled, rad, vec4(bar_rgb, fill_col.a), q));
+    let base_trk = over(fill(r, rad, track_col, q), outline(r, rad, 0.85, vec4(th.border_rgb, 0.24), q));
+    // Subtle calibrated instrument quarter-ticks (25% / 50% / 75%) inside the recessed channel
+    let ticks = if contains(r, q) {
+        let d25 = abs(q.x - (r.lo.x + span_x * 0.25));
+        let d50 = abs(q.x - (r.lo.x + span_x * 0.50));
+        let d75 = abs(q.x - (r.lo.x + span_x * 0.75));
+        let td = min(min(d25, d50), d75);
+        faded(vec4(th.ink.rgb, if d50 < 1.0 { 0.22 } else { 0.14 }), cover(td - 0.45))
+    } else { clear() };
+    let track = over(over(base_trk, ticks), fill(filled, rad, vec4(bar_rgb, fill_col.a), q));
     if kr <= 0.1 { return track; }
     let knob = vec2(clamp(fill_hi, r.lo.x + kr, r.hi.x - kr), rect_middle(r).y);
     let dk = length(q - knob);

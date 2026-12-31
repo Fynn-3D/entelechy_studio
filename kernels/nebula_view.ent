@@ -42,7 +42,7 @@ fn draw_nebula_grid(
     let c_sz = max(vec2(1.0, 1.0), rect_size(canvas));
     let rel_c = (q - c_mid) / (c_sz * 0.5);
     let rad_glow = exp(-dot(rel_c, rel_c) * 1.45);
-    let field_aura = vec4(mix(th.accent.rgb, th.accent2.rgb, saturate(0.5 - rel_c.y * 0.45)), rad_glow * 0.052);
+    let field_aura = vec4(mix(th.accent.rgb, th.accent2.rgb, saturate(0.5 - rel_c.y * 0.45)), rad_glow * 0.020);
 
     if is_galaxy_lod(u.cam_zoom) {
         let gp = screen_to_neb(canvas, u, q);
@@ -51,8 +51,8 @@ fn draw_nebula_grid(
         let axis_d = min(abs(gp.x), abs(gp.y)) * u.cam_zoom;
         let ang = atan2(gp.y, gp.x);
         let sec = abs(fract(ang / 0.5235988 + 0.5) - 0.5) * 0.5235988 * r * u.cam_zoom;
-        let spoke = faded(vec4(th.accent2.rgb, 0.05), cover(sec - 0.45) * smoothstep(60.0, 320.0, r * u.cam_zoom));
-        let rings = over(faded(vec4(th.grid_rgb, 0.095), cover(ring_d - 0.6)), faded(vec4(th.grid_rgb, 0.06), cover(axis_d - 0.5)));
+        let spoke = faded(vec4(th.accent2.rgb, 0.028), cover(sec - 0.45) * smoothstep(60.0, 320.0, r * u.cam_zoom));
+        let rings = over(faded(vec4(th.grid_rgb, 0.055), cover(ring_d - 0.55)), faded(vec4(th.grid_rgb, 0.035), cover(axis_d - 0.45)));
         return over(field_aura, over(rings, spoke));
     }
 
@@ -61,18 +61,18 @@ fn draw_nebula_grid(
     let major = step * 4.0;
     let nearest = round(gp / step) * step;
     let sp = neb_to_screen(canvas, u, nearest);
-    let base_dot = faded(vec4(th.grid_rgb, 0.11), cover(length(q - sp) - 0.85));
+    let base_dot = faded(vec4(th.grid_rgb, 0.045), cover(length(q - sp) - 0.72));
 
-    // Precision optical major crosshairs `+` at 4x intervals
+    // Whisper-refined engraved major crosshairs `+` at 4x intervals
     let maj_p = round(gp / major) * major;
     let msp = neb_to_screen(canvas, u, maj_p);
     let md = abs(q - msp);
-    let arm = clamp(3.6 * u.cam_zoom, 2.2, 5.2);
+    let arm = clamp(2.8 * u.cam_zoom, 1.8, 3.8);
     let cross_cov = max(
-        cover(md.y - 0.45) * cover(md.x - arm),
-        cover(md.x - 0.45) * cover(md.y - arm)
+        cover(md.y - 0.38) * cover(md.x - arm),
+        cover(md.x - 0.38) * cover(md.y - arm)
     );
-    let major_cross = faded(vec4(mix(th.grid_rgb, th.accent2.rgb, 0.45), 0.24), cross_cov);
+    let major_cross = faded(vec4(mix(th.grid_rgb, th.border_rgb, 0.55), 0.105), cross_cov);
     let grid_base = over(field_aura, over(base_dot, major_cross));
 
     if u.drag_mode == 7 && u.snap_enabled && u.drag_index >= 0 && u.drag_index < n_count {
@@ -250,8 +250,9 @@ fn draw_nebula_node_capsule(
     let stack_back = if is_folded_lead {
         let s1 = Rect { lo: nr.lo + vec2(3.5 * z, 3.5 * z), hi: nr.hi + vec2(3.5 * z, 3.5 * z) };
         let s2 = Rect { lo: nr.lo + vec2(6.5 * z, 6.5 * z), hi: nr.hi + vec2(6.5 * z, 6.5 * z) };
-        let b2 = over(fill(s2, 0.0, vec4(th.card_rgb * 0.72, 0.64), q), outline(s2, 0.0, max(0.9, 1.0 * z), vec4(th.accent.rgb, 0.28), q));
-        let b1 = over(fill(s1, 0.0, vec4(th.card_rgb * 0.86, 0.80), q), outline(s1, 0.0, max(0.9, 1.0 * z), vec4(th.accent.rgb, 0.46), q));
+        let sbw = clamp(0.85 + 0.06 * z, 0.85, 1.05);
+        let b2 = over(fill(s2, 0.0, vec4(th.card_rgb * 0.72, 0.64), q), outline(s2, 0.0, sbw, vec4(th.accent.rgb, 0.28), q));
+        let b1 = over(fill(s1, 0.0, vec4(th.card_rgb * 0.86, 0.80), q), outline(s1, 0.0, sbw, vec4(th.accent.rgb, 0.46), q));
         over(b2, b1)
     } else { clear() };
 
@@ -280,11 +281,12 @@ fn draw_nebula_node_capsule(
         else if hovered { vec4(th.accent2.rgb, 0.28) }
         else { vec4(th.border_rgb, 0.14) };
 
-    let bw = if previewed || selected || dragging { max(1.2, 1.45 * z) } else { max(1.0, 1.05 * z) };
-    let glow_s = if previewed || selected || dragging { 0.18 } else if in_spotlight { 0.14 } else if hovered { 0.12 } else { 0.06 };
+    // Screen-space hairline border & accents so zooming to 2.4x stays CAD-crisp (never chunky!)
+    let bw = if previewed || selected || dragging { clamp(1.15 + 0.12 * z, 1.15, 1.45) } else { clamp(0.85 + 0.08 * z, 0.85, 1.05) };
+    let glow_s = if previewed || selected || dragging { 0.16 } else if in_spotlight { 0.12 } else if hovered { 0.10 } else { 0.05 };
     let card_box = ui_draw_sharp_box(nr, bw, vflow, bg_top, bg_bot, c0, c1, c2, glow_s, q);
 
-    let rail_w = max(1.4, 1.8 * z);
+    let rail_w = clamp(1.6 + 0.25 * z, 1.5, 2.2);
     let left_rail = if contains(nr, q) && (q.x - nr.lo.x) <= rail_w && (selected || previewed || in_spotlight || n.is_output || n.is_stateful) {
         let rv = saturate((q.y - nr.lo.y) / max(1.0, rect_size(nr).y));
         let rail_rgb = if previewed { th.accent2.rgb } else if selected || in_spotlight { th.accent.rgb } else if n.is_output { th.accent2.rgb } else { th.state_accent.rgb };
@@ -305,22 +307,22 @@ fn draw_nebula_node_capsule(
     } else { clear() };
 
     let role_col = if n.is_output { th.accent2 } else if n.is_stateful { th.state_accent } else { vec4(th.accent.rgb, 0.85) };
-    let pip_r = 2.1 * z;
+    let pip_r = clamp(2.0 * z, 1.6, 2.8);
     let pip_c = vec2(nr.lo.x + 8.5 * z, nr.lo.y + 9.5 * z);
     let pip_d = length(q - pip_c);
     let pip_aura = if contains(nr, q) && q.y <= div_y + 2.0 * z {
-        faded(vec4(role_col.rgb, 0.24), exp(-(pip_d * pip_d) / max(1.0, 120.0 * z * z)))
+        faded(vec4(role_col.rgb, 0.22), exp(-(pip_d * pip_d) / max(1.0, 110.0 * z * z)))
     } else { clear() };
-    let top_prism = if contains(nr, q) && (q.y - nr.lo.y) <= max(1.2, 1.4 * z) {
+    let top_prism = if contains(nr, q) && (q.y - nr.lo.y) <= clamp(0.9 + 0.12 * z, 0.9, 1.2) {
         let tu = saturate((q.x - nr.lo.x) / max(1.0, rect_size(nr).x));
         let prgb = mix(c0.rgb, th.accent2.rgb, tu);
-        vec4(prgb, 0.42 * (1.0 - abs(tu * 2.0 - 1.0) * 0.65))
+        vec4(prgb, 0.38 * (1.0 - abs(tu * 2.0 - 1.0) * 0.65))
     } else { clear() };
-    let heat_bar = if heat > 0.02 && contains(nr, q) && (nr.hi.y - q.y) <= max(1.5, 1.8 * z) {
+    let heat_bar = if heat > 0.02 && contains(nr, q) && (nr.hi.y - q.y) <= clamp(1.3 + 0.15 * z, 1.2, 1.6) {
         let hx = saturate((q.x - nr.lo.x) / max(1.0, rect_size(nr).x));
         if hx <= heat {
             let hrgb = mix(th.accent.rgb, mix(th.accent2.rgb, vec3(1.0, 0.72, 0.24), heat), hx / max(0.01, heat));
-            vec4(hrgb, 0.85)
+            vec4(hrgb, 0.82)
         } else { clear() }
     } else { clear() };
     let badge_dot = over(over(over(pip_aura, top_prism), heat_bar), fill(Rect { lo: pip_c - vec2(pip_r, pip_r), hi: pip_c + vec2(pip_r, pip_r) }, 0.0, role_col, q));
@@ -363,14 +365,14 @@ fn draw_nebula_node_capsule(
                         else if p.previous { th.state_accent }
                         else if p.is_output { role_col }
                         else { vec4(th.wire_rgb, 0.85) };
-                    let sr = if is_hov || is_src { 3.8 * z } else if compat { (3.3 + 0.7 * breath) * z } else if unwired_in { 3.0 * z } else { 2.6 * z };
+                    let sr = if is_hov || is_src { clamp(3.6 * z, 3.0, 4.8) } else if compat { clamp((3.2 + 0.6 * breath) * z, 2.8, 4.4) } else if unwired_in { clamp(2.8 * z, 2.4, 3.8) } else { clamp(2.5 * z, 2.0, 3.4) };
                     let pin_r = Rect { lo: sp - vec2(sr, sr), hi: sp + vec2(sr, sr) };
                     let halo = if is_hov || compat || is_src {
-                        let hr = sr + 2.2 * z;
-                        outline(Rect { lo: sp - vec2(hr, hr), hi: sp + vec2(hr, hr) }, 0.0, 1.0 * z, vec4(scol.rgb, 0.78), q)
+                        let hr = sr + 2.0;
+                        outline(Rect { lo: sp - vec2(hr, hr), hi: sp + vec2(hr, hr) }, 0.0, clamp(0.85 + 0.10 * z, 0.85, 1.1), vec4(scol.rgb, 0.78), q)
                     } else { clear() };
                     let pin_px = if unwired_in && !is_hov && !is_src {
-                        over(fill(pin_r, 0.0, vec4(th.card_rgb, 0.94), q), outline(pin_r, 0.0, max(1.1, 1.2 * z), scol, q))
+                        over(fill(pin_r, 0.0, vec4(th.card_rgb, 0.94), q), outline(pin_r, 0.0, clamp(0.95 + 0.10 * z, 0.95, 1.15), scol, q))
                     } else {
                         fill(pin_r, 0.0, scol, q)
                     };
@@ -392,7 +394,7 @@ fn draw_nebula_node_capsule(
         } else {
             let b_hov = u.hover_kind == 48 && u.hover_index == n.group;
             let b_bg = fill(br, 0.0, if is_folded_lead { vec4(th.accent.rgb, if b_hov { 0.42 } else { 0.24 }) } else if b_hov { vec4(th.btn_hover_rgb, 0.85) } else { vec4(th.btn_rgb, 0.42) }, q);
-            let b_bd = outline(br, 0.0, max(0.8, 0.9 * z), if is_folded_lead || b_hov { vec4(th.accent.rgb, 0.82) } else { vec4(th.border_rgb, 0.28) }, q);
+            let b_bd = outline(br, 0.0, clamp(0.8 + 0.06 * z, 0.8, 1.0), if is_folded_lead || b_hov { vec4(th.accent.rgb, 0.82) } else { vec4(th.border_rgb, 0.28) }, q);
             let chev_pt = if is_folded_lead { vec2(br.lo.x + 4.8 * z, rect_middle(br).y) } else { rect_middle(br) };
             let r_ch = 2.0 * z;
             let t_ch = max(0.85, 1.05 * z);

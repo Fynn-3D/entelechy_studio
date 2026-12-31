@@ -60,31 +60,38 @@ kernel studio.emit_pane_b@1 {
             return up_scrollbar(ui_v2r(w.rect), w.val0, w.val1, w.val2, false, u.hover_wid == wid, u.drag_mode == 12 && u.drag_index == did, s, ui_r2v(content));
         }
 
-        // ---------------- Tab 0: `PARAMS` Scene Parameters
-        if u.pane_b_tab == 0 {
-            let p_count = max(0, min(st.param_count, size(params)));
-            if p_count == 0 {
-                if slot == 0 { return up_text_slot(vec2(area.lo.x + 8.0 * k, area.lo.y + 10.0 * k), 14.0 * k, 14, 8, area4, th.dim); }
-                return up_empty();
-            }
-            let ci = slot / 7;
-            let sub = slot % 7;
-            if ci >= 27 { return up_empty(); }
+        // ---------------- Unified Param Card Dispatch (`PARAMS` 0..22 x 8 OR `INSPECT` local params 0..13 x 8)
+        let p_count = max(0, min(st.param_count, size(params)));
+        let n_count = max(0, min(st.node_count, size(nodes)));
+        let sel = if u.selected_node >= 0 && u.selected_node < n_count { u.selected_node } else { -1 };
+        let body_clip = vec4(area.lo.x, area.lo.y + 116.0 * k, area.hi.x, area.hi.y);
+
+        if u.pane_b_tab == 0 && p_count == 0 {
+            if slot == 0 { return up_text_slot(vec2(area.lo.x + 8.0 * k, area.lo.y + 10.0 * k), 14.0 * k, 14, 8, area4, th.dim); }
+            return up_empty();
+        }
+        let is_sp = u.pane_b_tab == 0 && p_count > 0;
+        let is_np = u.pane_b_tab == 1 && sel >= 0 && slot >= 18 && slot <= 129;
+        if is_sp || is_np {
+            let ci = if is_np { (slot - 18) / 8 } else { slot / 8 };
+            let sub = if is_np { (slot - 18) % 8 } else { slot % 8 };
+            if ci >= (if is_np { 14 } else { 23 }) { return up_empty(); }
             let pc = at(cards, ci);
             if !pc.valid || !pc.visible { return up_empty(); }
             let idx = pc.target_idx;
-            if idx < 0 || idx >= p_count { return up_empty(); }
+            let lo_idx = if is_np { p_count } else { 0 };
+            let hi_idx = if is_np { min(size(params), p_count + max(0, st.node_param_count)) } else { p_count };
+            if idx < lo_idx || idx >= hi_idx { return up_empty(); }
             let p = at(params, idx);
             if !p.valid { return up_empty(); }
             let is_c = (pc.flags % 2) != 0;
             let single_c = (pc.flags / 4) % 2 != 0;
-            let sw_count = max(0, min(st.swatch_count, size(swatches)));
-            return emit_scene_param_sub(sub, p, idx, is_c, single_c, uc_v2r(pc.rect), area4, swatches, sw_count, u, th, s);
+            let sw_count = if is_np { 0 } else { max(0, min(st.swatch_count, size(swatches))) };
+            let pclip = if is_np { body_clip } else { area4 };
+            return emit_param_card_sub(is_np, sub, p, idx, is_c, single_c, uc_v2r(pc.rect), pclip, swatches, sw_count, u, th, s);
         }
 
-        // ---------------- Tab 1: `INSPECT` Selected Node Inspector
-        let n_count = max(0, min(st.node_count, size(nodes)));
-        let sel = if u.selected_node >= 0 && u.selected_node < n_count { u.selected_node } else { -1 };
+        // ---------------- Tab 1: `INSPECT` Selected Node Header + Input Ports
         if sel < 0 {
             if slot == 0 { return up_text_slot(vec2(area.lo.x + 8.0 * k, area.lo.y + 10.0 * k), 14.0 * k, 27, 7, area4, th.dim); }
             return up_empty();
@@ -94,7 +101,6 @@ kernel studio.emit_pane_b@1 {
         let card = Rect { lo: area.lo, hi: vec2(area.hi.x, min(area.hi.y, area.lo.y + 116.0 * k)) };
         let card4 = ui_r2v(card);
         let role_col = if st.preview_node == sel || n.is_output { th.accent2 } else if n.is_stateful { th.state_accent } else { th.dim };
-        let body_clip = vec4(area.lo.x, area.lo.y + 116.0 * k, area.hi.x, area.hi.y);
 
         // Slots 0..17: Selected Node Header Card + Optional Live Preview Card
         if slot <= 17 {
@@ -150,21 +156,6 @@ kernel studio.emit_pane_b@1 {
             let ih = iw * 0.75;
             let pc = rect_middle(pv_card);
             return up_preview(Rect { lo: pc - vec2(iw * 0.5, ih * 0.5), hi: pc + vec2(iw * 0.5, ih * 0.5) }, body_clip, n.out_kind, n.thumb_slot, vec4(role_col.rgb, 0.70));
-        }
-
-        // Slots 18..129: Up to 16 Local Node Params (`cards[0..15]` x 7)
-        if slot >= 18 && slot <= 129 {
-            let p_count = max(0, min(st.param_count, size(params)));
-            let np_end = min(size(params), p_count + max(0, st.node_param_count));
-            let ci = (slot - 18) / 7;
-            let sub = (slot - 18) % 7;
-            let nc = at(cards, ci);
-            if !nc.valid || !nc.visible { return up_empty(); }
-            let np_idx = nc.target_idx;
-            if np_idx < p_count || np_idx >= np_end { return up_empty(); }
-            let is_c = (nc.flags % 2) != 0;
-            let single_c = (nc.flags / 4) % 2 != 0;
-            return emit_node_param_sub(sub, at(params, np_idx), np_idx, is_c, single_c, uc_v2r(nc.rect), body_clip, u, th, s);
         }
 
         // Slots 130..189: Up to 12 Input Ports (`cards[20..31]` x 5: card, dot, name, type_name, unwire X)

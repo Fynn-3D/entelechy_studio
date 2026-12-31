@@ -337,8 +337,8 @@ kernel studio.emit_chrome@1 {
             }
             let hw = if u.hover_wid >= 0 && u.hover_wid < size(widgets) { at(widgets, u.hover_wid) } else { ui_empty_widget() };
             let has_ecs = hw.valid && hw.hint_slot >= 0 && hw.hint_len > 0;
-            let h_slot = if has_ecs { hw.hint_slot } else if u.drag_mode == 5 { 36 } else if u.hover_kind == 56 { 42 } else if u.drag_mode == 8 { 41 } else { theme_label_slot(u.theme_id) };
-            let h_len = if has_ecs { hw.hint_len } else if u.drag_mode == 5 { 5 } else if u.hover_kind == 56 { 6 } else if u.drag_mode == 8 { 4 } else { theme_label_len(u.theme_id) };
+            let h_slot = if has_ecs { hw.hint_slot } else if u.hover_kind == 69 || u.hover_kind == 70 { 5 } else if u.drag_mode == 5 { 36 } else if u.hover_kind == 56 { 42 } else if u.drag_mode == 8 { 41 } else { theme_label_slot(u.theme_id) };
+            let h_len = if has_ecs { hw.hint_len } else if u.hover_kind == 69 || u.hover_kind == 70 { 5 } else if u.drag_mode == 5 { 5 } else if u.hover_kind == 56 { 6 } else if u.drag_mode == 8 { 4 } else { theme_label_len(u.theme_id) };
             let pct = int(round(u.glass_opacity * 100.0));
             let pw = float(digit_count(pct)) * ttf_advance(ch);
             let px = bar.hi.x - 10.0 * k - pw;

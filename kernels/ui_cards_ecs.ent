@@ -159,11 +159,14 @@ kernel studio.ui_cards_emit@1 {
                     + (if single_c { 4 } else { 0 })
                     + (if p.kind == 5 { 8 } else { 0 });
                 let on_scr = res.y >= pb_area.lo.y - 4.0 * k && res.x <= pb_area.hi.y + 4.0 * k;
+                let cr = Rect { lo: vec2(pb_area.lo.x, res.x), hi: vec2(pb_area.hi.x, res.y) };
+                let can_rst = !is_col && p.kind <= 2 && abs(p.value - p.default_value) > 0.0005 && !(u.num_edit_kind == 1 && u.num_edit_idx == pi);
                 return UiCard {
                     valid: true, visible: on_scr,
-                    rect: vec4(pb_area.lo.x, res.x, pb_area.hi.x, res.y),
-                    aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(pb_area),
-                    pane: 1, action: 52, aux_action: 0,
+                    rect: uc_r2v(cr),
+                    aux_rect: if can_rst { uc_r2v(param_reset_btn_rect(cr, s, p.kind == 2)) } else { vec4(0.0, 0.0, 0.0, 0.0) },
+                    clip: uc_r2v(pb_area),
+                    pane: 1, action: 52, aux_action: if can_rst { 69 } else { 0 },
                     target_idx: pi, aux_idx: -1, flags: flags, total_h: tot_h
                 };
             }
@@ -319,11 +322,14 @@ kernel studio.ui_cards_emit@1 {
                     + (if single_c { 4 } else { 0 })
                     + (if np.kind == 5 { 8 } else { 0 });
                 let on_scr = res.y >= clip_r.lo.y - 4.0 * k && res.x <= clip_r.hi.y + 4.0 * k;
+                let cr = Rect { lo: vec2(pb_area.lo.x, res.x), hi: vec2(pb_area.hi.x, res.y) };
+                let can_rst = !is_col && np.kind <= 2 && abs(np.value - np.default_value) > 0.0005 && !(u.num_edit_kind == 2 && u.num_edit_idx == npi);
                 return UiCard {
                     valid: true, visible: on_scr,
-                    rect: vec4(pb_area.lo.x, res.x, pb_area.hi.x, res.y),
-                    aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(clip_r),
-                    pane: 2, action: 58, aux_action: 0,
+                    rect: uc_r2v(cr),
+                    aux_rect: if can_rst { uc_r2v(node_param_reset_btn_rect(cr, s, np.kind == 2)) } else { vec4(0.0, 0.0, 0.0, 0.0) },
+                    clip: uc_r2v(clip_r),
+                    pane: 2, action: 58, aux_action: if can_rst { 70 } else { 0 },
                     target_idx: npi, aux_idx: -1, flags: flags, total_h: insp_tot_h
                 };
             }

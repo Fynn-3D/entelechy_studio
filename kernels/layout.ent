@@ -352,6 +352,30 @@ fn param_toggle_rect(card: Rect, s: Float) -> Rect {
     return Rect { lo: vec2(card.hi.x - 46.0 * k, card.lo.y + 12.0 * k), hi: vec2(card.hi.x - 10.0 * k, card.lo.y + 33.0 * k) };
 }
 
+/// One-click reset-to-default icon button rect on modified `PARAMS` cards.
+fn param_reset_btn_rect(card: Rect, s: Float, is_bool: Bool) -> Rect {
+    let k = ui_scale(s);
+    let iw = 16.0 * k;
+    if is_bool {
+        let y0 = floor((card.lo.y + card.hi.y - iw) * 0.5);
+        return Rect { lo: vec2(card.hi.x - 52.0 * k - iw, y0), hi: vec2(card.hi.x - 52.0 * k, y0 + iw) };
+    }
+    let y0 = card.lo.y + 4.5 * k;
+    return Rect { lo: vec2(card.hi.x - 62.0 * k - iw, y0), hi: vec2(card.hi.x - 62.0 * k, y0 + iw) };
+}
+
+/// One-click reset-to-default icon button rect on modified `INSPECT` node-local param cards.
+fn node_param_reset_btn_rect(card: Rect, s: Float, is_bool: Bool) -> Rect {
+    let k = ui_scale(s);
+    let iw = 15.0 * k;
+    if is_bool {
+        let y0 = floor((card.lo.y + card.hi.y - iw) * 0.5);
+        return Rect { lo: vec2(card.hi.x - 47.0 * k - iw, y0), hi: vec2(card.hi.x - 47.0 * k, y0 + iw) };
+    }
+    let y0 = card.lo.y + 4.0 * k;
+    return Rect { lo: vec2(card.hi.x - 56.0 * k - iw, y0), hi: vec2(card.hi.x - 56.0 * k, y0 + iw) };
+}
+
 fn node_list_pitch(s: Float) -> Float { return 44.0 * ui_scale(s); }
 
 fn node_list_card_rect(area: Rect, s: Float, idx: Int, scroll: Float) -> Rect {
