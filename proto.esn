@@ -22,6 +22,7 @@ use "kernels/glass.ent";
 use "kernels/studio_prims.ent";
 use "kernels/emit_chrome.ent";
 use "kernels/dock_chassis.ent";
+use "kernels/pixel_pen.ent";
 use "kernels/chassis.ent";
 use "kernels/chassis_view.ent";
 

@@ -136,3 +136,65 @@ frame 0.528
 expect ui_state.result[0].proto.split_ratio > 0.64
 pointer 960 480 up
 frame 0.544
+
+# 11. Self-hosted GPU Pixel Atom Pen: click `[⌖]` toggle (998, 41) -> hover world viewport (426, 360) captures pointer + Crosshair (7)
+pointer 998 41 down
+frame 0.560
+expect ui_state.result[0].pen.active = true
+pointer 998 41 up
+frame 0.576
+pointer 426 360 up
+frame 0.592
+expect route.result[0] = 1.0
+expect route.result[6] = 7.0
+
+# 12. Click exact world center pixel (426, 360) inside DOCK letterboxed 1280x720 world -> pins `#1 (640, 359)` and emits `attention` pin+probe JSON
+pointer 426 360 down
+frame 0.608
+expect ui_state.result[0].pen.pin_count = 1
+expect ui_state.result[0].pen.last_px = 640
+expect ui_state.result[0].pen.last_py = 359
+expect ui_state.result[0].pen.pin_id.0 = 1
+expect ui_state.result[0].pen.cmd_kind = 1
+expect cmd.result[0].raw.0 = 123
+expect cmd.result[0].raw.7 = 97
+expect cmd.result[0].raw.24 = 54
+expect cmd.result[0].raw.25 = 52
+expect cmd.result[0].raw.26 = 48
+expect cmd.result[0].raw.27 = 44
+expect cmd.result[0].raw.28 = 51
+expect cmd.result[0].raw.29 = 53
+expect cmd.result[0].raw.30 = 57
+pointer 426 360 up
+frame 0.624
+
+# 13. Click second world pixel (213, 240) -> pins `#2 (320, 179)`; `Esc` disarms pen while keeping pins; `Ctrl+P` re-arms; click `[×]` (1118, 41) clears pins & emits `mark: null`
+pointer 213 240 down
+frame 0.640
+expect ui_state.result[0].pen.pin_count = 2
+expect ui_state.result[0].pen.last_px = 320
+expect ui_state.result[0].pen.last_py = 179
+expect ui_state.result[0].pen.pin_id.1 = 2
+pointer 213 240 up
+frame 0.656
+key 27 down
+frame 0.672
+expect ui_state.result[0].pen.active = false
+expect ui_state.result[0].pen.pin_count = 2
+key 27 up
+frame 0.688
+key 17 down
+key 80 down
+frame 0.704
+expect ui_state.result[0].pen.active = true
+key 80 up
+key 17 up
+frame 0.720
+pointer 1118 41 down
+frame 0.736
+expect ui_state.result[0].pen.pin_count = 0
+expect ui_state.result[0].pen.cmd_kind = 2
+expect cmd.result[0].raw.19 = 109
+expect cmd.result[0].raw.25 = 110
+pointer 1118 41 up
+frame 0.752

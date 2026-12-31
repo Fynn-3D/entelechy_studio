@@ -12,6 +12,7 @@ use "font.ent";
 use "icon_atlas.ent";
 use "glass.ent";
 use "dock_chassis.ent";
+use "pixel_pen.ent";
 use "chassis.ent";
 
 kernel chassis.blur_h@1 {
@@ -40,7 +41,15 @@ kernel chassis.emit_chrome@1 {
     input widgets: Rows<UiWidget>;
     output result: Rows<UiPrim>;
     compute {
-        return dock_chassis_chrome_slot(element(), chassis_to_dock(at(ui, 0)), at(workspace, 0), at(status, 0), widgets, max(window(), vec2(320.0, 180.0)), scale(), pointer(), true);
+        let id = element();
+        let c = at(ui, 0);
+        let ws = at(workspace, 0);
+        let s = scale();
+        if id >= 28 && id <= 32 {
+            let area = dock_chassis_plugin_area(ws.body, s);
+            return pixel_pen_chrome_slot(id, c.pen, area, c.drawer_collapsed, get_theme(c.theme_id), c.glass_opacity, s);
+        }
+        return dock_chassis_chrome_slot(id, chassis_to_dock(c), ws, at(status, 0), widgets, max(window(), vec2(320.0, 180.0)), s, pointer(), true);
     }
 }
 
@@ -121,16 +130,19 @@ kernel chassis.view@1 {
         let c = at(ui, 0);
         let ws = at(workspace, 0);
         let bg = sample_world_fitted(world, ws.world_viewport, q);
+        let th = get_theme(c.theme_id);
+        let pen_vis = c.pen.active || c.pen.pin_count > 0;
+        let pen_px = if pen_vis { pixel_pen_eval_viewport(world, font_atlas, c.pen, ws, c.dock_edge, c.drawer_collapsed, s, pointer(), time(), th, q) } else { clear() };
+        let world_rgb = onto(bg, pen_px);
 
         let tsz = size(tile_bins);
         let tc = icoord() / 32;
         let bin = at(tile_bins, ivec2(clamp(tc.x, 0, max(0, int(tsz.x) - 1)), clamp(tc.y, 0, max(0, int(tsz.y) - 1))));
         let in_apron = !c.drawer_collapsed && near_rect(ws.drawer, q, 48.0 * k);
-        if bin.n <= 0 && !in_apron { return vec4(bg, 1.0); }
+        if bin.n <= 0 && !in_apron { return vec4(world_rgb, 1.0); }
 
-        let th = get_theme(c.theme_id);
         let glass = if in_apron { draw_glass_drawer(glass_bg, win, ws.drawer, c.dock_edge, c.split_viewport, th, c.glass_opacity, k, time(), pointer(), q) } else { clear() };
-        let base_rgb = onto(bg, glass);
+        let base_rgb = onto(world_rgb, glass);
         if bin.n <= 0 { return vec4(base_rgb, 1.0); }
 
         var ui_px = clear();
@@ -140,6 +152,7 @@ kernel chassis.view@1 {
                 let col = match p.body {
                     UiPrimBody.Custom { v0, v1, v2, v3, v4, p: pp, iv0, iv1, a0, a1 } =>
                         if iv1.x == 3 { cv_eval_wrap(font_atlas, proto_log, reply, ui_v2r(p.rect), a0, a1, pp, v0, v1, v2, v3, q) }
+                        else if iv1.x == 9 { pen_eval_swatch(world, ui_v2r(p.rect), v0, a0, a1, q) }
                         else { dock_eval_custom_chrome(iv1.x, v0, v1, v2, v3, v4, pp, iv0, a0, a1, th, q) },
                     _ => dock_eval_prim_common(p, font_atlas, icon_atlas, th, q)
                 };

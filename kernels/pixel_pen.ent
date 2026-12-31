@@ -1,0 +1,617 @@
+// Self-Hosted GPU Pixel Atom Pen (`pixel_pen.ent`) for Pluggable `PROTO` Studio:
+// Zero-Host-UI, point-and-click optical pixel annotation & co-creation organ:
+//   - Arm via `[⌖]` pill in `proto`'s top bus bar or `Cmd/Ctrl+P`; disarm via button, `Cmd/Ctrl+P`, `Esc`, or Right-Click.
+//   - Live 120 FPS pure-GPU 9x9 optical magnifier loupe sampling `world` directly with exact world `(x,y)` & live sRGB `#RRGGBB`.
+//   - Click any pixel on the world viewport -> drops a persistent numbered Solar-Gold Pixel Pin (`#1..#8`) that stays locked
+//     across window resizes / DOCK-OVER flips / 4-edge docking AND emits `{"op":"attention","at":[x,y],"probe":true,"pin":true}`
+//     so both human (`proto` TX/RX stream) and watching MCP AI agents immediately share the exact probed pixel!
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "proto.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+use "icon_atlas.ent";
+use "glass.ent";
+
+// ---------------------------------------------------------------- exact world-pixel <-> screen bijection
+
+/// Exact letterboxed/fitted picture rectangle matching `sample_world_fitted` 1:1.
+fn pen_world_draw_rect(vp: Rect, src_sz: Vec2) -> Rect {
+    let vp_sz = max(rect_size(vp), vec2(1.0, 1.0));
+    let ssz = max(src_sz, vec2(1.0, 1.0));
+    let fit = min(vp_sz.x / ssz.x, vp_sz.y / ssz.y);
+    let draw_sz = ssz * fit;
+    let draw_lo = vp.lo + (vp_sz - draw_sz) * 0.5;
+    return Rect { lo: draw_lo, hi: draw_lo + draw_sz };
+}
+
+/// Maps physical window point `q` inside `vp` to exact world output pixel `(px, py)`, or `(-1, -1)` if outside.
+fn pen_screen_to_world_px(q: Vec2, vp: Rect, src_sz: Vec2) -> IVec2 {
+    if !contains(vp, q) { return ivec2(-1, -1); }
+    let dr = pen_world_draw_rect(vp, src_sz);
+    let dsz = max(rect_size(dr), vec2(1.0, 1.0));
+    let rel = q - dr.lo;
+    if rel.x < 0.0 || rel.y < 0.0 || rel.x >= dsz.x || rel.y >= dsz.y { return ivec2(-1, -1); }
+    let iw = max(1, int(round(src_sz.x)));
+    let ih = max(1, int(round(src_sz.y)));
+    let px = clamp(int(floor((rel.x / dsz.x) * float(iw))), 0, iw - 1);
+    let py = clamp(int(floor((rel.y / dsz.y) * float(ih))), 0, ih - 1);
+    return ivec2(px, py);
+}
+
+/// Projects world output pixel `(px, py)` center back into physical window coordinates.
+fn pen_world_px_to_screen(px: Int, py: Int, vp: Rect, src_sz: Vec2) -> Vec2 {
+    let dr = pen_world_draw_rect(vp, src_sz);
+    let dsz = max(rect_size(dr), vec2(1.0, 1.0));
+    let ssz = max(src_sz, vec2(1.0, 1.0));
+    return dr.lo + vec2((float(px) + 0.5) / ssz.x, (float(py) + 0.5) / ssz.y) * dsz;
+}
+
+/// Unobstructed visible world viewport rectangle (excludes docked/overlay drawer when open).
+fn pen_visible_world_rect(ws: UiWorkspace, dock_edge: Int, collapsed: Bool) -> Rect {
+    let vp = ws.world_viewport;
+    if collapsed { return vp; }
+    let dr = ws.drawer;
+    return match dock_edge {
+        0 => Rect { lo: vp.lo, hi: vec2(min(vp.hi.x, dr.lo.x), vp.hi.y) },
+        1 => Rect { lo: vec2(max(vp.lo.x, dr.hi.x), vp.lo.y), hi: vp.hi },
+        2 => Rect { lo: vp.lo, hi: vec2(vp.hi.x, min(vp.hi.y, dr.lo.y)) },
+        _ => Rect { lo: vec2(vp.lo.x, max(vp.lo.y, dr.hi.y)), hi: vp.hi }
+    };
+}
+
+// ---------------------------------------------------------------- bus-bar geometry (inside `proto` top row)
+
+fn pen_bus_avail_hi(area: Rect, s: Float) -> Float {
+    let k = ui_scale(s);
+    return proto_panel_live_pill_rect(area, s).lo.x - 24.0 * k;
+}
+
+/// `[⌖]` Pixel Atom Pen toggle pill tucked cleanly between `FS` and `LIVE` in `proto`'s top bus bar.
+fn pen_toggle_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let y0 = area.lo.y + 2.0 * k;
+    let x0 = area.lo.x + 151.0 * k;
+    let x1 = min(proto_panel_live_pill_rect(area, s).lo.x - 4.0 * k, x0 + 22.0 * k);
+    return Rect { lo: vec2(x0, y0), hi: vec2(max(x0, x1), y0 + 18.0 * k) };
+}
+
+/// Whether there is horizontal room for the compact `#N x,y` pin readout pill beside `[⌖]`.
+fn pen_show_readout(area: Rect, s: Float) -> Bool {
+    let k = ui_scale(s);
+    let tr = pen_toggle_rect(area, s);
+    return pen_bus_avail_hi(area, s) - (tr.hi.x + 24.0 * k) >= 84.0 * k;
+}
+
+/// Compact live pin readout pill (`[■] #1 642,318`).
+fn pen_readout_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let tr = pen_toggle_rect(area, s);
+    let x0 = tr.hi.x + 4.0 * k;
+    let max_x = pen_bus_avail_hi(area, s) - 22.0 * k;
+    let x1 = min(max_x, x0 + 114.0 * k);
+    return Rect { lo: vec2(x0, tr.lo.y), hi: vec2(max(x0, x1), tr.hi.y) };
+}
+
+/// Compact `[×]` clear-pins button (`18x18`), shown when `pin_count > 0`.
+fn pen_clear_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let tr = pen_toggle_rect(area, s);
+    let x0 = if pen_show_readout(area, s) { pen_readout_rect(area, s).hi.x + 3.0 * k } else { tr.hi.x + 4.0 * k };
+    let x1 = min(proto_panel_live_pill_rect(area, s).lo.x - 4.0 * k, x0 + 18.0 * k);
+    return Rect { lo: vec2(x0, tr.lo.y), hi: vec2(max(x0, x1), tr.hi.y) };
+}
+
+// ---------------------------------------------------------------- interaction step & protocol command
+
+/// Steps one frame of the Pixel Atom Pen (toggle, world-pixel clicking, pin ring buffer, clear).
+fn pixel_pen_step(
+    prev: PixelPenState,
+    ws: UiWorkspace,
+    area: Rect,
+    st: StatusRow,
+    drawer_open: Bool,
+    bus_visible: Bool,
+    blocked: Bool,
+    proto_focused: Bool,
+    q: Vec2,
+    clicked: Bool,
+    rmb_down: Bool,
+    ctrl: Bool,
+    k_p: Bool,
+    press_esc: Bool,
+    s: Float
+) -> PixelPenState {
+    let press_p = ctrl && k_p && !prev.prev_p;
+    let rmb_clicked = rmb_down && !prev.prev_rmb;
+    let in_drawer = drawer_open && (contains(ws.drawer, q) || contains(ws.outer_sash, q));
+    let in_reopen = !drawer_open && contains(ws.collapsed_tab, q);
+    let world_sz = if st.world_w > 0 && st.world_h > 0 {
+        vec2(float(st.world_w), float(st.world_h))
+    } else {
+        max(rect_size(ws.world_viewport), vec2(1.0, 1.0))
+    };
+
+    let tog_r = pen_toggle_rect(area, s);
+    let clr_r = pen_clear_rect(area, s);
+    let tog_ok = bus_visible && rect_size(tog_r).x >= 14.0;
+    let clr_ok = bus_visible && prev.pin_count > 0 && rect_size(clr_r).x >= 12.0;
+
+    let world_px = if !in_drawer && !in_reopen {
+        pen_screen_to_world_px(q, ws.world_viewport, world_sz)
+    } else {
+        ivec2(-1, -1)
+    };
+
+    let hk = if !blocked && tog_ok && contains(tog_r, q) { 1 }
+        else if !blocked && clr_ok && contains(clr_r, q) { 2 }
+        else if !blocked && prev.active && world_px.x >= 0 { 3 }
+        else { 0 };
+
+    let click_tog = !blocked && clicked && hk == 1;
+    let click_clr = !blocked && clicked && hk == 2;
+    let disarm = prev.active && (rmb_clicked || (press_esc && !proto_focused));
+    let next_active = if click_tog || press_p { !prev.active } else if disarm { false } else { prev.active };
+
+    let drop_pin = !blocked && prev.active && !disarm && !click_tog && !click_clr && clicked && hk == 3 && world_px.x >= 0;
+
+    var nx = prev.pin_x;
+    var ny = prev.pin_y;
+    var nid = prev.pin_id;
+    var ncnt = prev.pin_count;
+    var nnext = prev.pin_next_id;
+    var nlx = prev.last_px;
+    var nly = prev.last_py;
+
+    if click_clr {
+        ncnt = 0;
+    } else if drop_pin {
+        if ncnt < 8 {
+            nx[ncnt] = world_px.x;
+            ny[ncnt] = world_px.y;
+            nid[ncnt] = nnext;
+            ncnt += 1;
+        } else {
+            loop 7 {
+                let i = index();
+                nx[i] = nx[i + 1];
+                ny[i] = ny[i + 1];
+                nid[i] = nid[i + 1];
+            }
+            nx[7] = world_px.x;
+            ny[7] = world_px.y;
+            nid[7] = nnext;
+        }
+        nnext += 1;
+        nlx = world_px.x;
+        nly = world_px.y;
+    }
+
+    let ckind = if drop_pin { 1 } else if click_clr { 2 } else { 0 };
+    return PixelPenState {
+        active: next_active,
+        pin_count: ncnt,
+        pin_next_id: nnext,
+        pin_x: nx,
+        pin_y: ny,
+        pin_id: nid,
+        last_px: nlx,
+        last_py: nly,
+        hover_kind: hk,
+        prev_p: k_p,
+        prev_rmb: rmb_down,
+        cmd_kind: ckind
+    };
+}
+
+/// Character at offset `k` of `{"op":"attention","at":[<px>,<py>],"probe":true,"pin":true}` (`<= 61` bytes).
+fn pen_pin_json_ch(px: Int, py: Int, k: Int) -> Int {
+    let pre = [
+        123, 34, 111, 112, 34, 58, 34, 97, 116, 116, 101, 110, 116, 105, 111, 110,
+        34, 44, 34, 97, 116, 34, 58, 91
+    ];
+    if k < 24 { return pre[clamp(k, 0, 23)]; }
+    let wx = digit_count(px);
+    let k1 = k - 24;
+    if k1 < wx { return digit_code(px, k1); }
+    let k2 = k1 - wx;
+    if k2 == 0 { return 44; } // ','
+    let k3 = k2 - 1;
+    let wy = digit_count(py);
+    if k3 < wy { return digit_code(py, k3); }
+    let k4 = k3 - wy;
+    let suf = [
+        93, 44, 34, 112, 114, 111, 98, 101, 34, 58, 116, 114, 117, 101,
+        44, 34, 112, 105, 110, 34, 58, 116, 114, 117, 101, 125
+    ];
+    return if k4 >= 0 && k4 < 26 { suf[clamp(k4, 0, 25)] } else { 0 };
+}
+
+/// Emits typed `ProtoCmd` for a Pixel Atom Pen pin or clear action.
+fn pixel_pen_cmd(pen: PixelPenState, seq_id: Int) -> ProtoCmd {
+    if pen.cmd_kind == 1 {
+        var raw = [0; 64];
+        loop 64 {
+            let k = index();
+            let ch = pen_pin_json_ch(pen.last_px, pen.last_py, k);
+            if ch == 0 { break; }
+            raw[k] = ch;
+        }
+        return ProtoCmd { ..proto_cmd_empty(), id: seq_id, raw: raw };
+    }
+    if pen.cmd_kind == 2 {
+        let raw: [Int; 64] = [
+            123, 34, 111, 112, 34, 58, 34, 97, 116, 116, 101, 110, 116, 105, 111, 110,
+            34, 44, 34, 109, 97, 114, 107, 34, 58, 110, 117, 108, 108, 125, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        ];
+        return ProtoCmd { ..proto_cmd_empty(), id: seq_id, raw: raw };
+    }
+    return proto_cmd_empty();
+}
+
+// ---------------------------------------------------------------- bus-bar `UiPrim` slots (`28..35` in `emit_chrome`)
+
+fn pen_gold() -> Vec4 { return vec4(1.0, 0.690, 0.0, 1.0); }
+
+/// Packs `#<id> <px>,<py>` (up to 16 chars) into `IVec4` (`t0`).
+fn pen_pack_readout_t0(id: Int, px: Int, py: Int) -> IVec4 {
+    let di = digit_count(id);
+    let dx = digit_count(px);
+    let dy = digit_count(py);
+    var c = [0; 16];
+    c[0] = 35; // '#'
+    var at_i = 1;
+    loop 4 {
+        let i = index();
+        if i < di && at_i < 16 { c[at_i] = digit_code(id, i); at_i += 1; }
+    }
+    if at_i < 16 { c[at_i] = 32; at_i += 1; }
+    loop 5 {
+        let i = index();
+        if i < dx && at_i < 16 { c[at_i] = digit_code(px, i); at_i += 1; }
+    }
+    if at_i < 16 { c[at_i] = 44; at_i += 1; } // ','
+    loop 5 {
+        let i = index();
+        if i < dy && at_i < 16 { c[at_i] = digit_code(py, i); at_i += 1; }
+    }
+    return ivec4(
+        up_pack4(c[0], c[1], c[2], c[3]),
+        up_pack4(c[4], c[5], c[6], c[7]),
+        up_pack4(c[8], c[9], c[10], c[11]),
+        up_pack4(c[12], c[13], c[14], c[15])
+    );
+}
+
+fn pen_readout_len(id: Int, px: Int, py: Int) -> Int {
+    return min(16, 3 + digit_count(id) + digit_count(px) + digit_count(py));
+}
+
+/// Emits Pixel Atom Pen bus-bar controls in `prims_c` slots `28..33` (`drawer` open).
+fn pixel_pen_chrome_slot(
+    id: Int,
+    pen: PixelPenState,
+    area: Rect,
+    drawer_collapsed: Bool,
+    th: ThemePalette,
+    op: Float,
+    s: Float
+) -> UiPrim {
+    if drawer_collapsed { return up_empty(); }
+    let k = ui_scale(s);
+    let area4 = ui_r2v(area);
+    let gold = pen_gold();
+    let tr = pen_toggle_rect(area, s);
+    if rect_size(tr).x < 14.0 { return up_empty(); }
+
+    // 28: `[⌖]` Pixel Atom Pen toggle icon button (`icon_atlas` slot 43)
+    if id == 28 {
+        let hov = pen.hover_kind == 1;
+        let bg = if pen.active { vec4(gold.rgb, if hov { 0.34 } else { 0.24 }) }
+            else if hov { vec4(th.btn_hover_rgb, 0.72) }
+            else { vec4(th.card_rgb, mix(0.38, 0.82, op)) };
+        let bd = if pen.active { gold } else if hov { vec4(gold.rgb, 0.65) } else { vec4(th.border_rgb, 0.28) };
+        let ink = if pen.active { gold } else if hov { th.ink } else { th.dim };
+        return up_icon_btn(tr, area4, k, 43, if pen.pin_count > 0 && !pen.active { 1 } else { 0 }, ink, bg, bd, false, false, 0.0, 0.0);
+    }
+
+    // 29: `[×]` Clear-pins icon button (`icon_atlas` slot 27), shown when `pin_count > 0`
+    if id == 29 {
+        if pen.pin_count <= 0 { return up_empty(); }
+        let cr = pen_clear_rect(area, s);
+        if rect_size(cr).x < 12.0 { return up_empty(); }
+        let hov = pen.hover_kind == 2;
+        let warn = vec4(1.0, 0.36, 0.44, 1.0);
+        let bg = if hov { vec4(warn.rgb, 0.24) } else { vec4(th.card_rgb, mix(0.38, 0.80, op)) };
+        let bd = if hov { vec4(warn.rgb, 0.80) } else { vec4(th.border_rgb, 0.26) };
+        return up_icon_btn(cr, area4, k * 0.90, 27, 0, if hov { warn } else { th.dim }, bg, bd, false, false, 0.0, 0.0);
+    }
+
+    if !pen_show_readout(area, s) { return up_empty(); }
+    let rr = pen_readout_rect(area, s);
+    let r4 = ui_r2v(rr);
+    let ch = 10.4 * k;
+    let ty = rect_middle(rr).y - ch * 0.5;
+
+    // 30..32: Pinned readout pill (`[■] #id px,py`) or armed `CLICK PX` whisper hint
+    if pen.pin_count > 0 {
+        let last_id = pen.pin_id[clamp(pen.pin_count - 1, 0, 7)];
+        if id == 30 {
+            let bd = if pen.active { vec4(gold.rgb, 0.58) } else { vec4(th.border_rgb, 0.26) };
+            return up_rect(rr, area4, 2.5 * k, vec4(th.card_rgb, mix(0.46, 0.84, op)), 1.0, bd);
+        }
+        if id == 31 {
+            // Custom GPU live swatch (`tag = 9`): samples `at(world, ivec2(last_px, last_py))`!
+            let sw = Rect { lo: vec2(rr.lo.x + 4.0 * k, rr.lo.y + 4.0 * k), hi: vec2(rr.lo.x + 14.0 * k, rr.hi.y - 4.0 * k) };
+            return up_custom(ui_r2v(sw), r4, 9, vec4(th.ink.rgb, 0.60), clear(), clear(), clear(), clear(), vec4(k, 0.0, 0.0, 0.0), ivec4(0, 0, 0, 0), pen.last_px, pen.last_py);
+        }
+        if id == 32 {
+            let len = pen_readout_len(last_id, pen.last_px, pen.last_py);
+            return up_text_packed(vec2(rr.lo.x + 18.0 * k, ty), ch, len, pen_pack_readout_t0(last_id, pen.last_px, pen.last_py), ivec4(0, 0, 0, 0), r4, th.ink);
+        }
+    } else if pen.active && id == 32 {
+        // Subtle pulsing `CLICK PX` cue while armed with zero pins
+        let t0 = ivec4(up_pack4(67, 76, 73, 67), up_pack4(75, 32, 80, 88), 0, 0);
+        return up_text_packed(vec2(rr.lo.x + 3.0 * k, ty), ch, 8, t0, ivec4(0, 0, 0, 0), area4, vec4(gold.rgb, 0.86));
+    }
+    return up_empty();
+}
+
+// ---------------------------------------------------------------- pure-GPU optical swatch, loupe & pixel pins
+
+fn pen_chan_byte(c: Float) -> Int {
+    return clamp(int(round(saturate(c) * 255.0)), 0, 255);
+}
+
+fn pen_hex_ch(n: Int) -> Int {
+    let d = clamp(n, 0, 15);
+    return if d < 10 { 48 + d } else { 65 + (d - 10) };
+}
+
+fn pen_sample_world_int(world: Image, px: Int, py: Int) -> Vec4 {
+    let iw = max(1, int(size(world).x));
+    let ih = max(1, int(size(world).y));
+    if px < 0 || py < 0 || px >= iw || py >= ih { return vec4(0.02, 0.024, 0.036, 0.0); }
+    return vec4(at(world, ivec2(px, py)).rgb, 1.0);
+}
+
+/// Evaluates `tag = 9` live pixel swatch inside `proto`'s bus bar.
+fn pen_eval_swatch(world: Image, box_r: Rect, bd_col: Vec4, px: Int, py: Int, q: Vec2) -> Vec4 {
+    let c = pen_sample_world_int(world, px, py);
+    return over(fill(box_r, 1.5, vec4(c.rgb, 1.0), q), outline(box_r, 1.5, 0.85, bd_col, q));
+}
+
+/// Draws a packed ASCII string (`len <= 16`) with `font_atlas` at `org`.
+fn pen_draw_packed_text(atlas: Grid<Float as unorm8>, org: Vec2, ch: Float, len: Int, t0: IVec4, col: Vec4, q: Vec2) -> Vec4 {
+    let adv = ttf_advance(ch);
+    let rel = q - org;
+    if rel.x < 0.0 || rel.y < 0.0 || rel.y >= ch || rel.x >= float(len) * adv { return clear(); }
+    let ci = int(floor(rel.x / adv));
+    let code = if ci >= 0 && ci < len { up_unpack_char(t0, ivec4(0, 0, 0, 0), ci) } else { 0 };
+    if code <= 32 { return clear(); }
+    let cov = ttf_glyph_uv(atlas, code, vec2((rel.x - float(ci) * adv) / adv, rel.y / ch), ch);
+    return if cov > 0.002 { faded(col, cov) } else { clear() };
+}
+
+/// Draws one committed Solar-Gold Pixel Pin (`#id`) centered on exact world pixel screen pos `pc`.
+fn pen_draw_pin(
+    atlas: Grid<Float as unorm8>,
+    pc: Vec2,
+    pin_id: Int,
+    is_latest: Bool,
+    vis_hi_x: Float,
+    t_now: Float,
+    k: Float,
+    q: Vec2
+) -> Vec4 {
+    if abs(q.x - pc.x) > 48.0 * k || abs(q.y - pc.y) > 26.0 * k { return clear(); }
+    let gold = pen_gold();
+    let pulse = if is_latest { 0.82 + 0.18 * sin(t_now * 4.2) } else { 0.72 };
+    let ink = vec4(gold.rgb, pulse);
+    let dark = vec4(0.03, 0.035, 0.05, 0.82);
+
+    // 1. Center-clear optical reticle: outer halo ring + 4 hairline gap ticks (never covers exact pixel!)
+    let d = length(q - pc);
+    var out = clear();
+    if d <= 12.5 * k {
+        let r_halo = ring(pc, 5.2 * k, 1.8 * k, dark, q);
+        let r_gold = ring(pc, 5.2 * k, if is_latest { 1.15 * k } else { 0.95 * k }, ink, q);
+        let t_l = segment(pc + vec2(-10.5 * k, 0.0), pc + vec2(-6.5 * k, 0.0), 1.0 * k, ink, q);
+        let t_r = segment(pc + vec2(6.5 * k, 0.0), pc + vec2(10.5 * k, 0.0), 1.0 * k, ink, q);
+        let t_u = segment(pc + vec2(0.0, -10.5 * k), pc + vec2(0.0, -6.5 * k), 1.0 * k, ink, q);
+        let t_d = segment(pc + vec2(0.0, 6.5 * k), pc + vec2(0.0, 10.5 * k), 1.0 * k, ink, q);
+        out = over(over(r_halo, r_gold), over(over(t_l, t_r), over(t_u, t_d)));
+    }
+
+    // 2. Compact `#N` obsidian pill offset cleanly to top-right (auto-flips left near right edge)
+    let ch = 10.5 * k;
+    let adv = ttf_advance(ch);
+    let dn = digit_count(pin_id);
+    let pw = float(dn + 1) * adv + 9.0 * k;
+    let ph = 15.0 * k;
+    let flip_l = pc.x + 11.0 * k + pw > vis_hi_x - 4.0 * k;
+    let bx = if flip_l { pc.x - 11.0 * k - pw } else { pc.x + 11.0 * k };
+    let by = pc.y - ph * 0.5 - 6.0 * k;
+    let tag_r = Rect { lo: vec2(floor(bx), floor(by)), hi: vec2(floor(bx + pw), floor(by + ph)) };
+    if near_rect(tag_r, q, 1.5) {
+        let bg = fill(tag_r, 3.0 * k, vec4(0.04, 0.045, 0.065, 0.90), q);
+        let bd = outline(tag_r, 3.0 * k, 1.0, vec4(gold.rgb, if is_latest { 0.92 } else { 0.62 }), q);
+        let c1 = if dn > 0 { digit_code(pin_id, 0) } else { 0 };
+        let c2 = if dn > 1 { digit_code(pin_id, 1) } else { 0 };
+        let c3 = if dn > 2 { digit_code(pin_id, 2) } else { 0 };
+        let t0 = ivec4(up_pack4(35, c1, c2, c3), 0, 0, 0);
+        let txt = pen_draw_packed_text(atlas, vec2(tag_r.lo.x + 4.5 * k, rect_middle(tag_r).y - ch * 0.5), ch, min(4, dn + 1), t0, gold, q);
+        out = over(out, over(over(bg, bd), txt));
+    }
+    return out;
+}
+
+/// Evaluates the live 120 FPS pure-GPU 9x9 Optical Pixel Loupe + Crosshair when armed over the world.
+fn pen_draw_loupe(
+    world: Image,
+    atlas: Grid<Float as unorm8>,
+    vp: Rect,
+    vis: Rect,
+    src_sz: Vec2,
+    hpx: IVec2,
+    s: Float,
+    th: ThemePalette,
+    q: Vec2
+) -> Vec4 {
+    let k = ui_scale(s);
+    let gold = pen_gold();
+    let hc = pen_world_px_to_screen(hpx.x, hpx.y, vp, src_sz);
+
+    // 1. Razor-sharp center-clear optical reticle around the exact hovered pixel
+    var out = clear();
+    if abs(q.x - hc.x) <= 16.0 * k && abs(q.y - hc.y) <= 16.0 * k {
+        let dr = pen_world_draw_rect(vp, src_sz);
+        let px_step = max(vec2(1.0, 1.0), rect_size(dr) / max(src_sz, vec2(1.0, 1.0)));
+        let half_px = max(vec2(2.0 * k, 2.0 * k), px_step * 0.5 + 0.5);
+        let px_box = Rect { lo: hc - half_px, hi: hc + half_px };
+        let gap = max(half_px.x, half_px.y) + 2.5 * k;
+        let reach = gap + 7.5 * k;
+        let tk = over(
+            over(segment(hc + vec2(-reach, 0.0), hc + vec2(-gap, 0.0), 1.0 * k, vec4(gold.rgb, 0.92), q),
+                 segment(hc + vec2(gap, 0.0), hc + vec2(reach, 0.0), 1.0 * k, vec4(gold.rgb, 0.92), q)),
+            over(segment(hc + vec2(0.0, -reach), hc + vec2(0.0, -gap), 1.0 * k, vec4(gold.rgb, 0.92), q),
+                 segment(hc + vec2(0.0, gap), hc + vec2(0.0, reach), 1.0 * k, vec4(gold.rgb, 0.92), q))
+        );
+        out = over(outline(px_box, 0.0, 1.0, vec4(gold.rgb, 0.95), q), tk);
+    }
+
+    // 2. Corner-flipped 9x9 Optical Magnifier Loupe (`122 x 154`) staying inside `vis`
+    let lw = 122.0 * k;
+    let lh = 154.0 * k;
+    let off = 18.0 * k;
+    let lx_r = hc.x + off;
+    let lx_l = hc.x - off - lw;
+    let lx = if lx_r + lw <= vis.hi.x - 6.0 * k { lx_r } else { clamp(lx_l, vis.lo.x + 6.0 * k, max(vis.lo.x + 6.0 * k, vis.hi.x - lw - 6.0 * k)) };
+    let ly_d = hc.y + off;
+    let ly_u = hc.y - off - lh;
+    let ly = if ly_d + lh <= vis.hi.y - 6.0 * k { ly_d } else { clamp(ly_u, vis.lo.y + 6.0 * k, max(vis.lo.y + 6.0 * k, vis.hi.y - lh - 6.0 * k)) };
+    let box_r = Rect { lo: vec2(floor(lx), floor(ly)), hi: vec2(floor(lx + lw), floor(ly + lh)) };
+    if !near_rect(box_r, q, 12.0 * k) { return out; }
+
+    let sh = shadow(box_r, 4.0 * k, vec2(0.0, 3.0 * k), 10.0 * k, 0.55, q);
+    if !near_rect(box_r, q, 1.5) { return over(out, sh); }
+
+    let card = over(fill(box_r, 4.0 * k, vec4(th.card_rgb * 0.88, 0.95), q), outline(box_r, 4.0 * k, 1.15 * k, vec4(gold.rgb, 0.85), q));
+    var loupe = over(sh, card);
+
+    // 9x9 crisp magnified pixel grid (`108 x 108` -> 12 px per zoomed pixel!)
+    let gs = 108.0 * k;
+    let gx0 = box_r.lo.x + floor((lw - gs) * 0.5);
+    let gy0 = box_r.lo.y + 7.0 * k;
+    let grid_r = Rect { lo: vec2(gx0, gy0), hi: vec2(gx0 + gs, gy0 + gs) };
+    if contains(grid_r, q) {
+        let cs = gs / 9.0;
+        let rel = q - grid_r.lo;
+        let ci = clamp(int(floor(rel.x / cs)), 0, 8);
+        let cj = clamp(int(floor(rel.y / cs)), 0, 8);
+        let fx = rel.x - float(ci) * cs;
+        let fy = rel.y - float(cj) * cs;
+        let col = pen_sample_world_int(world, hpx.x + ci - 4, hpx.y + cj - 4).rgb;
+        let on_ctr = ci == 4 && cj == 4 && (fx < 1.35 * k || fy < 1.35 * k || fx > cs - 1.35 * k || fy > cs - 1.35 * k);
+        let cell = if on_ctr { vec4(gold.rgb, 1.0) }
+            else if fx < 0.65 || fy < 0.65 { vec4(col * 0.72, 1.0) }
+            else { vec4(col, 1.0) };
+        return over(out, over(loupe, over(cell, outline(grid_r, 0.0, 1.0, vec4(th.border_rgb, 0.55), q))));
+    }
+
+    // Bottom info strip: live swatch + `(px, py)` + live sRGB `#RRGGBB`
+    let foot_y = gy0 + gs + 6.0 * k;
+    if q.y >= foot_y - 2.0 * k {
+        let center_rgb = pen_sample_world_int(world, hpx.x, hpx.y).rgb;
+        let sw_r = Rect { lo: vec2(gx0, foot_y + 2.0 * k), hi: vec2(gx0 + 22.0 * k, foot_y + 24.0 * k) };
+        if near_rect(sw_r, q, 1.5) {
+            loupe = over(loupe, over(fill(sw_r, 2.5 * k, vec4(center_rgb, 1.0), q), outline(sw_r, 2.5 * k, 1.0, vec4(th.ink.rgb, 0.65), q)));
+        }
+        let ch = 10.6 * k;
+        let tx = gx0 + 27.0 * k;
+        // Row 1: exact world pixel coordinate `<px>,<py>`
+        if q.y >= foot_y && q.y <= foot_y + ch + 1.0 {
+            let dx = digit_count(hpx.x);
+            let dy = digit_count(hpx.y);
+            var c = [0; 16];
+            var at_i = 0;
+            loop 5 {
+                let i = index();
+                if i < dx && at_i < 16 { c[at_i] = digit_code(hpx.x, i); at_i += 1; }
+            }
+            if at_i < 16 { c[at_i] = 44; at_i += 1; }
+            loop 5 {
+                let i = index();
+                if i < dy && at_i < 16 { c[at_i] = digit_code(hpx.y, i); at_i += 1; }
+            }
+            let t0 = ivec4(up_pack4(c[0], c[1], c[2], c[3]), up_pack4(c[4], c[5], c[6], c[7]), up_pack4(c[8], c[9], c[10], c[11]), 0);
+            loupe = over(loupe, pen_draw_packed_text(atlas, vec2(tx, foot_y + 1.0 * k), ch, min(11, dx + 1 + dy), t0, th.ink, q));
+        }
+        // Row 2: exact sRGB `#RRGGBB` matching `attention` op
+        let hy = foot_y + 14.5 * k;
+        if q.y >= hy && q.y <= hy + ch + 1.0 {
+            let rb = pen_chan_byte(center_rgb.x);
+            let gb = pen_chan_byte(center_rgb.y);
+            let bb = pen_chan_byte(center_rgb.z);
+            let t0 = ivec4(
+                up_pack4(35, pen_hex_ch(rb / 16), pen_hex_ch(rb % 16), pen_hex_ch(gb / 16)),
+                up_pack4(pen_hex_ch(gb % 16), pen_hex_ch(bb / 16), pen_hex_ch(bb % 16), 0),
+                0, 0
+            );
+            loupe = over(loupe, pen_draw_packed_text(atlas, vec2(tx, hy), ch, 7, t0, gold, q));
+        }
+    }
+    return over(out, loupe);
+}
+
+/// Pure-GPU viewport overlay for `proto`'s Pixel Atom Pen (`0.00 ms` when idle!).
+fn pixel_pen_eval_viewport(
+    world: Image,
+    atlas: Grid<Float as unorm8>,
+    pen: PixelPenState,
+    ws: UiWorkspace,
+    dock_edge: Int,
+    drawer_collapsed: Bool,
+    s: Float,
+    ptr: Vec2,
+    t_now: Float,
+    th: ThemePalette,
+    q: Vec2
+) -> Vec4 {
+    if !pen.active && pen.pin_count <= 0 { return clear(); }
+    let vp = ws.world_viewport;
+    if !contains(vp, q) { return clear(); }
+    let vis = pen_visible_world_rect(ws, dock_edge, drawer_collapsed);
+    let src_sz = vec2(float(max(1, int(size(world).x))), float(max(1, int(size(world).y))));
+    let k = ui_scale(s);
+
+    var acc = clear();
+    let cnt = clamp(pen.pin_count, 0, 8);
+    if cnt > 0 {
+        loop 8 {
+            let i = index();
+            if i < cnt {
+                let pc = pen_world_px_to_screen(pen.pin_x[i], pen.pin_y[i], vp, src_sz);
+                let pin_px = pen_draw_pin(atlas, pc, pen.pin_id[i], i == cnt - 1, vis.hi.x, t_now, k, q);
+                acc = over(acc, pin_px);
+            }
+        }
+    }
+
+    if pen.active {
+        let in_drawer = !drawer_collapsed && (contains(ws.drawer, ptr) || contains(ws.outer_sash, ptr));
+        let in_reopen = drawer_collapsed && contains(ws.collapsed_tab, ptr);
+        if !in_drawer && !in_reopen {
+            let hpx = pen_screen_to_world_px(ptr, vp, src_sz);
+            if hpx.x >= 0 {
+                acc = over(acc, pen_draw_loupe(world, atlas, vp, vis, src_sz, hpx, s, th, q));
+            }
+        }
+    }
+    return acc;
+}

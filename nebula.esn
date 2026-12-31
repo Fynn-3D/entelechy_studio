@@ -29,6 +29,7 @@ use "kernels/card_eval.ent";
 use "kernels/ui_cards_ecs.ent";
 use "kernels/ui_ecs.ent";
 use "kernels/glass.ent";
+use "kernels/pixel_pen.ent";
 use "kernels/nebula_layout.ent";
 use "kernels/nebula_raster.ent";
 use "kernels/pie_menu.ent";

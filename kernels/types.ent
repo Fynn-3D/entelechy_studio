@@ -73,6 +73,39 @@ struct NodePose {
     initialized: Bool;
 }
 
+/// Persistent state of the self-hosted GPU Pixel Atom Pen (up to 8 live numbered pins).
+struct PixelPenState {
+    active: Bool;
+    pin_count: Int;
+    pin_next_id: Int;
+    pin_x: [Int; 8];
+    pin_y: [Int; 8];
+    pin_id: [Int; 8];
+    last_px: Int;
+    last_py: Int;
+    hover_kind: Int;       // 0=none, 1=toggle btn, 2=clear btn, 3=world pixel
+    prev_p: Bool;
+    prev_rmb: Bool;
+    cmd_kind: Int;         // 0=none, 1=pin_probe, 2=clear_mark
+}
+
+fn pixel_pen_init() -> PixelPenState {
+    return PixelPenState {
+        active: false,
+        pin_count: 0,
+        pin_next_id: 1,
+        pin_x: [0; 8],
+        pin_y: [0; 8],
+        pin_id: [0; 8],
+        last_px: 0,
+        last_py: 0,
+        hover_kind: 0,
+        prev_p: false,
+        prev_rmb: false,
+        cmd_kind: 0
+    };
+}
+
 /// Persistent interactive Studio state updated once per frame.
 struct UiState {
     // Minimalist 4-edge docked frosted glass drawer:
@@ -108,6 +141,7 @@ struct UiState {
     proto_focus: Bool;
     proto_buf: [Int; 64];
     proto_len: Int;
+    pen: PixelPenState;
 
     // Node Nebula & live Graph Editor state:
     //   layout_mode: 0 = DAG (L->R), 1 = NEBULA, 2 = RADIAL, 3 = GRID, 4 = UPFLOW (B->T)

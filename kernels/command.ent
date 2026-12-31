@@ -2,6 +2,7 @@
 // Translates Studio's `UiState.cmd_kind` into canonical `Rows<ProtoCmd>` emitted `to protocol`.
 use "proto.entpkg";
 use "types.ent";
+use "pixel_pen.ent";
 
 fn studio_compose_esn_ch(
     u: UiState,
@@ -75,7 +76,8 @@ kernel studio.command@1 {
         };
 
         let is_step_op = ck == 20 && u.cmd_param == 8;
-        let op_code = if !valid_cmd || ck == 21 || is_step_op {
+        let is_pen_op = ck == 22 || ck == 23;
+        let op_code = if !valid_cmd || ck == 21 || is_step_op || is_pen_op {
             -1
         } else if is_param {
             0
@@ -103,6 +105,8 @@ kernel studio.command@1 {
         let kernel_arr = if valid_cmd && ck == 20 && u.cmd_param == 5 && quick_n >= 0 { at(nodes, quick_n).kernel } else { z24 };
         let raw_arr = if valid_cmd && ck == 21 {
             proto_cmd_raw(u.cmd_seq, u.proto_buf).raw
+        } else if valid_cmd && is_pen_op {
+            pixel_pen_cmd(u.pen, u.cmd_seq).raw
         } else if valid_cmd && is_step_op {
             proto_cmd_pause_step(u.cmd_seq).raw
         } else {

@@ -8,8 +8,9 @@ use "types.ent";
 use "layout.ent";
 use "theme.ent";
 use "dock_chassis.ent";
+use "pixel_pen.ent";
 
-/// Persistent state of the Pluggable `PROTO` Preset (flat chassis fields + mounted `proto.entpkg`).
+/// Persistent state of the Pluggable `PROTO` Preset (flat chassis fields + mounted `proto.entpkg` + Pixel Atom Pen).
 struct ChassisState {
     dock_edge: Int;
     drawer_extent: Float;
@@ -39,6 +40,7 @@ struct ChassisState {
     cmd_seq: Int;
     cmd_kind: Int;
     proto: ProtoPanelState;
+    pen: PixelPenState;
 
     capture_ptr: Bool;
     capture_kbd: Bool;
@@ -58,7 +60,7 @@ fn chassis_to_dock(c: ChassisState) -> DockChassis {
     };
 }
 
-fn chassis_from_dock(dc: DockChassis, proto: ProtoPanelState, k_enter: Bool, k_bs: Bool, k_esc: Bool, k_tab: Bool) -> ChassisState {
+fn chassis_from_dock(dc: DockChassis, proto: ProtoPanelState, pen: PixelPenState, k_enter: Bool, k_bs: Bool, k_esc: Bool, k_tab: Bool) -> ChassisState {
     return ChassisState {
         dock_edge: dc.dock_edge, drawer_extent: dc.drawer_extent, drawer_collapsed: dc.drawer_collapsed,
         split_viewport: dc.split_viewport, hdr_icons_open: dc.hdr_icons_open, hdr_icon_scroll: dc.hdr_icon_scroll,
@@ -67,7 +69,7 @@ fn chassis_from_dock(dc: DockChassis, proto: ProtoPanelState, k_enter: Bool, k_b
         prev_enter: k_enter, prev_bs: k_bs, prev_esc: k_esc, prev_tab: k_tab,
         drag_mode: dc.drag_mode, drag_moved: dc.drag_moved, drag_anchor: dc.drag_anchor, drag_orig: dc.drag_orig,
         drag_preview_edge: dc.drag_preview_edge, hover_kind: dc.hover_kind, hover_wid: dc.hover_wid,
-        cmd_seq: dc.cmd_seq, cmd_kind: dc.cmd_kind, proto: proto,
+        cmd_seq: dc.cmd_seq, cmd_kind: dc.cmd_kind, proto: proto, pen: pen,
         capture_ptr: dc.capture_ptr, capture_kbd: dc.capture_kbd, cursor_id: dc.cursor_id
     };
 }
@@ -90,7 +92,7 @@ kernel chassis.widgets@1 {
 kernel chassis.state_init@1 {
     requires { field.write; }
     output result: Rows<ChassisState>;
-    compute { return chassis_from_dock(dock_chassis_init(), proto_panel_init(), false, false, false, false); }
+    compute { return chassis_from_dock(dock_chassis_init(), proto_panel_init(), pixel_pen_init(), false, false, false, false); }
 }
 
 kernel chassis.state_step@1 {
@@ -113,7 +115,7 @@ kernel chassis.state_step@1 {
         let wy = wheel().y;
 
         let ctrl = key(17) || key(91);
-        let k_z = key(90); let k_y = key(89); let k_s = key(83);
+        let k_z = key(90); let k_y = key(89); let k_s = key(83); let k_p = key(80);
         let k_enter = key(13); let k_bs = key(8); let k_esc = key(27); let k_tab = key(9);
         let press_z = ctrl && k_z && !prev.prev_z;
         let press_y = ctrl && k_y && !prev.prev_y;
@@ -129,15 +131,27 @@ kernel chassis.state_step@1 {
 
         let area = dock_chassis_plugin_area(ws.body, s);
         let blocked = prev.drag_mode != 0 || dc1.drag_mode != 0 || dc1.hover_wid >= 0;
+        let next_pen = pixel_pen_step(
+            prev.pen, ws, area, st, !dc1.drawer_collapsed, !dc1.drawer_collapsed, blocked, prev.proto.focus,
+            q, clicked, button(1), ctrl, k_p, press_esc, s
+        );
+        let pen_took_bus = next_pen.hover_kind == 1 || next_pen.hover_kind == 2;
         let next_proto = proto_panel_step(
-            prev.proto, area, ws.body, !dc1.drawer_collapsed, blocked,
+            prev.proto, area, ws.body, !dc1.drawer_collapsed, blocked || pen_took_bus,
             proto_log, reply, [0; 20], [0; 24], q, down, clicked, wy,
             press_enter, press_bs, press_esc, press_tab, typed(0), typed(1), typed(2), s
         );
 
-        let fired = dc1.cmd_kind != 0 || next_proto.cmd_kind != 0;
-        let dc2 = dock_chassis_finalize(dc1, widgets, win, s, q, next_proto.drag_mode != 0, next_proto.capture_kbd, next_proto.cursor_id, false, fired);
-        return chassis_from_dock(dc2, next_proto, k_enter, k_bs, k_esc, k_tab);
+        let fired = dc1.cmd_kind != 0 || next_pen.cmd_kind != 0 || next_proto.cmd_kind != 0;
+        let p_cur = if pen_took_bus { 1 } else { next_proto.cursor_id };
+        let dc2 = dock_chassis_finalize(dc1, widgets, win, s, q, next_proto.drag_mode != 0, next_proto.capture_kbd, p_cur, next_pen.active, fired);
+        let pen_capture_world = next_pen.active && !dc2.capture_ptr && contains(dock_chassis_workspace(win, s, dc2).world_viewport, q);
+        let dc3 = DockChassis {
+            ..dc2,
+            capture_ptr: dc2.capture_ptr || pen_capture_world,
+            cursor_id: if pen_capture_world { 7 } else { dc2.cursor_id }
+        };
+        return chassis_from_dock(dc3, next_proto, next_pen, k_enter, k_bs, k_esc, k_tab);
     }
 }
 
@@ -148,6 +162,7 @@ kernel chassis.cmd@1 {
     compute {
         let c = at(ui, 0);
         if c.cmd_kind != 0 { return dock_chassis_header_cmd(chassis_to_dock(c)); }
+        if c.pen.cmd_kind != 0 { return pixel_pen_cmd(c.pen, c.cmd_seq); }
         return proto_panel_cmd(c.proto, c.cmd_seq);
     }
 }

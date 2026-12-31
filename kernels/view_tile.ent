@@ -14,6 +14,7 @@ use "font.ent";
 use "icon_atlas.ent";
 use "type_preview.ent";
 use "glass.ent";
+use "pixel_pen.ent";
 use "color_wheel.ent";
 use "workbench.ent";
 use "card_eval.ent";
@@ -427,6 +428,12 @@ kernel studio.view@1 {
         let u = at(ui, 0);
         let ws = at(workspace, 0);
         let bg = sample_world_fitted(world, ws.world_viewport, q);
+        let th = get_theme(u.theme_id);
+        let now = time();
+        let ptr = pointer();
+        let pen_vis = u.pen.active || u.pen.pin_count > 0;
+        let pen_px = if pen_vis { pixel_pen_eval_viewport(world, font_atlas, u.pen, ws, u.dock_edge, u.drawer_collapsed, s, ptr, now, th, q) } else { clear() };
+        let world_rgb = onto(bg, pen_px);
 
         // Fast-exit outside any possible UI band BEFORE touching the 100-byte `tile_bins` grid!
         let in_ui_band = if u.drawer_collapsed {
@@ -435,7 +442,7 @@ kernel studio.view@1 {
             near_rect(ws.drawer, q, 64.0 * k) || u.pie_open || u.add_menu_open || u.probe_enabled || u.drag_mode == 4
         };
         if !in_ui_band {
-            return vec4(bg, 1.0);
+            return vec4(world_rgb, 1.0);
         }
 
         let tsz = size(tile_bins);
@@ -443,12 +450,9 @@ kernel studio.view@1 {
         let bin = at(tile_bins, ivec2(clamp(tc.x, 0, max(0, int(tsz.x) - 1)), clamp(tc.y, 0, max(0, int(tsz.y) - 1))));
         let in_apron = !u.drawer_collapsed && near_rect(ws.drawer, q, 48.0 * k);
         if bin.n <= 0 && !in_apron {
-            return vec4(bg, 1.0);
+            return vec4(world_rgb, 1.0);
         }
 
-        let th = get_theme(u.theme_id);
-        let now = time();
-        let ptr = pointer();
         let glass = if in_apron {
             draw_glass_drawer(glass_bg, win, ws.drawer, u.dock_edge, u.split_viewport, th, u.glass_opacity, k, now, ptr, q)
         } else { clear() };
@@ -460,7 +464,7 @@ kernel studio.view@1 {
             let ly = clamp(int(floor(q.y)) - noy, 0, max(0, int(nsz.y) - 1));
             at(neb_layer, ivec2(lx, ly))
         } else { clear() };
-        let base_rgb = onto(onto(bg, glass), neb_px);
+        let base_rgb = onto(onto(world_rgb, glass), neb_px);
         if bin.n <= 0 {
             return vec4(base_rgb, 1.0);
         }
@@ -511,6 +515,7 @@ kernel studio.view@1 {
                         5 => eval_pie(vec4(pp.x, pp.y, pp.z, breath), a0, a1, u, th, q),
                         6 => eval_probe(world, ui_v2r(p.rect), ui_v2r(v0), pp, th, q),
                         7 => eval_debug_scope(perf_hist, ui_v2r(p.rect), pp, th, now, q),
+                        9 => pen_eval_swatch(world, ui_v2r(p.rect), v0, a0, a1, q),
                         _ => clear()
                     }
                 };

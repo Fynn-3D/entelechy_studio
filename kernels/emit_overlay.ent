@@ -11,6 +11,7 @@ use "font.ent";
 use "pie_menu.ent";
 use "search.ent";
 use "studio_prims.ent";
+use "pixel_pen.ent";
 
 /// Emits floating overlay primitives on JIT (`base = 0` or `64`, time-independent!).
 kernel studio.emit_overlay@1 {
@@ -87,6 +88,11 @@ kernel studio.emit_overlay@1 {
         // ---- 8..127: Global Search Command Palette (`u.search_open`, takes priority over other popups!)
         if !u.drawer_collapsed && u.search_open && slot >= 8 {
             return emit_search_slot(slot, search_hits, nodes, params, u, th, win, ws.drawer, s);
+        }
+
+        // ---- 120..124: Pixel Atom Pen bus-bar controls in Pane B `PROTO` tab
+        if slot >= 120 && slot <= 124 && !u.drawer_collapsed && u.split_collapsed != 2 && u.split_collapsed != 3 && u.pane_b_tab == 2 && !u.pie_open {
+            return pixel_pen_chrome_slot(slot - 92, u.pen, ws.pane_b_area, false, th, u.glass_opacity, s);
         }
 
         // ---- 8..127: `+ Add Node` Searchable Kernel Picker (`in_neb && u.add_menu_open`)

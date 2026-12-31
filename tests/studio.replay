@@ -715,3 +715,30 @@ expect ui_state.result[0].selected_node = -1
 expect ui_state.result[0].pane_b_tab = 0
 key 27 up
 frame 3.136
+
+# Self-hosted GPU Pixel Atom Pen in Full Studio: `Ctrl+P` arms -> hover world (320, 180) gets Crosshair (7) -> click drops `#1` & emits `attention` pin+probe!
+key 17 down
+key 80 down
+frame 3.152
+expect ui_state.result[0].pen.active = true
+key 80 up
+key 17 up
+pointer 320 180 up
+frame 3.168
+expect route.result[0] = 1.0
+expect route.result[6] = 7.0
+pointer 320 180 down
+frame 3.184
+expect ui_state.result[0].pen.pin_count = 1
+expect ui_state.result[0].pen.cmd_kind = 1
+expect ui_state.result[0].cmd_kind = 22
+expect cmd.result[0].raw.0 = 123
+expect cmd.result[0].raw.7 = 97
+pointer 320 180 up
+frame 3.200
+key 27 down
+frame 3.216
+expect ui_state.result[0].pen.active = false
+expect ui_state.result[0].pen.pin_count = 1
+key 27 up
+frame 3.232
