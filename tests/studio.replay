@@ -179,16 +179,17 @@ expect cmd.result[0] = 123
 pointer 100 568 up
 frame 0.800
 
-# Select node 3 (`lighting`) via NODES tab, switch Pane B to INSPECT -> test Reset (6), Live Preview (10), RGB Color Picker (15), Node Scalar (14), Scrolled Unwire (9), Delete (7), Ctrl+Z Undo (12), Ctrl+Y Redo (13)!
+# Select node 3 (`lighting`, #1 hotspot) via unified DEBUG tab (`94, 455`), auto-opens Pane B INSPECT -> test Reset (6), Live Preview (10), RGB Color Picker (15), Node Scalar (14), Scrolled Unwire (9), Delete (7), Ctrl+Z Undo (12), Ctrl+Y Redo (13)!
 pointer 94 455 down
 frame 0.816
 expect ui_state.result[0].pane_a_tab = 1
 pointer 94 455 up
 frame 0.832
-pointer 120 598 down
+pointer 120 606 down
 frame 0.848
 expect ui_state.result[0].selected_node = 3
-pointer 120 598 up
+expect ui_state.result[0].pane_b_tab = 1
+pointer 120 606 up
 frame 0.864
 pointer 812 455 down
 frame 0.880
@@ -512,27 +513,27 @@ expect ui_state.result[0].neb_icons_open = false
 pointer 18 483 up
 frame 2.160
 
-# Outliner `NODES` tab (94, 455): click inline Quick-Preview Eye (`👁` on row 3 at x=693, y=598 -> cmd_kind=10), then double-click row 3 -> jumps to NEBULA (`pane_a_tab = 0`)!
+# Unified `DEBUG` tab (94, 455): click inline Quick-Preview Eye (`👁` on #1 hotspot row 0 = node 3 at x=697, y=606 -> cmd_kind=10), then double-click row 0 -> jumps to NEBULA (`pane_a_tab = 0`)!
 pointer 94 455 down
 frame 2.176
 expect ui_state.result[0].pane_a_tab = 1
 pointer 94 455 up
 frame 2.192
-pointer 693 598 down
+pointer 697 606 down
 frame 2.208
 expect ui_state.result[0].selected_node = 3
 expect ui_state.result[0].cmd_kind = 10
 expect cmd.result[0] = 123
-pointer 693 598 up
+pointer 697 606 up
 frame 2.224
-pointer 120 598 down
+pointer 120 606 down
 frame 2.240
-pointer 120 598 up
+pointer 120 606 up
 frame 2.256
-pointer 120 598 down
+pointer 120 606 down
 frame 2.272
 expect ui_state.result[0].pane_a_tab = 0
-pointer 120 598 up
+pointer 120 606 up
 frame 2.288
 
 # Pane B Tab 2 (`PROTO` at 870, 455 — right next to `INSPECT`):
@@ -620,15 +621,15 @@ expect ui_state.result[0].cmd_kind = 20
 pointer 780 506 up
 frame 2.720
 
-# Pane A Tab 2 (`DEBUG` Optical Profiler & Debugger at 152, 455 — awake-gated 0.000 ms when closed!):
+# Unified Pane A Tab 1 (`DEBUG` Optical Profiler + Outliner at 94, 455 — awake-gated 0.000 ms when closed!):
 expect need_debug.result[0] = 0
-pointer 152 455 down
+pointer 94 455 down
 frame 2.736
-expect ui_state.result[0].pane_a_tab = 2
+expect ui_state.result[0].pane_a_tab = 1
 expect need_debug.result[0] = 1
 expect perf_hist.result[59] > 0.01
 expect debug_rank.result[0] >= 0
-pointer 152 455 up
+pointer 94 455 up
 frame 2.752
 # Click `STEP` chip (183, 567) -> emits `evaluate` (cmd_kind=20, cmd_param=7)
 pointer 183 567 down
@@ -637,36 +638,48 @@ expect ui_state.result[0].cmd_kind = 20
 expect ui_state.result[0].cmd_param = 7
 pointer 183 567 up
 frame 2.784
-# Click #1 Hotspot row (200, 602) -> selects hottest node + opens Pane B `INSPECT` (tab 1)
-pointer 200 602 down
+# Click #1 Hotspot row (200, 606) -> selects hottest node + opens Pane B `INSPECT` (tab 1)
+pointer 200 606 down
 frame 2.800
-expect ui_state.result[0].selected_node >= 0
+expect ui_state.result[0].selected_node = 3
 expect ui_state.result[0].pane_b_tab = 1
-pointer 200 602 up
+pointer 200 606 up
 frame 2.816
+# Toggle `[ALL]` pill (62, 586) -> full outliner mode (`pane_a_tab = 2`), then back to `[HOT]` (25, 586)
+pointer 62 586 down
+frame 2.832
+expect ui_state.result[0].pane_a_tab = 2
+expect need_debug.result[0] = 1
+pointer 62 586 up
+frame 2.848
+pointer 25 586 down
+frame 2.864
+expect ui_state.result[0].pane_a_tab = 1
+pointer 25 586 up
+frame 2.880
 # Click `TRACE` chip (417, 567) -> emits `trace` (cmd_kind=20, cmd_param=6) + opens Pane B `PROTO` (tab 2)
 pointer 417 567 down
-frame 2.832
+frame 2.896
 expect ui_state.result[0].cmd_kind = 20
 expect ui_state.result[0].cmd_param = 6
 expect ui_state.result[0].pane_b_tab = 2
 pointer 417 567 up
-frame 2.848
+frame 2.912
 # Click `PROBE` chip (300, 567) -> toggles live 11x11 pixel loupe OFF (was ON from line 370), then ON
 pointer 300 567 down
-frame 2.864
+frame 2.928
 expect ui_state.result[0].probe_enabled = false
 pointer 300 567 up
-frame 2.880
+frame 2.944
 pointer 300 567 down
-frame 2.896
+frame 2.960
 expect ui_state.result[0].probe_enabled = true
 pointer 300 567 up
-frame 2.912
+frame 2.976
 # Return to `NEBULA` tab (34, 455) -> `need_debug` sleeps back to 0!
 pointer 34 455 down
-frame 2.928
+frame 2.992
 expect ui_state.result[0].pane_a_tab = 0
 expect need_debug.result[0] = 0
 pointer 34 455 up
-frame 2.944
+frame 3.008

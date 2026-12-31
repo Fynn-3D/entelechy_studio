@@ -169,7 +169,7 @@ kernel studio.ui_emit@1 {
             };
         }
 
-        // 21..22: Pane A Tabs (`NEBULA` / `NODES`)
+        // 21..22: Pane A Tabs (`NEBULA` / `DEBUG`)
         let pa_vis = u.split_collapsed != 1;
         if id == 21 {
             return UiWidget {
@@ -181,9 +181,9 @@ kernel studio.ui_emit@1 {
         }
         if id == 22 {
             return UiWidget {
-                valid: true, visible: pa_vis, enabled: true, active: u.pane_a_tab == 1,
+                valid: true, visible: pa_vis, enabled: true, active: u.pane_a_tab == 1 || u.pane_a_tab == 2,
                 rect: ui_r2v(pane_tab_rect(pa, s, 1)), clip: pa4,
-                z: 50, region: 2, kind: 2, glyph: 1, action: 31, aux: 1, cursor: 1,
+                z: 50, region: 2, kind: 2, glyph: 5, action: 31, aux: 1, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
@@ -278,14 +278,13 @@ kernel studio.ui_emit@1 {
 
         // 41..46: All 6 Hover-Only Gradient Scrollbars (reading exact `total_h` from 64-slot `cards` in O(1))
         if id == 41 {
-            let is_dbg = u.pane_a_tab == 2;
-            let pa_vh = if is_dbg { rect_size(debug_list_rect(pa_area, s)).y } else { rect_size(pa_area).y };
-            let pa_tot = if is_dbg { at(cards, 38).total_h } else { at(cards, 32).total_h };
-            let max_s = if pa_vis && (u.pane_a_tab == 1 || is_dbg) { max(0.0, pa_tot - pa_vh) } else { 0.0 };
-            let trk_r = if is_dbg { scrollbar_track_rect(debug_list_rect(pa_area, s), s) } else { scrollbar_track_rect(pa_area, s) };
+            let dbg_open = u.pane_a_tab == 1 || u.pane_a_tab == 2;
+            let list_r = debug_list_rect(pa_area, s);
+            let pa_vh = rect_size(list_r).y;
+            let max_s = if pa_vis && dbg_open { max(0.0, at(cards, 40).total_h - pa_vh) } else { 0.0 };
             return UiWidget {
-                valid: true, visible: pa_vis && (u.pane_a_tab == 1 || is_dbg) && max_s > 1.0, enabled: true, active: false,
-                rect: ui_r2v(trk_r), clip: pa4,
+                valid: true, visible: pa_vis && dbg_open && max_s > 1.0, enabled: true, active: false,
+                rect: ui_r2v(scrollbar_track_rect(list_r, s)), clip: pa4,
                 z: 62, region: 5, kind: 7, glyph: 0, action: 60, aux: 0, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: u.pane_a_scroll, val1: max_s, val2: pa_vh
             };
@@ -375,16 +374,6 @@ kernel studio.ui_emit@1 {
                 rect: ui_r2v(proto_log_scrollbar_rect(pb_area, s)), clip: pb4,
                 z: 62, region: 5, kind: 7, glyph: 0, action: 60, aux: 7, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: u.proto_log_scroll, val1: max_s, val2: log_vh
-            };
-        }
-
-        // 51: Pane A Tab 2 (`DEBUG` — Live Optical Profiler & Debugger)
-        if id == 51 {
-            return UiWidget {
-                valid: true, visible: pa_vis, enabled: true, active: u.pane_a_tab == 2,
-                rect: ui_r2v(pane_tab_rect(pa, s, 2)), clip: pa4,
-                z: 50, region: 2, kind: 2, glyph: 5, action: 71, aux: 2, cursor: 1,
-                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
 

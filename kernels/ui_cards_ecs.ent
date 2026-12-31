@@ -372,31 +372,10 @@ kernel studio.ui_cards_emit@1 {
             };
         }
 
-        // ---- Pane A (`32..63`): mutually exclusive `NODES` Outliner (32..63) OR `+ Add Node` (32..37 + 38..63)
+        // ---- Pane A (`32..62`): unified `DEBUG` (`HOT` = 1, `ALL` = 2) OR `+ Add Node` (`NEBULA` = 0)
         if !pa_vis { return uc_empty_card(); }
 
-        if u.pane_a_tab == 1 {
-            if n_count <= 0 { return uc_empty_card(); }
-            let slot = id - 32;
-            let pitch = node_list_pitch(s);
-            let tot_h = float(n_count) * pitch;
-            let scr = clamp(u.pane_a_scroll, 0.0, max(0.0, tot_h - rect_size(pa_area).y));
-            let first_row = max(0, int(floor(scr / max(1.0, pitch))) - 1);
-            let row_i = first_row + slot;
-            if row_i >= n_count || !at(nodes, row_i).valid {
-                return if slot == 0 { UiCard { ..uc_empty_card(), pane: 4, total_h: tot_h } } else { uc_empty_card() };
-            }
-            let card = node_list_card_rect(pa_area, s, row_i, scr);
-            let on_scr = card.hi.y >= pa_area.lo.y - 4.0 * k && card.lo.y <= pa_area.hi.y + 4.0 * k;
-            return UiCard {
-                valid: true, visible: on_scr,
-                rect: uc_r2v(card), aux_rect: uc_r2v(node_list_eye_rect(card, s)), clip: uc_r2v(pa_area),
-                pane: 4, action: 45, aux_action: 59,
-                target_idx: row_i, aux_idx: slot, flags: 0, total_h: tot_h
-            };
-        }
-
-        if u.pane_a_tab == 2 {
+        if u.pane_a_tab == 1 || u.pane_a_tab == 2 {
             if id < 38 {
                 let ci = id - 32;
                 let cr = debug_chip_rect(pa_area, s, ci);
@@ -407,14 +386,43 @@ kernel studio.ui_cards_emit@1 {
                     target_idx: ci, aux_idx: -1, flags: 0, total_h: 0.0
                 };
             }
-            if id < 53 {
-                let slot = id - 38;
+            if id == 38 || id == 39 {
+                let mi = id - 38;
+                let pr = debug_mode_pill_rect(pa_area, s, mi);
+                return UiCard {
+                    valid: true, visible: true,
+                    rect: uc_r2v(pr), aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(pa_area),
+                    pane: 11, action: if mi == 0 { 31 } else { 71 }, aux_action: 0,
+                    target_idx: mi + 1, aux_idx: -1, flags: 0, total_h: 0.0
+                };
+            }
+            if id < 54 {
+                let slot = id - 40;
+                let list_r = debug_list_rect(pa_area, s);
+                if u.pane_a_tab == 2 {
+                    if n_count <= 0 { return uc_empty_card(); }
+                    let pitch = debug_all_row_pitch(s);
+                    let tot_h = float(n_count) * pitch;
+                    let scr = clamp(u.pane_a_scroll, 0.0, max(0.0, tot_h - rect_size(list_r).y));
+                    let first_row = max(0, int(floor(scr / max(1.0, pitch))));
+                    let row_i = first_row + slot;
+                    if row_i >= n_count || !at(nodes, row_i).valid {
+                        return if slot == 0 { UiCard { ..uc_empty_card(), pane: 4, total_h: tot_h } } else { uc_empty_card() };
+                    }
+                    let rr = debug_all_row_rect(list_r, s, row_i, scr);
+                    let on_scr = rr.hi.y >= list_r.lo.y - 4.0 * k && rr.lo.y <= list_r.hi.y + 4.0 * k;
+                    return UiCard {
+                        valid: true, visible: on_scr,
+                        rect: uc_r2v(rr), aux_rect: uc_r2v(node_list_eye_rect(rr, s)), clip: uc_r2v(list_r),
+                        pane: 4, action: 45, aux_action: 59,
+                        target_idx: row_i, aux_idx: slot, flags: 0, total_h: tot_h
+                    };
+                }
                 let rank_lim = min(size(debug_rank), 16);
                 let rank_cnt = loop rank_lim with cnt = 0 {
                     let ri = at(debug_rank, index());
                     if ri >= 0 && ri < n_count { cnt + 1 } else { cnt }
                 };
-                let list_r = debug_list_rect(pa_area, s);
                 let pitch = debug_row_pitch(s);
                 let tot_h = float(rank_cnt) * pitch;
                 let scr = clamp(u.pane_a_scroll, 0.0, max(0.0, tot_h - rect_size(list_r).y));

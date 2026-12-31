@@ -318,7 +318,7 @@ fn step_studio_scrolls(
         ui_scrollbar_drag_v(add_scrollbar_track_rect(add_list, s), prev_u.add_scroll, prev_u.drag_value, prev_u.drag_anchor.y, add_max_s, rect_size(add_list).y, s, sb_start, q)
     } else { prev_u.add_scroll };
     let d_pa = if sb_active && sb_slot == 0 {
-        let pa_r = if prev_u.pane_a_tab == 2 { debug_list_rect(ws.pane_a_area, s) } else { ws.pane_a_area };
+        let pa_r = debug_list_rect(ws.pane_a_area, s);
         ui_scrollbar_drag_v(scrollbar_track_rect(pa_r, s), prev_u.pane_a_scroll, prev_u.drag_value, prev_u.drag_anchor.y, pa_max_s, rect_size(pa_r).y, s, sb_start, q)
     } else { prev_u.pane_a_scroll };
     let d_pb = if sb_active && sb_slot == 1 {
@@ -396,7 +396,7 @@ fn resolve_studio_cursor(
     let is_ew = (next_drag_mode == 2 && is_side_dock(next_dock_edge)) || (next_drag_mode == 3 && ws.split_horiz) || hw_cursor == 4;
     let is_ns = (next_drag_mode == 2 && !is_side_dock(next_dock_edge)) || (next_drag_mode == 3 && !ws.split_horiz) || hw_cursor == 5;
     let is_clickable = next_pie_open || hw_cursor == 1
-        || hk == 40 || hk == 45 || hk == 47 || hk == 48 || hk == 52 || hk == 56 || hk == 58 || hk == 59
+        || hk == 31 || hk == 40 || hk == 45 || hk == 47 || hk == 48 || hk == 52 || hk == 56 || hk == 58 || hk == 59
         || hk == 63 || hk == 65 || hk == 66 || hk == 67 || hk == 68 || hk == 69 || hk == 70
         || hk == 71 || hk == 72 || hk == 73;
     let drag_wheel_cross = (next_drag_mode == 13 || (next_drag_mode == 9 && np_is_rgb)) && (next_drag_chan == 0 || next_drag_chan == 1);

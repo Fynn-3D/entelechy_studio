@@ -253,20 +253,23 @@ kernel studio.emit_chrome@1 {
             if id == 24 || id == 25 {
                 let ti = id - 24;
                 let r = pane_tab_rect(pa, s, ti);
-                let act = u.pane_a_tab == ti;
-                let hov = u.hover_kind == (30 + ti);
-                let bg = if act { vec4(th.accent.rgb, mix(0.12, 0.18, op)) } else if hov { vec4(th.btn_hover_rgb, mix(0.45, 0.68, op)) } else { vec4(th.btn_rgb, mix(0.22, 0.40, op)) };
-                let ink = if act { th.accent } else if hov { th.ink } else { th.dim };
-                return up_tab(r, pa4, k, ti, act, ink, bg, th.accent);
+                let act = if ti == 0 { u.pane_a_tab == 0 } else { u.pane_a_tab == 1 || u.pane_a_tab == 2 };
+                let hov = (ti == 0 && u.hover_kind == 30) || (ti == 1 && u.hover_wid == 22);
+                let acc = if ti == 0 { th.accent } else { th.accent2 };
+                let bg = if act { vec4(acc.rgb, mix(0.13, 0.20, op)) } else if hov { vec4(th.btn_hover_rgb, mix(0.45, 0.68, op)) } else { vec4(th.btn_rgb, mix(0.22, 0.40, op)) };
+                let ink = if act { acc } else if hov { th.ink } else { th.dim };
+                return up_tab(r, pa4, k, if ti == 0 { 0 } else { 5 }, act, ink, bg, acc);
             }
             if id == 26 || id == 27 {
                 let ti = id - 26;
                 let r = pane_tab_rect(pa, s, ti);
-                let act = u.pane_a_tab == ti;
-                let hov = u.hover_kind == (30 + ti);
-                let ink = if act { th.accent } else if hov { th.ink } else { th.dim };
+                let act = if ti == 0 { u.pane_a_tab == 0 } else { u.pane_a_tab == 1 || u.pane_a_tab == 2 };
+                let hov = (ti == 0 && u.hover_kind == 30) || (ti == 1 && u.hover_wid == 22);
+                let acc = if ti == 0 { th.accent } else { th.accent2 };
+                let ink = if act { acc } else if hov { th.ink } else { th.dim };
                 let ch = 12.2 * k;
-                return up_text_slot(vec2(r.lo.x + 18.0 * k, rect_middle(r).y - ch * 0.5), ch, if ti == 0 { 18 } else { 17 }, if ti == 0 { 6 } else { 5 }, pa4, ink);
+                let x_off = if ti == 0 { 18.0 * k } else { 19.0 * k };
+                return up_text_slot(vec2(r.lo.x + x_off, rect_middle(r).y - ch * 0.5), ch, if ti == 0 { 18 } else { 55 }, if ti == 0 { 6 } else { 5 }, pa4, ink);
             }
             let n_strip = neb_icon_strip_rect(pa, s);
             let w_nsb = at(widgets, 46);
@@ -424,22 +427,6 @@ kernel studio.emit_chrome@1 {
                 up_pack4(st.status[28], st.status[29], st.status[30], st.status[31])
             );
             return up_text_packed(org, ch, max_c, t0, t1, t4, vec4(1.0, 0.86, 0.88, 1.0));
-        }
-
-        // ---- 62..63: Pane A Tab 2 (`DEBUG` Optical Profiler & Debugger)
-        if id == 62 || id == 63 {
-            if u.split_collapsed == 1 { return up_empty(); }
-            let pa4 = ui_r2v(pa);
-            let r = pane_tab_rect(pa, s, 2);
-            let act = u.pane_a_tab == 2;
-            let hov = u.hover_kind == 71;
-            let bg = if act { vec4(th.accent2.rgb, mix(0.14, 0.22, op)) } else if hov { vec4(th.btn_hover_rgb, mix(0.45, 0.68, op)) } else { vec4(th.btn_rgb, mix(0.22, 0.40, op)) };
-            let ink = if act { th.accent2 } else if hov { th.ink } else { th.dim };
-            if id == 62 {
-                return up_tab(r, pa4, k, 5, act, ink, bg, th.accent2);
-            }
-            let ch = 12.2 * k;
-            return up_text_slot(vec2(r.lo.x + 19.0 * k, rect_middle(r).y - ch * 0.5), ch, 55, 5, pa4, ink);
         }
 
         return up_empty();

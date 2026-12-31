@@ -198,7 +198,7 @@ kernel studio.state_step@1 {
         let over_neb_hud = !prev_u.drawer_collapsed && prev_u.split_collapsed != 1 && prev_u.pane_a_tab == 0 && contains(neb_hud_pill_rect(ws.pane_a, s, prev_u.neb_icons_open, g_count > 0), q);
         let over_add_menu = !prev_u.drawer_collapsed && prev_u.split_collapsed != 1 && prev_u.pane_a_tab == 0 && prev_u.add_menu_open && !next_pie_open && contains(add_menu, q);
         let over_neb_canvas = !prev_u.drawer_collapsed && prev_u.split_collapsed != 1 && prev_u.pane_a_tab == 0 && !over_add_menu && !over_neb_hud && !next_pie_open && contains(neb_canvas, q);
-        let over_pa_list = !prev_u.drawer_collapsed && prev_u.split_collapsed != 1 && (prev_u.pane_a_tab == 1 || (prev_u.pane_a_tab == 2 && contains(debug_list_rect(pa_area, s), q))) && !next_pie_open && contains(ws.pane_a, q);
+        let over_pa_list = !prev_u.drawer_collapsed && prev_u.split_collapsed != 1 && (prev_u.pane_a_tab == 1 || prev_u.pane_a_tab == 2) && contains(debug_list_rect(pa_area, s), q) && !next_pie_open && contains(ws.pane_a, q);
         let over_pb_list = !prev_u.drawer_collapsed && prev_u.split_collapsed != 2 && prev_u.pane_b_tab == 0 && !next_pie_open && contains(ws.pane_b, q);
         let over_inspect = !prev_u.drawer_collapsed && prev_u.split_collapsed != 2 && prev_u.pane_b_tab == 1 && !next_pie_open && contains(ws.pane_b, q);
         let over_proto = !prev_u.drawer_collapsed && prev_u.split_collapsed != 2 && prev_u.pane_b_tab == 2 && !next_pie_open && contains(ws.pane_b, q);
@@ -269,10 +269,8 @@ kernel studio.state_step@1 {
                 max(0.0, float(count_matching_kernels(kernels, k_count, filter_u)) * add_menu_row_pitch(s) - rect_size(add_list).y)
             } else { max(0.0, at(cards, 38).total_h - rect_size(add_list).y) }
         } else { 0.0 };
-        let pa_max_scroll = if prev_u.pane_a_tab == 1 {
-            max(0.0, at(cards, 32).total_h - rect_size(pa_area).y)
-        } else if prev_u.pane_a_tab == 2 {
-            max(0.0, at(cards, 38).total_h - rect_size(debug_list_rect(pa_area, s)).y)
+        let pa_max_scroll = if prev_u.pane_a_tab == 1 || prev_u.pane_a_tab == 2 {
+            max(0.0, at(cards, 40).total_h - rect_size(debug_list_rect(pa_area, s)).y)
         } else { 0.0 };
         let pb_max_scroll = if prev_u.pane_b_tab == 0 { max(0.0, at(cards, 0).total_h - rect_size(pb_area).y) } else { 0.0 };
         let insp_max_scroll = if prev_u.pane_b_tab == 1 && next_selected == prev_u.selected_node && next_thumbs_enabled == prev_u.thumbs_enabled {
@@ -330,12 +328,15 @@ kernel studio.state_step@1 {
         let dbg_reset = click_dbg_chip && hi == 5;
         let dbg_proto_op = dbg_step || dbg_trace || dbg_prove;
         let dbg_proto_id = if dbg_step { 7 } else if dbg_trace { 6 } else { 5 };
-        let top_hot_idx = if at(cards, 38).valid && at(cards, 38).target_idx >= 0 && at(cards, 38).target_idx < n_count { at(cards, 38).target_idx } else { -1 };
+        let top_hot_idx = if at(cards, 40).valid && at(cards, 40).target_idx >= 0 && at(cards, 40).target_idx < n_count { at(cards, 40).target_idx } else { -1 };
         let dbg_proto_target = if clamped_sel >= 0 { clamped_sel } else { top_hot_idx };
 
         let next_split_viewport = if clicked && hk == 12 { !prev_u.split_viewport } else { prev_u.split_viewport };
-        let next_pane_a_tab = if dbl_jump_node || (clicked && hk == 30) { 0 } else if clicked && hk == 31 { 1 } else if clicked && hk == 71 { 2 } else { prev_u.pane_a_tab };
-        let next_pane_b_tab = if clicked && hk == 50 { 0 } else if (clicked && hk == 51) || click_dbg_hotspot { 1 } else if (clicked && hk == 62) || dbg_trace || dbg_prove { 2 } else { prev_u.pane_b_tab };
+        let next_pane_a_tab = if dbl_jump_node || (clicked && hk == 30) { 0 }
+            else if clicked && hk == 31 { if h_wid == 22 && prev_u.pane_a_tab == 2 { 2 } else { 1 } }
+            else if clicked && hk == 71 { 2 }
+            else { prev_u.pane_a_tab };
+        let next_pane_b_tab = if clicked && hk == 50 { 0 } else if (clicked && hk == 51) || click_dbg_hotspot || (ui_clicked && hk == 45) { 1 } else if (clicked && hk == 62) || dbg_trace || dbg_prove { 2 } else { prev_u.pane_b_tab };
         let pi = step_proto_input(prev_u, next_pane_b_tab, ui_clicked, hk, open_pie_rmb || open_pie_tab, press_esc_key, press_enter_key, press_bs_key, ty0, ty1, ty2);
         let click_proto_op = ui_clicked && hk == 63 && hi >= 0 && hi < 8;
         let click_proto_row = ui_clicked && hk == 68 && hi >= 0 && hi < size(proto_log);
