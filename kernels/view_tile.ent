@@ -394,10 +394,11 @@ fn eval_probe(world: Image, box_r: Rect, vp: Rect, pp: Vec4, th: ThemePalette, q
 
 /// Final Single-Pass Tile UI Compositor (`studio.view@1` -> `Image`).
 kernel studio.view@1 {
-    requires { field.read; field.write; input.read; }
+    requires { field.read; field.write; input.read; time.read; }
     input world: Image;
     input glass_bg: Grid<Vec4 as unorm8>;
     input neb_layer: Grid<Vec4 as unorm8>;
+    input neb_dims: Rows<Int>;
     input thumbs: Image;
     input font_atlas: Grid<Float as unorm8>;
     input icon_atlas: Grid<Float as unorm8>;
@@ -421,6 +422,16 @@ kernel studio.view@1 {
         let ws = at(workspace, 0);
         let bg = sample_world_fitted(world, ws.world_viewport, q);
 
+        // Fast-exit outside any possible UI band BEFORE touching the 100-byte `tile_bins` grid!
+        let in_ui_band = if u.drawer_collapsed {
+            near_rect(ws.collapsed_tab, q, 64.0 * k) || u.pie_open || u.probe_enabled || u.drag_mode == 4
+        } else {
+            near_rect(ws.drawer, q, 64.0 * k) || u.pie_open || u.add_menu_open || u.probe_enabled || u.drag_mode == 4
+        };
+        if !in_ui_band {
+            return vec4(bg, 1.0);
+        }
+
         let tsz = size(tile_bins);
         let tc = icoord() / 32;
         let bin = at(tile_bins, ivec2(clamp(tc.x, 0, max(0, int(tsz.x) - 1)), clamp(tc.y, 0, max(0, int(tsz.y) - 1))));
@@ -434,12 +445,18 @@ kernel studio.view@1 {
             draw_glass_drawer(glass_bg, win, ws.drawer, u.dock_edge, u.split_viewport, th, u.glass_opacity, k, q)
         } else { clear() };
         let neb_px = if !u.drawer_collapsed && u.split_collapsed != 1 && u.pane_a_tab == 0 && contains(ws.pane_a_content, q) {
-            at(neb_layer, coord())
+            let nsz = size(neb_layer);
+            let nox = at(neb_dims, 2);
+            let noy = at(neb_dims, 3);
+            let lx = clamp(int(floor(q.x)) - nox, 0, max(0, int(nsz.x) - 1));
+            let ly = clamp(int(floor(q.y)) - noy, 0, max(0, int(nsz.y) - 1));
+            at(neb_layer, ivec2(lx, ly))
         } else { clear() };
         let base_rgb = onto(onto(bg, glass), neb_px);
         if bin.n <= 0 {
             return vec4(base_rgb, 1.0);
         }
+        let breath = 0.5 + 0.5 * sin(time() * 2.0);
 
         var ui_px = clear();
         loop bin.n {
@@ -465,7 +482,7 @@ kernel studio.view@1 {
                     UiPrimBody.TabItem { r, ink, bg: bbg, accent, p: pp, glyph, active } => eval_tab_item(icon_atlas, ui_v2r(r), ink, bbg, accent, pp.x, glyph, active, q),
                     UiPrimBody.TextInline { col: tc2, p: pp, t0, t1, slot, len } => eval_text_inline(font_atlas, labels, slot, len, pp.xy, pp.z, t0, t1, tc2, q),
                     UiPrimBody.Preview { bd, out_kind, thumb_slot } => draw_type_preview_kind(type_atlas, out_kind, thumb_slot, thumbs, ui_v2r(p.rect), bd, q),
-                    UiPrimBody.Sash { span, p: pp, state, flags } => ui_draw_feathered_sash(ui_v2r(span), pp.x, (flags % 2) != 0, (flags / 2) != 0, th.sash_base, th.sash_inner, th.accent.rgb, th.accent2.rgb, th.ink.rgb, pp.y, (state % 2) != 0, (state / 2) != 0, pp.z, q),
+                    UiPrimBody.Sash { span, p: pp, state, flags } => ui_draw_feathered_sash(ui_v2r(span), pp.x, (flags % 2) != 0, (flags / 2) != 0, th.sash_base, th.sash_inner, th.accent.rgb, th.accent2.rgb, th.ink.rgb, breath, (state % 2) != 0, (state / 2) != 0, pp.z, q),
                     UiPrimBody.Scrollbar { track, p: pp, state, horiz } => {
                         let hov = (state % 2) != 0;
                         let drag = (state / 2) != 0;
@@ -483,7 +500,7 @@ kernel studio.view@1 {
                         2 => eval_opacity_ctl(ui_v2r(v0), v1, v2, pp, a0, a1, th, q),
                         3 => eval_text_wrap(font_atlas, proto_log, proto_tx, reply, ui_v2r(p.rect), a0, a1, pp, v0, v1, v2, v3, q),
                         4 => eval_deck(font_atlas, icon_atlas, swatches, ui_v2r(p.rect), pp, a0, a1, th, q),
-                        5 => eval_pie(pp, a0, a1, u, th, q),
+                        5 => eval_pie(vec4(pp.x, pp.y, pp.z, breath), a0, a1, u, th, q),
                         6 => eval_probe(world, ui_v2r(p.rect), ui_v2r(v0), pp, th, q),
                         _ => clear()
                     }

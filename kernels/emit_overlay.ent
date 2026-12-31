@@ -10,9 +10,9 @@ use "font.ent";
 use "pie_menu.ent";
 use "studio_prims.ent";
 
-/// Emits floating overlay primitives on JIT (`base = 0` or `64`).
+/// Emits floating overlay primitives on JIT (`base = 0` or `64`, time-independent!).
 kernel studio.emit_overlay@1 {
-    requires { field.read; field.write; input.read; time.read; }
+    requires { field.read; field.write; input.read; }
     input ui: Rows<UiState>;
     input workspace: Rows<UiWorkspace>;
     input status: Rows<StatusRow>;
@@ -32,7 +32,7 @@ kernel studio.emit_overlay@1 {
         let k = ui_scale(s);
         let th = get_theme(u.theme_id);
         let st = at(status, 0);
-        let breath = 0.5 + 0.5 * sin(time() * 2.0);
+        let breath = 0.85;
         let canvas = ws.pane_a_content;
         let can4 = ui_r2v(canvas);
         let in_neb = !u.drawer_collapsed && u.split_collapsed != 1 && u.pane_a_tab == 0;

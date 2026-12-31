@@ -11,9 +11,9 @@ use "emit_chrome.ent";
 use "emit_cards.ent";
 use "emit_proto.ent";
 
-/// Emits active Pane B tab (`PARAMS`, `INSPECT`, or `PROTO`) primitives on JIT (`base = 0 / 64 / 128`).
+/// Emits active Pane B tab (`PARAMS`, `INSPECT`, or `PROTO`) primitives on JIT (`base = 0 / 64 / 128`, time-independent!).
 kernel studio.emit_pane_b@1 {
-    requires { field.read; field.write; input.read; time.read; }
+    requires { field.read; field.write; input.read; }
     input ui: Rows<UiState>;
     input workspace: Rows<UiWorkspace>;
     input status: Rows<StatusRow>;
@@ -47,8 +47,7 @@ kernel studio.emit_pane_b@1 {
 
         // ---------------- Tab 2: `PROTO` Live Creation Protocol Console
         if u.pane_b_tab == 2 {
-            let breath = 0.5 + 0.5 * sin(time() * 2.0);
-            return emit_proto_slot(slot, cards, widgets, proto_log, proto_tx, reply, u, th, content, area, s, breath);
+            return emit_proto_slot(slot, cards, widgets, proto_log, proto_tx, reply, u, th, content, area, s, 0.85);
         }
 
         // ---------------- Shared `slot == 191` Scrollbar for `PARAMS` (`42`) & `INSPECT` (`43`)

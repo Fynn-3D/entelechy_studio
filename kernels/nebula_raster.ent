@@ -153,17 +153,56 @@ fn port_slot_r(ports: Rows<PortRow>, port_count: Int, n: NodeRow, node_idx: Int,
     return max(0, found);
 }
 
-/// Zero-initialized full-res edge & starlight accumulation buffer (`Grid<IVec4>`).
-kernel studio.zero_edge_acc@1 {
-    requires { field.write; }
-    output result: Grid<IVec4>;
-    compute { return ivec4(0, 0, 0, 0); }
+/// 4-element JIT canvas-bounds solver (`[cw_64, ch_64, ox, oy]`) tightly enclosing
+/// `ws.pane_a_content` rounded up to 64 px multiples so all Nebula scatter & raster
+/// grids stay ~6x smaller in docked Studio and satisfy 256-byte GPU row alignment.
+kernel studio.neb_dims@1 {
+    requires { field.read; field.write; }
+    input workspace: Rows<UiWorkspace>;
+    output result: Rows<Int>;
+    compute {
+        let c = at(workspace, 0).pane_a_content;
+        let ox = max(0, int(floor(c.lo.x)));
+        let oy = max(0, int(floor(c.lo.y)));
+        let raw_w = max(1.0, c.hi.x - float(ox));
+        let raw_h = max(1.0, c.hi.y - float(oy));
+        let cw = max(64, int(ceil(raw_w / 64.0)) * 64);
+        let ch = max(64, int(ceil(raw_h / 64.0)) * 64);
+        return match element() {
+            0 => cw,
+            1 => ch,
+            2 => ox,
+            _ => oy
+        };
+    }
 }
 
-/// O(E) time-independent parallel GPU cubic Bezier edge rasterizer into `Grid<IVec4>`
-/// (100% cached at `0.00 ms` whenever Nebula camera, poses, and selection stay still!):
-///   x = normal translucent wire energy, y = focused/connected energy,
-///   z = `<~` stateful feedback energy (animated in `view`), w = reserved for starlight bloom.
+/// Zero-initialized canvas-local edge/star accumulation buffer (`Grid<IVec2>`).
+kernel studio.zero_edge_acc@1 {
+    requires { field.read; field.write; }
+    input dims: Rows<Int>;
+    output result: Grid<IVec2>;
+    compute {
+        let _ = at(dims, 0);
+        return ivec2(0, 0);
+    }
+}
+
+/// Negative-one-initialized canvas-local half-res Z-buffer (`Grid<Int>`).
+kernel studio.zero_pick@1 {
+    requires { field.read; field.write; }
+    input dims: Rows<Int>;
+    output result: Grid<Int>;
+    compute {
+        let _ = at(dims, 0);
+        return -1;
+    }
+}
+
+/// O(E) time-independent parallel GPU cubic Bezier edge rasterizer into canvas-local `Grid<IVec2>`
+/// (2x lighter VRAM + 2x fewer atomics than `IVec4`; 100% cached at `0.00 ms` when Nebula is still!):
+///   .x = full 32-bit normal wire energy;
+///   .y = packed `(stateful_15bit, focused_15bit)` (`raw.y % 32768`, `raw.y / 32768`, scaled 1/4).
 kernel studio.edge_splat@1 {
     requires { field.read; field.write; input.read; }
     input edges: Rows<EdgeRow>;
@@ -171,11 +210,12 @@ kernel studio.edge_splat@1 {
     input poses: Rows<NodePose>;
     input ports: Rows<PortRow>;
     input rk: Rows<NebRasterKey>;
-    input empty: Grid<IVec4>;
-    output result: Grid<IVec4>;
-    struct EdgeDrop { pixel: Vec2; sums: IVec4; }
+    input dims: Rows<Int>;
+    input empty: Grid<IVec2>;
+    output result: Grid<IVec2>;
+    struct EdgeDrop { pixel: Vec2; sums: IVec2; }
     scatter over edges into empty with sum {
-        let none = EdgeDrop { pixel: vec2(-1.0, -1.0), sums: ivec4(0, 0, 0, 0) };
+        let none = EdgeDrop { pixel: vec2(-1.0, -1.0), sums: ivec2(0, 0) };
         let k = at(rk, 0);
         if k.drawer_collapsed || k.split_collapsed == 1 || k.pane_a_tab != 0 { return none; }
 
@@ -280,10 +320,13 @@ kernel studio.edge_splat@1 {
         } else {
             (length(p1 - p0) + length(p2 - p1) + length(p3 - p2) + length(delta)) * 0.56 + (if is_self { 32.0 * z } else { 0.0 })
         };
-        let cx0 = int(floor(canvas.lo.x));
-        let cy0 = int(floor(canvas.lo.y));
-        let cx1 = int(ceil(canvas.hi.x));
-        let cy1 = int(ceil(canvas.hi.y));
+        let ox = at(dims, 2);
+        let oy = at(dims, 3);
+        let gsz = size(empty);
+        let cx0 = max(ox, int(floor(canvas.lo.x)));
+        let cy0 = max(oy, int(floor(canvas.lo.y)));
+        let cx1 = min(ox + int(gsz.x), int(ceil(canvas.hi.x)));
+        let cy1 = min(oy + int(gsz.y), int(ceil(canvas.hi.y)));
 
         if galaxy {
             let g_steps = clamp(int(approx_len * 0.78), 8, 96);
@@ -296,12 +339,13 @@ kernel studio.edge_splat@1 {
                 if long_dim { 42 } else { 92 }
             };
             let base_e = max(1, int(round(float(raw_e) * edge_vis)));
+            let base_q = max(1, (base_e + 2) / 4);
             let ch = if connected {
-                ivec4(0, base_e, 0, 0)
+                ivec2(0, base_q * 32768)
             } else if e.previous {
-                ivec4(0, 0, base_e, 0)
+                ivec2(0, base_q)
             } else {
-                ivec4(base_e, 0, 0, 0)
+                ivec2(base_e, 0)
             };
             loop g_steps with j = 0 {
                 let t = (float(j) + 0.5) / float(g_steps);
@@ -309,7 +353,7 @@ kernel studio.edge_splat@1 {
                 let px = int(floor(pt.x));
                 let py = int(floor(pt.y));
                 if px >= cx0 && px < cx1 && py >= cy0 && py < cy1 {
-                    emit(EdgeDrop { pixel: vec2(float(px), float(py)), sums: ch });
+                    emit(EdgeDrop { pixel: vec2(float(px - ox), float(py - oy)), sums: ch });
                 }
                 j + 1
             };
@@ -339,10 +383,12 @@ kernel studio.edge_splat@1 {
                     let frac = fy_raw - float(py);
                     let w0 = int(round((1.0 - frac) * gain));
                     let w1 = int(round(frac * gain));
-                    let v0 = if e.previous { ivec4(0, 0, w0, 0) } else if connected { ivec4(0, w0, 0, 0) } else { ivec4(w0, 0, 0, 0) };
-                    let v1 = if e.previous { ivec4(0, 0, w1, 0) } else if connected { ivec4(0, w1, 0, 0) } else { ivec4(w1, 0, 0, 0) };
-                    if px >= cx0 && px < cx1 && py >= cy0 && py < cy1 && w0 > 0 { emit(EdgeDrop { pixel: vec2(float(px), float(py)), sums: v0 }); }
-                    if px >= cx0 && px < cx1 && py + 1 >= cy0 && py + 1 < cy1 && w1 > 0 { emit(EdgeDrop { pixel: vec2(float(px), float(py + 1)), sums: v1 }); }
+                    let w0_q = max(1, (w0 + 2) / 4);
+                    let w1_q = max(1, (w1 + 2) / 4);
+                    let v0 = if e.previous { ivec2(0, w0_q) } else if connected { ivec2(0, w0_q * 32768) } else { ivec2(w0, 0) };
+                    let v1 = if e.previous { ivec2(0, w1_q) } else if connected { ivec2(0, w1_q * 32768) } else { ivec2(w1, 0) };
+                    if px >= cx0 && px < cx1 && py >= cy0 && py < cy1 && w0 > 0 { emit(EdgeDrop { pixel: vec2(float(px - ox), float(py - oy)), sums: v0 }); }
+                    if px >= cx0 && px < cx1 && py + 1 >= cy0 && py + 1 < cy1 && w1 > 0 { emit(EdgeDrop { pixel: vec2(float(px - ox), float(py + 1 - oy)), sums: v1 }); }
                 } else {
                     let py = int(floor(pt.y));
                     let fx_raw = pt.x - 0.5;
@@ -350,10 +396,12 @@ kernel studio.edge_splat@1 {
                     let frac = fx_raw - float(px);
                     let w0 = int(round((1.0 - frac) * gain));
                     let w1 = int(round(frac * gain));
-                    let v0 = if e.previous { ivec4(0, 0, w0, 0) } else if connected { ivec4(0, w0, 0, 0) } else { ivec4(w0, 0, 0, 0) };
-                    let v1 = if e.previous { ivec4(0, 0, w1, 0) } else if connected { ivec4(0, w1, 0, 0) } else { ivec4(w1, 0, 0, 0) };
-                    if px >= cx0 && px < cx1 && py >= cy0 && py < cy1 && w0 > 0 { emit(EdgeDrop { pixel: vec2(float(px), float(py)), sums: v0 }); }
-                    if px + 1 >= cx0 && px + 1 < cx1 && py >= cy0 && py < cy1 && w1 > 0 { emit(EdgeDrop { pixel: vec2(float(px + 1), float(py)), sums: v1 }); }
+                    let w0_q = max(1, (w0 + 2) / 4);
+                    let w1_q = max(1, (w1 + 2) / 4);
+                    let v0 = if e.previous { ivec2(0, w0_q) } else if connected { ivec2(0, w0_q * 32768) } else { ivec2(w0, 0) };
+                    let v1 = if e.previous { ivec2(0, w1_q) } else if connected { ivec2(0, w1_q * 32768) } else { ivec2(w1, 0) };
+                    if px >= cx0 && px < cx1 && py >= cy0 && py < cy1 && w0 > 0 { emit(EdgeDrop { pixel: vec2(float(px - ox), float(py - oy)), sums: v0 }); }
+                    if px + 1 >= cx0 && px + 1 < cx1 && py >= cy0 && py < cy1 && w1 > 0 { emit(EdgeDrop { pixel: vec2(float(px + 1 - ox), float(py - oy)), sums: v1 }); }
                 }
             }
             j + 1
@@ -362,18 +410,19 @@ kernel studio.edge_splat@1 {
     }
 }
 
-/// O(N) parallel GPU Galaxy Starfield bloom splat (runs ONLY in Galaxy LOD `cam_zoom < 0.34`,
-/// 100% cached at `0.00 ms` whenever Nebula camera & poses stay still!).
+/// O(N) parallel GPU Galaxy Starfield bloom splat into its OWN half-res canvas-local
+/// `Grid<IVec2>` (sleeps at `0.00 ms` outside Galaxy LOD; 8x lighter than full-res `IVec4`!).
 kernel studio.star_splat@1 {
     requires { field.read; field.write; input.read; }
     input poses: Rows<NodePose>;
     input nodes: Rows<NodeRow>;
     input rk: Rows<NebRasterKey>;
-    input edge_acc: Grid<IVec4>;
-    output result: Grid<IVec4>;
-    struct StarDrop { pixel: Vec2; sums: IVec4; }
-    scatter over poses into edge_acc with sum {
-        let none = StarDrop { pixel: vec2(-1.0, -1.0), sums: ivec4(0, 0, 0, 0) };
+    input dims: Rows<Int>;
+    input empty: Grid<IVec2>;
+    output result: Grid<IVec2>;
+    struct StarDrop { pixel: Vec2; sums: IVec2; }
+    scatter over poses into empty with sum {
+        let none = StarDrop { pixel: vec2(-1.0, -1.0), sums: ivec2(0, 0) };
         let k = at(rk, 0);
         if k.drawer_collapsed || k.split_collapsed == 1 || k.pane_a_tab != 0 || !is_galaxy_lod(k.cam_zoom) {
             return none;
@@ -393,12 +442,11 @@ kernel studio.star_splat@1 {
             return none;
         }
 
-        let cx0 = int(floor(canvas.lo.x));
-        let cy0 = int(floor(canvas.lo.y));
-        let cx1 = int(ceil(canvas.hi.x));
-        let cy1 = int(ceil(canvas.hi.y));
-        let ix = int(floor(sp.x));
-        let iy = int(floor(sp.y));
+        let ox = float(at(dims, 2));
+        let oy = float(at(dims, 3));
+        let gsz = size(empty);
+        let ix = int(floor((sp.x - ox) * 0.5));
+        let iy = int(floor((sp.y - oy) * 0.5));
         let sel = k.selected_node == i || k.neb_hover_node == i;
 
         loop 9 with j = 0 {
@@ -406,15 +454,16 @@ kernel studio.star_splat@1 {
             let dy = (j / 3) - 1;
             let px = ix + dx;
             let py = iy + dy;
-            if px >= cx0 && px < cx1 && py >= cy0 && py < cy1 {
-                let w = if dx == 0 && dy == 0 { 150 } else if dx == 0 || dy == 0 { 60 } else { 24 };
+            if px >= 0 && px < int(gsz.x) && py >= 0 && py < int(gsz.y) {
+                let w = if dx == 0 && dy == 0 { 150 } else if dx == 0 || dy == 0 { 48 } else { 18 };
                 let boost = max(1, int(round(float(if sel { w * 3 } else { w }) * vis)));
+                let bq = max(1, (boost + 2) / 4);
                 let drop = if n.is_output {
-                    ivec4(0, boost, 0, boost)
+                    ivec2(boost, bq * 32768)
                 } else if n.is_stateful {
-                    ivec4(0, 0, boost, boost)
+                    ivec2(boost, bq)
                 } else {
-                    ivec4(0, 0, 0, boost)
+                    ivec2(boost, 0)
                 };
                 emit(StarDrop { pixel: vec2(float(px), float(py)), sums: drop });
             }
@@ -424,13 +473,14 @@ kernel studio.star_splat@1 {
     }
 }
 
-/// O(N) parallel GPU half-resolution 32-bit Node Z-Buffer (`Grid<Int>`, key = prio * 65536 + idx).
+/// O(N) parallel GPU half-resolution canvas-local 32-bit Node Z-Buffer (`Grid<Int>`, key = prio * 65536 + idx).
 /// 100% cached at `0.00 ms` whenever Nebula camera, poses, and selection stay still!
 kernel studio.node_splat@1 {
     requires { field.read; field.write; input.read; }
     input poses: Rows<NodePose>;
     input nodes: Rows<NodeRow>;
     input rk: Rows<NebRasterKey>;
+    input dims: Rows<Int>;
     input empty: Grid<Int>;
     output result: Grid<Int>;
     struct PickDrop { pixel: Vec2; key: Int; }
@@ -469,14 +519,16 @@ kernel studio.node_splat@1 {
         let fg = rk_active_spotlight(k);
         let prio = base_prio + (if fg >= 0 && n.group == fg { 6 } else { 0 });
         let key = prio * 65536 + i;
+        let ox = float(at(dims, 2));
+        let oy = float(at(dims, 3));
         let gsz = size(empty);
 
         if galaxy {
             if sp.x < canvas.lo.x - 6.0 || sp.x > canvas.hi.x + 6.0 || sp.y < canvas.lo.y - 6.0 || sp.y > canvas.hi.y + 6.0 {
                 return none;
             }
-            let hx = int(floor(sp.x * 0.5));
-            let hy = int(floor(sp.y * 0.5));
+            let hx = int(floor((sp.x - ox) * 0.5));
+            let hy = int(floor((sp.y - oy) * 0.5));
             loop 9 with j = 0 {
                 let px = hx + (j % 3) - 1;
                 let py = hy + (j / 3) - 1;
@@ -498,10 +550,10 @@ kernel studio.node_splat@1 {
         let hi = min(sp + half, canvas.hi);
         if hi.x <= lo.x || hi.y <= lo.y { return none; }
 
-        let x0 = clamp(int(floor(lo.x * 0.5)), 0, int(gsz.x) - 1);
-        let y0 = clamp(int(floor(lo.y * 0.5)), 0, int(gsz.y) - 1);
-        let x1 = clamp(int(ceil(hi.x * 0.5)), 0, int(gsz.x));
-        let y1 = clamp(int(ceil(hi.y * 0.5)), 0, int(gsz.y));
+        let x0 = clamp(int(floor((lo.x - ox) * 0.5)), 0, int(gsz.x) - 1);
+        let y0 = clamp(int(floor((lo.y - oy) * 0.5)), 0, int(gsz.y) - 1);
+        let x1 = clamp(int(ceil((hi.x - ox) * 0.5)), 0, int(gsz.x));
+        let y1 = clamp(int(ceil((hi.y - oy) * 0.5)), 0, int(gsz.y));
         let w = min(180, max(0, x1 - x0));
         let h = min(160, max(0, y1 - y0));
 
@@ -534,18 +586,21 @@ kernel studio.need_gpu_pick@1 {
     }
 }
 
-/// 1-element GPU pick probe: samples `node_pick` at `pointer()` on the GPU and
+/// 1-element GPU pick probe: samples canvas-local `node_pick` at `pointer()` on the GPU and
 /// exports a single 4-byte `Int` (`Rows<Int>`) so `ui_state` never syncs the full Grid!
 kernel studio.pick_probe@1 {
     requires { field.read; field.write; input.read; }
     input pick: Grid<Int>;
+    input dims: Rows<Int>;
     output result: Rows<Int>;
     compute {
         let sz = size(pick);
         if sz.x <= 0.0 || sz.y <= 0.0 { return -1; }
+        let ox = float(at(dims, 2));
+        let oy = float(at(dims, 3));
         let q = pointer();
-        let hx = clamp(int(floor(q.x * 0.5)), 0, max(0, int(sz.x) - 1));
-        let hy = clamp(int(floor(q.y * 0.5)), 0, max(0, int(sz.y) - 1));
+        let hx = clamp(int(floor((q.x - ox) * 0.5)), 0, max(0, int(sz.x) - 1));
+        let hy = clamp(int(floor((q.y - oy) * 0.5)), 0, max(0, int(sz.y) - 1));
         return at(pick, ivec2(hx, hy));
     }
 }

@@ -40,9 +40,35 @@ kernel studio.need_nebula_sim@1 {
     }
 }
 
-/// Renders transparent Node Nebula RGBA into `Grid<Vec4 as unorm8>` (handles 6 to 10,000+ nodes in O(1)/px!).
+/// 1-element JIT wake predicate: `1` only when Galaxy LOD starfield bloom is active.
+kernel studio.need_star_splat@1 {
+    requires { field.read; field.write; }
+    input ui: Rows<UiState>;
+    output result: Rows<Int>;
+    compute {
+        let u = at(ui, 0);
+        return if !u.drawer_collapsed && u.split_collapsed != 1 && u.pane_a_tab == 0 && is_galaxy_lod(u.cam_zoom) { 1 } else { 0 };
+    }
+}
+
+/// 1-element JIT wake predicate for GPU topological layering (`topo_layers`/`topo_state`/`lcounts`):
+/// max depth is capped at 31, so 34 relaxation frames guarantee fixed-point convergence and sleep at `0.00 ms`!
+kernel studio.need_topo@1 {
+    requires { field.read; field.write; }
+    input ui: Rows<UiState>;
+    output result: Rows<Int>;
+    compute {
+        let u = at(ui, 0);
+        let edited = u.cmd_kind == 7 || u.cmd_kind == 8 || u.cmd_kind == 9
+            || u.cmd_kind == 11 || u.cmd_kind == 12 || u.cmd_kind == 13 || u.cmd_kind == 18;
+        return if u.nebula_ticks < 34 || edited { 1 } else { 0 };
+    }
+}
+
+/// Renders canvas-local transparent Node Nebula RGBA into `Grid<Vec4 as unorm8>`
+/// (time-independent & pointer-free so it stays 100% cached at `0.00 ms` while playing live worlds!).
 kernel studio.view_nebula@1 {
-    requires { field.read; field.write; input.read; time.read; }
+    requires { field.read; field.write; input.read; }
     input thumbs: Image;
     input type_atlas: Grid<Vec4 as unorm8>;
     input atlas: Grid<Float as unorm8>;
@@ -51,8 +77,10 @@ kernel studio.view_nebula@1 {
     input timings: Rows<TimingRow>;
     input ports: Rows<PortRow>;
     input poses: Rows<NodePose>;
-    input edge_acc: Grid<IVec4>;
+    input edge_acc: Grid<IVec2>;
+    input star_acc: Grid<IVec2>;
     input node_pick: Grid<Int>;
+    input dims: Rows<Int>;
     input workspace: Rows<UiWorkspace>;
     input ui: Rows<UiState>;
     output result: Grid<Vec4 as unorm8>;
@@ -62,19 +90,18 @@ kernel studio.view_nebula@1 {
             return clear();
         }
         let s = scale();
-        let q = coord() + 0.5;
+        let origin = vec2(float(at(dims, 2)), float(at(dims, 3)));
+        let q = coord() + origin + 0.5;
         let ws = at(workspace, 0);
         let content = ws.pane_a_content;
         if !contains(content, q) {
             return clear();
         }
-        let now = time();
-        let breath = 0.5 + 0.5 * sin(now * 2.0);
         let st = at(status, 0);
         let th = get_theme(u.theme_id);
         return draw_nebula_canvas(
             atlas, thumbs, type_atlas, st, nodes, timings, ports,
-            poses, edge_acc, node_pick, u, th, ws.drawer, content, s, now, breath, q
+            poses, edge_acc, star_acc, node_pick, origin, u, th, ws.drawer, content, s, 0.65, q
         );
     }
 }

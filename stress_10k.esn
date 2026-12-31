@@ -72,7 +72,6 @@ node type_atlas: studio.type_bake@1 {
 node ui_init: studio.state_init@1 { domain = 1; }
 node neb_init: studio.nebula_init@1 { nodes <- nodes.result; }
 node layers_init: studio.zero_layers@1 { nodes <- nodes.result; }
-node empty_pick: Grid<Int> { domain = max(vec2(64, 64), ceil(window() / 2)); value = -1; }
 node empty_pick_key: Rows<Int> { domain = 1; value = -1; }
 node empty_proto: Rows<Int> { domain = 1; value = 0; }
 
@@ -112,19 +111,34 @@ node ui_state: studio.state_step@1 {
     domain = 1;
 }
 
+node need_topo: studio.need_topo@1 {
+    ui <- ui_state.result;
+    domain = 1;
+}
 node topo_layers: studio.topo_step@1 {
+    awake = value(need_topo.result);
     prev_layers <~ topo_state.result from layers_init.result;
     edges <- edges.result;
 }
 node topo_state: studio.keep_layers@1 {
+    awake = value(need_topo.result);
     next <- topo_layers.result;
 }
 node empty_lcounts: studio.zero_lcounts@1 { domain = 32; }
 node lcounts: studio.layer_counts@1 {
+    awake = value(need_topo.result);
     layers <- topo_state.result;
     empty <- empty_lcounts.result;
 }
 node need_nebula: studio.need_nebula@1 {
+    ui <- ui_state.result;
+    domain = 1;
+}
+node need_star_splat: studio.need_star_splat@1 {
+    ui <- ui_state.result;
+    domain = 1;
+}
+node need_glass: studio.need_glass@1 {
     ui <- ui_state.result;
     domain = 1;
 }
@@ -161,12 +175,32 @@ node nebula: studio.nebula_step@1 {
     domain = 10000;
 }
 
+node workspace: studio.workspace_solve@1 {
+    ui <- ui_state.result;
+    domain = 1;
+}
+node neb_dims: studio.neb_dims@1 {
+    workspace <- workspace.result;
+    domain = 4;
+}
+
 node neb_rk: studio.neb_raster_key@1 {
     ui <- ui_state.result;
     status <- status.result;
     domain = 1;
 }
-node empty_edge_acc: studio.zero_edge_acc@1 { domain = window(); }
+node empty_edge_acc: studio.zero_edge_acc@1 {
+    dims <- neb_dims.result;
+    domain = vec2(value(dims, 0), value(dims, 1));
+}
+node empty_star_acc: studio.zero_edge_acc@1 {
+    dims <- neb_dims.result;
+    domain = max(vec2(64, 64), ceil(vec2(value(dims, 0), value(dims, 1)) / 2));
+}
+node empty_pick: studio.zero_pick@1 {
+    dims <- neb_dims.result;
+    domain = max(vec2(64, 64), ceil(vec2(value(dims, 0), value(dims, 1)) / 2));
+}
 node edge_splat: studio.edge_splat@1 {
     awake = value(need_nebula.result);
     edges <- edges.result;
@@ -174,20 +208,23 @@ node edge_splat: studio.edge_splat@1 {
     poses <- nebula.result;
     ports <- ports;
     rk <- neb_rk.result;
+    dims <- neb_dims.result;
     empty <- empty_edge_acc.result;
 }
 node star_splat: studio.star_splat@1 {
-    awake = value(need_nebula.result);
+    awake = value(need_star_splat.result);
     poses <- nebula.result;
     nodes <- nodes.result;
     rk <- neb_rk.result;
-    edge_acc <- edge_splat.result;
+    dims <- neb_dims.result;
+    empty <- empty_star_acc.result;
 }
 node node_splat: studio.node_splat@1 {
     awake = value(need_nebula.result);
     poses <- nebula.result;
     nodes <- nodes.result;
     rk <- neb_rk.result;
+    dims <- neb_dims.result;
     empty <- empty_pick.result;
 }
 node need_gpu_pick: studio.need_gpu_pick@1 {
@@ -197,24 +234,20 @@ node need_gpu_pick: studio.need_gpu_pick@1 {
 node pick_probe: studio.pick_probe@1 {
     awake = value(need_gpu_pick.result);
     pick <- node_splat.result;
-    domain = 1;
-}
-
-node workspace: studio.workspace_solve@1 {
-    ui <- ui_state.result;
+    dims <- neb_dims.result;
     domain = 1;
 }
 
 node blur_h: studio.blur_h@1 {
+    awake = value(need_glass.result);
     world <- world_bg.result;
     workspace <- workspace.result;
-    ui <- ui_state.result;
     domain = max(vec2(64, 64), floor(window() / vec2(256, 4)) * vec2(64, 1));
 }
 node blur_v: studio.blur_v@1 {
+    awake = value(need_glass.result);
     blur_h <- blur_h.result;
     workspace <- workspace.result;
-    ui <- ui_state.result;
     domain = size(blur_h);
 }
 
@@ -385,17 +418,20 @@ node neb_layer: studio.view_nebula@1 {
     timings <- timings;
     ports <- ports;
     poses <- nebula.result;
-    edge_acc <- star_splat.result;
+    edge_acc <- edge_splat.result;
+    star_acc <- star_splat.result;
     node_pick <- node_splat.result;
+    dims <- neb_dims.result;
     workspace <- workspace.result;
     ui <- ui_state.result;
-    domain = window();
+    domain = vec2(value(dims, 0), value(dims, 1));
 }
 
 node view: studio.view@1 {
     world <- world_bg.result;
     glass_bg <- blur_v.result;
     neb_layer <- neb_layer.result;
+    neb_dims <- neb_dims.result;
     thumbs <- thumbs;
     font_atlas <- font_atlas.result;
     icon_atlas <- icon_atlas.result;

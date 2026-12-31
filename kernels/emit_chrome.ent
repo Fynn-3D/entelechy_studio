@@ -97,9 +97,9 @@ fn widget_icon_to_prim(
     return up_icon_btn(r, w.clip, k, slot, badge, ink, bg, bd, fade_l, fade_r, strip_lo_x, strip_hi_x);
 }
 
-/// Emits all Studio Chrome UI primitives on JIT (`domain = 64`).
+/// Emits all Studio Chrome UI primitives on JIT (`domain = 64`, time-independent so `tile_bins` caches at `0.00 ms`!).
 kernel studio.emit_chrome@1 {
-    requires { field.read; field.write; input.read; time.read; }
+    requires { field.read; field.write; input.read; }
     input ui: Rows<UiState>;
     input workspace: Rows<UiWorkspace>;
     input status: Rows<StatusRow>;
@@ -116,7 +116,7 @@ kernel studio.emit_chrome@1 {
         let th = get_theme(u.theme_id);
         let op = u.glass_opacity;
         let win4 = vec4(0.0, 0.0, win.x, win.y);
-        let breath = 0.5 + 0.5 * sin(time() * 2.0);
+        let breath = 0.0;
         let ptr = pointer();
 
         // Dock preview ghost (active even when drawer is dragging)
