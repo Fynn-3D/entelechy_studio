@@ -1,0 +1,420 @@
+// Optical GPU Frame-Time Oscilloscope & Live Top-Hotspots Profiler (`DEBUG` tab, Pane A Tab 2):
+//   - `studio.need_debug@1`: 1-element awake gate (0.000 ms overhead when `DEBUG` tab is closed!)
+//   - `studio.perf_hist_step@1`: 65-slot JIT rolling frame_ms oscilloscope buffer (~3.2 s trace)
+//   - `studio.debug_rank@1`: 16-slot JIT descending hotspot sorter over live `TimingRow`s
+//   - `emit_debug_slot`: pure-JIT declarative `UiPrim` builder for telemetry, scope, controls & hotspots
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+use "studio_prims.ent";
+
+/// 1-element JIT wake predicate: `1` only while Pane A's `DEBUG` tab is visible.
+kernel studio.need_debug@1 {
+    requires { field.read; field.write; }
+    input ui: Rows<UiState>;
+    output result: Rows<Int>;
+    compute {
+        let u = at(ui, 0);
+        return if !u.drawer_collapsed && u.split_collapsed != 1 && u.pane_a_tab == 2 { 1 } else { 0 };
+    }
+}
+
+/// Zero-initialized 65-slot rolling oscilloscope buffer (`0..63` = ms samples, `64` = frame divider).
+kernel studio.perf_hist_init@1 {
+    requires { field.write; }
+    output result: Rows<Float>;
+    compute { return 0.0; }
+}
+
+/// Updates the 64-sample rolling frame-time oscilloscope buffer on JIT (`awake`-gated!).
+kernel studio.perf_hist_step@1 {
+    requires { field.read; field.write; }
+    input prev: Rows<Float>;
+    input status: Rows<StatusRow>;
+    output result: Rows<Float>;
+    compute {
+        let i = element();
+        let st = at(status, 0);
+        let cur = max(0.05, st.frame_ms);
+        let cnt = at(prev, 64);
+        if i == 64 {
+            return if cnt >= 2.0 { 0.0 } else { cnt + 1.0 };
+        }
+        // First open: seed flat calibrated trace at current `frame_ms` (zero cliff from 0.0!).
+        if at(prev, 63) <= 0.001 {
+            return cur;
+        }
+        if cnt < 2.0 {
+            return at(prev, i);
+        }
+        return if i < 63 { at(prev, i + 1) } else { cur };
+    }
+}
+
+/// Computes the top 16 slowest nodes ranked descending by live `ms` (`domain = 16`, `awake`-gated!).
+kernel studio.debug_rank@1 {
+    requires { field.read; field.write; }
+    input nodes: Rows<NodeRow>;
+    input timings: Rows<TimingRow>;
+    input status: Rows<StatusRow>;
+    output result: Rows<Int>;
+    compute {
+        let rank = element();
+        let st = at(status, 0);
+        let n_count = max(0, min(min(st.node_count, size(nodes)), 256));
+        if rank >= n_count { return -1; }
+
+        // Iterative strict top-k extraction: finds rank-th largest `(ms, -idx)` in O(rank * N).
+        let res = loop rank + 1 with ceil_v = vec2(999999.0, -1.0) {
+            let best = loop n_count with cur = vec2(-1.0, -1.0) {
+                let idx = index();
+                let n = at(nodes, idx);
+                if !n.valid {
+                    cur
+                } else {
+                    let ms = node_live_ms(timings, idx, n.ms);
+                    let below = ms < ceil_v.x - 0.00001 || (abs(ms - ceil_v.x) <= 0.00001 && float(idx) > ceil_v.y);
+                    let better = ms > cur.x + 0.00001 || (abs(ms - cur.x) <= 0.00001 && (cur.y < 0.0 || float(idx) < cur.y));
+                    if below && better { vec2(ms, float(idx)) } else { cur }
+                }
+            };
+            best
+        };
+        return if res.y >= 0.0 { int(round(res.y)) } else { -1 };
+    }
+}
+
+// ---------------------------------------------------------------- DEBUG panel layout geometry
+
+fn debug_header_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    return Rect { lo: area.lo, hi: vec2(area.hi.x, min(area.hi.y, area.lo.y + 24.0 * k)) };
+}
+
+fn debug_scope_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let y0 = area.lo.y + 28.0 * k;
+    return Rect { lo: vec2(area.lo.x, y0), hi: vec2(area.hi.x, min(area.hi.y, y0 + 70.0 * k)) };
+}
+
+fn debug_chip_rect(area: Rect, s: Float, idx: Int) -> Rect {
+    let k = ui_scale(s);
+    let y0 = area.lo.y + 103.0 * k;
+    let gap = 3.5 * k;
+    let cw = max(24.0 * k, (rect_size(area).x - 5.0 * gap) / 6.0);
+    let x0 = area.lo.x + float(idx) * (cw + gap);
+    return Rect { lo: vec2(x0, y0), hi: vec2(x0 + cw, min(area.hi.y, y0 + 21.0 * k)) };
+}
+
+fn debug_list_rect(area: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let y0 = area.lo.y + 144.0 * k;
+    return Rect { lo: vec2(area.lo.x, y0), hi: vec2(area.hi.x, max(y0 + 16.0 * k, area.hi.y)) };
+}
+
+fn debug_row_pitch(s: Float) -> Float { return 28.0 * ui_scale(s); }
+
+fn debug_row_rect(list_r: Rect, s: Float, row_i: Int, scroll: Float) -> Rect {
+    let k = ui_scale(s);
+    let y0 = list_r.lo.y + float(row_i) * debug_row_pitch(s) - scroll;
+    return Rect { lo: vec2(list_r.lo.x, y0), hi: vec2(list_r.hi.x, y0 + 24.0 * k) };
+}
+
+fn debug_row_eye_rect(row_r: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let iw = 18.0 * k;
+    let y0 = floor((row_r.lo.y + row_r.hi.y - iw) * 0.5);
+    return Rect { lo: vec2(row_r.hi.x - 4.0 * k - iw, y0), hi: vec2(row_r.hi.x - 4.0 * k, y0 + iw) };
+}
+
+fn dbg_has_error(st: StatusRow) -> Bool {
+    return st.status[0] != 0
+        && !(st.status[0] == 111 && st.status[1] == 107 && st.status[2] == 0)
+        && !(st.status[0] == 114 && st.status[1] == 117 && st.status[2] == 110 && st.status[3] == 110)
+        && !(st.status[0] == 112 && st.status[1] == 97 && st.status[2] == 117 && st.status[3] == 115);
+}
+
+fn dbg_scope_ymax(hist: Rows<Float>, cur_ms: Float) -> Float {
+    let lim = min(size(hist), 64);
+    let peak = loop lim with mx = max(cur_ms, 1.0) {
+        max(mx, at(hist, index()))
+    };
+    return if peak <= 6.5 { 10.0 }
+        else if peak <= 13.5 { 18.0 }
+        else if peak <= 26.0 { 34.0 }
+        else { ceil(peak * 1.25) };
+}
+
+fn dbg_upper(c: Int) -> Int {
+    return if c >= 97 && c <= 122 { c - 32 } else { c };
+}
+
+fn dbg_pack_pct_t0(pct_i: Int) -> IVec4 {
+    let p = clamp(pct_i, 0, 100);
+    if p >= 100 { return ivec4(up_pack4(49, 48, 48, 37), 0, 0, 0); }
+    if p >= 10 { return ivec4(up_pack4(48 + p / 10, 48 + p % 10, 37, 0), 0, 0, 0); }
+    return ivec4(up_pack4(48 + p, 37, 0, 0), 0, 0, 0);
+}
+
+fn dbg_total_measured_ms(nodes: Rows<NodeRow>, timings: Rows<TimingRow>, n_count: Int) -> Float {
+    let lim = min(max(0, n_count), 256);
+    if lim <= 0 { return 0.0; }
+    return loop lim with tot = 0.0 {
+        let i = index();
+        let n = at(nodes, i);
+        if n.valid { tot + node_live_ms(timings, i, n.ms) } else { tot }
+    };
+}
+
+/// Emits slot `slot` (`0..127`) of the Pane A `DEBUG` Optical Profiler & Debugger on JIT.
+fn emit_debug_slot(
+    slot: Int,
+    st: StatusRow,
+    nodes: Rows<NodeRow>,
+    timings: Rows<TimingRow>,
+    perf_hist: Rows<Float>,
+    widgets: Rows<UiWidget>,
+    cards: Rows<UiCard>,
+    u: UiState,
+    th: ThemePalette,
+    content: Rect,
+    area: Rect,
+    s: Float
+) -> UiPrim {
+    let k = ui_scale(s);
+    let op = u.glass_opacity;
+    let area4 = ui_r2v(area);
+    let n_count = max(0, min(st.node_count, size(nodes)));
+
+    // Slot 127: Hover-only vertical gradient scrollbar for Hotspots list
+    if slot == 127 {
+        let w_psb = at(widgets, 41);
+        let vis = w_psb.visible && (contains(content, pointer()) || (u.drag_mode == 12 && u.drag_index == 0));
+        if !vis { return up_empty(); }
+        return up_scrollbar(ui_v2r(w_psb.rect), w_psb.val0, w_psb.val1, w_psb.val2, false, u.hover_wid == 41, u.drag_mode == 12 && u.drag_index == 0, s, ui_r2v(content));
+    }
+
+    // ---- 0..10: Live Telemetry Header Strip
+    if slot <= 10 {
+        let hr = debug_header_rect(area, s);
+        let h4 = ui_r2v(hr);
+        let mid_y = rect_middle(hr).y;
+        let has_err = dbg_has_error(st);
+        let stat_col = if !st.loaded || has_err { vec4(0.98, 0.32, 0.38, 1.0) }
+            else if st.paused { th.state_accent }
+            else { th.accent2 };
+        let ch = 12.6 * k;
+        let ty = mid_y - ch * 0.5;
+        let adv = ttf_advance(ch);
+
+        if slot == 0 {
+            let ca = mix(0.56, 0.90, op);
+            return up_sharp_box(
+                hr, area4, 1.0, vec4(th.card_rgb * 1.08, ca), vec4(th.card_rgb * 0.90, ca),
+                vec4(stat_col.rgb, 0.78), vec4(th.accent.rgb, 0.32), vec4(th.border_rgb, 0.14),
+                0.08, stat_col, 2.2 * k, 0.0, th.accent.rgb, th.accent2.rgb
+            );
+        }
+        if slot == 1 {
+            return up_ring_disc(vec2(hr.lo.x + 11.0 * k, mid_y), 4.4 * k, 0.85 * k, 2.2 * k, h4, vec4(stat_col.rgb, 0.45), stat_col);
+        }
+        let fps_w = float(number_width(st.fps, 0)) * adv;
+        let ms_x = hr.lo.x + 20.0 * k + fps_w + 26.0 * k;
+        let ms_w = float(number_width(st.frame_ms, 1)) * adv;
+        if slot == 2 { return up_text_packed(vec2(hr.lo.x + 20.0 * k, ty), ch, number_width(st.fps, 0), up_pack_float(st.fps, 0), ivec4(0, 0, 0, 0), h4, th.ink); }
+        if slot == 3 { return up_text_slot(vec2(hr.lo.x + 22.0 * k + fps_w, ty), ch, 8, 3, h4, th.dim); }
+        if slot == 4 { return up_text_packed(vec2(ms_x, ty), ch, number_width(st.frame_ms, 1), up_pack_float(st.frame_ms, 1), ivec4(0, 0, 0, 0), h4, th.accent2); }
+        if slot == 5 { return up_text_slot(vec2(ms_x + ms_w + 2.0 * k, ty), ch, 9, 2, h4, th.dim); }
+
+        // Right-side Backend badge + Frame counter (`#1240`)
+        let ch_b = 10.2 * k;
+        let bk_r = Rect { lo: vec2(hr.hi.x - 36.0 * k, mid_y - 7.5 * k), hi: vec2(hr.hi.x - 6.0 * k, mid_y + 7.5 * k) };
+        let fr_w = float(digit_count(st.frame)) * ttf_advance(ch_b);
+        let fr_x = bk_r.lo.x - 8.0 * k - fr_w;
+        if slot == 6 {
+            return up_rect(bk_r, h4, 2.5 * k, vec4(th.accent.rgb, 0.16), 0.85, vec4(th.accent.rgb, 0.50));
+        }
+        if slot == 7 {
+            let b_org = vec2(bk_r.lo.x + 6.0 * k, mid_y - ch_b * 0.5);
+            return up_text_packed(b_org, ch_b, 3, ivec4(up_pack4(dbg_upper(st.backend[0]), dbg_upper(st.backend[1]), dbg_upper(st.backend[2]), 0), 0, 0, 0), ivec4(0, 0, 0, 0), h4, th.accent);
+        }
+        if slot == 8 && fr_x > ms_x + ms_w + 30.0 * k {
+            return up_text_packed(vec2(fr_x, mid_y - ch_b * 0.5), ch_b, digit_count(st.frame), up_pack_int(st.frame), ivec4(0, 0, 0, 0), h4, vec4(th.ink.rgb, 0.72));
+        }
+        if slot == 9 && fr_x > ms_x + ms_w + 30.0 * k {
+            return up_text_packed(vec2(fr_x - ttf_advance(ch_b), mid_y - ch_b * 0.5), ch_b, 1, ivec4(up_pack4(35, 0, 0, 0), 0, 0, 0), ivec4(0, 0, 0, 0), h4, vec4(th.dim.rgb, 0.78));
+        }
+        return up_empty();
+    }
+
+    // ---- 12..19: Live 64-Frame GPU Procedural Frame-Time Oscilloscope
+    if slot >= 12 && slot <= 19 {
+        let sr = debug_scope_rect(area, s);
+        let s4 = ui_r2v(sr);
+        let y_max = dbg_scope_ymax(perf_hist, st.frame_ms);
+        let inner = Rect { lo: sr.lo + vec2(4.0 * k, 15.0 * k), hi: sr.hi - vec2(4.0 * k, 4.0 * k) };
+        if slot == 12 {
+            let ca = mix(0.66, 0.94, op);
+            return up_sharp_box(
+                sr, area4, 1.0, vec4(th.track_rgb * 1.15, ca), vec4(th.track_rgb * 0.85, ca),
+                vec4(th.accent2.rgb, 0.48), vec4(th.accent.rgb, 0.24), vec4(th.border_rgb, 0.14),
+                0.04, clear(), 0.0, 0.0, th.accent.rgb, th.accent2.rgb
+            );
+        }
+        if slot == 13 {
+            return st_debug_scope(inner, s4, y_max, st.frame_ms, k);
+        }
+        let ch_s = 10.4 * k;
+        let adv_s = ttf_advance(ch_s);
+        if slot == 14 {
+            return up_text_packed(vec2(sr.lo.x + 7.0 * k, sr.lo.y + 3.0 * k), ch_s, 10, ivec4(up_pack4(70, 82, 65, 77), up_pack4(69, 32, 84, 73), up_pack4(77, 69, 0, 0), 0), ivec4(0, 0, 0, 0), s4, vec4(th.ink.rgb, 0.80));
+        }
+        if slot == 15 {
+            let w = number_width(y_max, 1);
+            let x0 = sr.hi.x - 7.0 * k - float(w + 2) * adv_s - 4.0 * k;
+            return up_text_packed(vec2(x0, sr.lo.y + 3.0 * k), ch_s, w, up_pack_float(y_max, 1), ivec4(0, 0, 0, 0), s4, vec4(th.ink.rgb, 0.78));
+        }
+        if slot == 18 {
+            return up_text_slot(vec2(sr.hi.x - 7.0 * k - 2.0 * adv_s, sr.lo.y + 3.0 * k), ch_s, 9, 2, s4, vec4(th.dim.rgb, 0.78));
+        }
+        if slot == 16 {
+            let v120 = 8.333 / y_max;
+            if v120 >= 0.92 { return up_empty(); }
+            let y120 = max(inner.lo.y, mix(inner.hi.y, inner.lo.y, v120) - ch_s - 1.5 * k);
+            return up_text_packed(vec2(inner.lo.x + 3.0 * k, y120), ch_s, 4, ivec4(up_pack4(56, 46, 51, 109), 0, 0, 0), ivec4(0, 0, 0, 0), s4, vec4(th.accent2.rgb, 0.82));
+        }
+        if slot == 17 {
+            let v60 = 16.667 / y_max;
+            if v60 >= 0.94 { return up_empty(); }
+            let y60 = max(inner.lo.y, mix(inner.hi.y, inner.lo.y, v60) - ch_s - 1.5 * k);
+            return up_text_packed(vec2(inner.lo.x + 3.0 * k, y60), ch_s, 4, ivec4(up_pack4(49, 54, 46, 54), 0, 0, 0), ivec4(0, 0, 0, 0), s4, vec4(th.state_accent.rgb, 0.86));
+        }
+        return up_empty();
+    }
+
+    // ---- 20..31: 6-Button Debugger Action Bar (`cards[32..37]` x 2: PAUSE/PLAY, STEP, PROBE, TRACE, PROVE, RESET)
+    if slot >= 20 && slot <= 31 {
+        let ci = (slot - 20) / 2;
+        let sub = (slot - 20) % 2;
+        let cc = at(cards, 32 + ci);
+        if !cc.valid || !cc.visible { return up_empty(); }
+        let r = uc_v2r(cc.rect);
+        let hov = u.hover_kind == 72 && u.hover_index == ci;
+        let act = (ci == 0 && st.paused) || (ci == 2 && u.probe_enabled);
+        let acc = if ci == 0 && st.paused { th.state_accent } else if ci == 1 || ci == 2 { th.accent2 } else { th.accent };
+        if sub == 0 {
+            let bg = if act { vec4(acc.rgb, 0.24) } else if hov { vec4(acc.rgb, 0.18) } else { theme_card_bg(th, op, false) };
+            let bd = if act || hov { acc } else { theme_border(th) };
+            return up_rect(r, area4, 2.5 * k, bg, 1.0, bd);
+        }
+        let ch = 11.4 * k;
+        let len = match ci { 0 => if st.paused { 4 } else { 5 }, 1 => 4, 2 => 5, 3 => 5, 4 => 5, _ => 5 };
+        let t0 = match ci {
+            0 => if st.paused { ivec4(up_pack4(80, 76, 65, 89), 0, 0, 0) } else { ivec4(up_pack4(80, 65, 85, 83), up_pack4(69, 0, 0, 0), 0, 0) },
+            1 => ivec4(up_pack4(83, 84, 69, 80), 0, 0, 0),
+            2 => ivec4(up_pack4(80, 82, 79, 66), up_pack4(69, 0, 0, 0), 0, 0),
+            3 => ivec4(up_pack4(84, 82, 65, 67), up_pack4(69, 0, 0, 0), 0, 0),
+            4 => ivec4(up_pack4(80, 82, 79, 86), up_pack4(69, 0, 0, 0), 0, 0),
+            _ => ivec4(up_pack4(82, 69, 83, 69), up_pack4(84, 0, 0, 0), 0, 0)
+        };
+        let org = vec2(rect_middle(r).x - float(len) * ttf_advance(ch) * 0.5, rect_middle(r).y - ch * 0.5);
+        return up_text_packed(org, ch, len, t0, ivec4(0, 0, 0, 0), area4, if act { acc } else if hov { th.ink } else { vec4(th.ink.rgb, 0.88) });
+    }
+
+    // ---- 32..35: `HOTSPOTS` Section Header + Total Node/Edge Budget
+    if slot >= 32 && slot <= 35 {
+        let ch = 10.8 * k;
+        let hy = area.lo.y + 129.0 * k;
+        if slot == 32 {
+            return up_text_slot(vec2(area.lo.x + 2.0 * k, hy), ch, 57, 8, area4, th.accent2);
+        }
+        let tot_ms = dbg_total_measured_ms(nodes, timings, n_count);
+        let adv = ttf_advance(ch);
+        let mw = float(number_width(tot_ms, 2)) * adv;
+        if slot == 33 {
+            return up_text_packed(vec2(area.hi.x - 20.0 * k - mw, hy), ch, number_width(tot_ms, 2), up_pack_float(tot_ms, 2), ivec4(0, 0, 0, 0), area4, th.ink);
+        }
+        if slot == 34 {
+            return up_text_slot(vec2(area.hi.x - 16.0 * k, hy), ch, 9, 2, area4, th.dim);
+        }
+        return up_empty();
+    }
+
+    // ---- 36..125: Top 15 Live Ranked Hotspot Rows (`cards[38..52]` x 6)
+    let row_i = (slot - 36) / 6;
+    let sub = (slot - 36) % 6;
+    if row_i < 0 || row_i >= 15 { return up_empty(); }
+    let rc = at(cards, 38 + row_i);
+    if !rc.valid || !rc.visible { return up_empty(); }
+    let idx = rc.target_idx;
+    if idx < 0 || idx >= n_count { return up_empty(); }
+    let n = at(nodes, idx);
+    if !n.valid { return up_empty(); }
+
+    let list_r = debug_list_rect(area, s);
+    let list4 = ui_r2v(list_r);
+    let rr = uc_v2r(rc.rect);
+    let r4 = vec4(max(list4.x, rr.lo.x), max(list4.y, rr.lo.y), min(list4.z, rr.hi.x), min(list4.w, rr.hi.y));
+    let selected = u.selected_node == idx;
+    let previewed = st.preview_node == idx;
+    let eye_hov = u.hover_kind == 59 && u.hover_index == idx;
+    let hovered = (u.hover_kind == 73 && u.hover_index == idx) || eye_hov;
+    let live_ms = node_live_ms(timings, idx, n.ms);
+    let rank_num = rc.aux_idx + 1;
+    let mid_y = rect_middle(rr).y;
+
+    if sub == 0 {
+        let tot_ms = max(0.01, dbg_total_measured_ms(nodes, timings, n_count));
+        let pct = clamp(live_ms / tot_ms * 100.0, 0.0, 100.0);
+        let ca = mix(0.50, 0.88, op);
+        let brgb = if selected || hovered { th.card_hover_rgb } else { th.card_rgb };
+        let hot_col = if pct >= 28.0 { th.state_accent } else if previewed || rank_num == 1 { th.accent2 } else { th.accent };
+        let c0 = if previewed || selected { vec4(hot_col.rgb, 0.90) } else if hovered { vec4(th.accent.rgb, 0.65) } else { vec4(th.border_rgb, 0.24) };
+        let c1 = vec4(th.border_rgb, 0.16);
+        let c2 = vec4(th.border_rgb, 0.10);
+        return up_sharp_box(
+            rr, list4, 1.0, vec4(brgb * 1.08, ca), vec4(brgb * 0.90, ca),
+            c0, c1, c2, if selected || hovered { 0.08 } else { 0.02 },
+            hot_col, 2.2 * k, saturate(pct / 50.0), th.accent.rgb, if pct >= 28.0 { th.state_accent.rgb } else { th.accent2.rgb }
+        );
+    }
+    if sub == 1 {
+        let ch_r = 11.2 * k;
+        let col_r = if rank_num == 1 { th.accent2 } else if rank_num <= 3 { th.accent } else { th.dim };
+        return up_text_packed(vec2(rr.lo.x + 8.0 * k, mid_y - ch_r * 0.5), ch_r, digit_count(rank_num), up_pack_int(rank_num), ivec4(0, 0, 0, 0), r4, col_r);
+    }
+    if sub == 2 {
+        let ch_n = 12.6 * k;
+        return up_text_packed(vec2(rr.lo.x + 26.0 * k, mid_y - ch_n * 0.5), ch_n, 16, up_pack_arr20_t0(n.id), up_pack_arr20_t1(n.id), r4, if previewed { th.accent2 } else { th.ink });
+    }
+    let show_eye = hovered || previewed;
+    let eye_r = debug_row_eye_rect(rr, s);
+    let rx = if show_eye { eye_r.lo.x - 6.0 * k } else { rr.hi.x - 8.0 * k };
+    let ch_m = 11.8 * k;
+    let adv_m = ttf_advance(ch_m);
+    if sub == 3 {
+        let mw = float(number_width(live_ms, 2)) * adv_m;
+        let mx = rx - 4.0 * adv_m - 6.0 * k - mw;
+        return up_text_packed(vec2(mx, mid_y - ch_m * 0.5), ch_m, number_width(live_ms, 2), up_pack_float(live_ms, 2), ivec4(0, 0, 0, 0), r4, th.accent2);
+    }
+    if sub == 4 {
+        let tot_ms = max(0.01, dbg_total_measured_ms(nodes, timings, n_count));
+        let pct = clamp(live_ms / tot_ms * 100.0, 0.0, 100.0);
+        let pct_i = int(round(pct));
+        let plen = digit_count(pct_i) + 1;
+        let px = rx - float(plen) * adv_m;
+        let pcol = if pct >= 28.0 { th.state_accent } else { th.dim };
+        return up_text_packed(vec2(px, mid_y - ch_m * 0.5), ch_m, plen, dbg_pack_pct_t0(pct_i), ivec4(0, 0, 0, 0), r4, pcol);
+    }
+    if show_eye {
+        let bg = theme_btn_bg(th, op, previewed, eye_hov);
+        let bd = theme_btn_bd(th, previewed, eye_hov);
+        let ink = if previewed || eye_hov { th.accent2 } else { vec4(th.ink.rgb, 0.82) };
+        return up_icon_btn(eye_r, r4, k * 0.90, 26, 0, ink, bg, bd, false, false, 0.0, 0.0);
+    }
+    return up_empty();
+}

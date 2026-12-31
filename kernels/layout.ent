@@ -210,7 +210,7 @@ fn pane_tab_rect(pane: Rect, s: Float, tab_idx: Int) -> Rect {
     let y0 = floor((bar.lo.y + bar.hi.y - bh) * 0.5);
     let w0 = 66.0 * k;
     let w1 = 68.0 * k;
-    let w2 = 62.0 * k;
+    let w2 = 64.0 * k;
     let x0 = pane.lo.x + 8.0 * k;
     let x1 = x0 + w0 + 4.0 * k;
     let x2 = x1 + w1 + 4.0 * k;
@@ -270,7 +270,7 @@ fn neb_icon_strip_rect(pane_a: Rect, s: Float) -> Rect {
     let k = ui_scale(s);
     let bar = pane_tabbar_rect(pane_a, s);
     let x_hi = neb_toolbar_toggle_btn_rect(pane_a, s).lo.x - 4.0 * k;
-    let x_lo = min(x_hi - 20.0 * k, pane_tab_rect(pane_a, s, 1).hi.x + 6.0 * k);
+    let x_lo = min(x_hi - 20.0 * k, pane_tab_rect(pane_a, s, 2).hi.x + 6.0 * k);
     return Rect { lo: vec2(x_lo, bar.lo.y), hi: vec2(max(x_lo + 2.0 * k, x_hi), bar.hi.y) };
 }
 

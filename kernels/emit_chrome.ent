@@ -408,6 +408,22 @@ kernel studio.emit_chrome@1 {
             return up_text_packed(org, ch, max_c, t0, t1, t4, vec4(1.0, 0.86, 0.88, 1.0));
         }
 
+        // ---- 62..63: Pane A Tab 2 (`DEBUG` Optical Profiler & Debugger)
+        if id == 62 || id == 63 {
+            if u.split_collapsed == 1 { return up_empty(); }
+            let pa4 = ui_r2v(pa);
+            let r = pane_tab_rect(pa, s, 2);
+            let act = u.pane_a_tab == 2;
+            let hov = u.hover_kind == 71;
+            let bg = if act { vec4(th.accent2.rgb, mix(0.14, 0.22, op)) } else if hov { vec4(th.btn_hover_rgb, mix(0.45, 0.68, op)) } else { vec4(th.btn_rgb, mix(0.22, 0.40, op)) };
+            let ink = if act { th.accent2 } else if hov { th.ink } else { th.dim };
+            if id == 62 {
+                return up_tab(r, pa4, k, 5, act, ink, bg, th.accent2);
+            }
+            let ch = 12.2 * k;
+            return up_text_slot(vec2(r.lo.x + 19.0 * k, rect_middle(r).y - ch * 0.5), ch, 55, 5, pa4, ink);
+        }
+
         return up_empty();
     }
 }

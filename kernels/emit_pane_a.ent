@@ -6,8 +6,9 @@ use "types.ent";
 use "layout.ent";
 use "theme.ent";
 use "font.ent";
+use "emit_debug.ent";
 
-/// Emits Pane A Tab 1 (`NODES` Outliner cards + scrollbar) on JIT (`base = 0` or `64`).
+/// Emits Pane A Tab 1 (`NODES` Outliner) or Tab 2 (`DEBUG` Optical Profiler) on JIT (`base = 0` or `64`).
 kernel studio.emit_pane_a@1 {
     requires { field.read; field.write; input.read; }
     input ui: Rows<UiState>;
@@ -15,6 +16,7 @@ kernel studio.emit_pane_a@1 {
     input status: Rows<StatusRow>;
     input nodes: Rows<NodeRow>;
     input timings: Rows<TimingRow>;
+    input perf_hist: Rows<Float>;
     input widgets: Rows<UiWidget>;
     input cards: Rows<UiCard>;
     param base: Int = 0;
@@ -22,7 +24,7 @@ kernel studio.emit_pane_a@1 {
     compute {
         let slot = base + element();
         let u = at(ui, 0);
-        if u.drawer_collapsed || u.split_collapsed == 1 || u.pane_a_tab != 1 {
+        if u.drawer_collapsed || u.split_collapsed == 1 || (u.pane_a_tab != 1 && u.pane_a_tab != 2) {
             return up_empty();
         }
         let ws = at(workspace, 0);
@@ -33,6 +35,9 @@ kernel studio.emit_pane_a@1 {
         let area = ws.pane_a_area;
         let area4 = ui_r2v(area);
         let content = ws.pane_a_content;
+        if u.pane_a_tab == 2 {
+            return emit_debug_slot(slot, st, nodes, timings, perf_hist, widgets, cards, u, th, content, area, s);
+        }
         let n_count = max(0, min(st.node_count, size(nodes)));
 
         // Slot 0: Vertical gradient scrollbar (drawn on top by putting it at slot 127!)

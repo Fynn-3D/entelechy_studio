@@ -618,3 +618,54 @@ expect ui_state.result[0].proto_sel_seq = 0
 expect ui_state.result[0].cmd_kind = 20
 pointer 780 506 up
 frame 2.720
+
+# Pane A Tab 2 (`DEBUG` Optical Profiler & Debugger at 152, 455 — awake-gated 0.000 ms when closed!):
+expect need_debug.result[0] = 0
+pointer 152 455 down
+frame 2.736
+expect ui_state.result[0].pane_a_tab = 2
+expect need_debug.result[0] = 1
+expect perf_hist.result[63] > 0.04
+expect debug_rank.result[0] >= 0
+pointer 152 455 up
+frame 2.752
+# Click `STEP` chip (183, 567) -> emits `evaluate` (cmd_kind=20, cmd_param=7)
+pointer 183 567 down
+frame 2.768
+expect ui_state.result[0].cmd_kind = 20
+expect ui_state.result[0].cmd_param = 7
+pointer 183 567 up
+frame 2.784
+# Click #1 Hotspot row (200, 602) -> selects hottest node + opens Pane B `INSPECT` (tab 1)
+pointer 200 602 down
+frame 2.800
+expect ui_state.result[0].selected_node >= 0
+expect ui_state.result[0].pane_b_tab = 1
+pointer 200 602 up
+frame 2.816
+# Click `TRACE` chip (417, 567) -> emits `trace` (cmd_kind=20, cmd_param=6) + opens Pane B `PROTO` (tab 2)
+pointer 417 567 down
+frame 2.832
+expect ui_state.result[0].cmd_kind = 20
+expect ui_state.result[0].cmd_param = 6
+expect ui_state.result[0].pane_b_tab = 2
+pointer 417 567 up
+frame 2.848
+# Click `PROBE` chip (300, 567) -> toggles live 11x11 pixel loupe OFF (was ON from line 370), then ON
+pointer 300 567 down
+frame 2.864
+expect ui_state.result[0].probe_enabled = false
+pointer 300 567 up
+frame 2.880
+pointer 300 567 down
+frame 2.896
+expect ui_state.result[0].probe_enabled = true
+pointer 300 567 up
+frame 2.912
+# Return to `NEBULA` tab (34, 455) -> `need_debug` sleeps back to 0!
+pointer 34 455 down
+frame 2.928
+expect ui_state.result[0].pane_a_tab = 0
+expect need_debug.result[0] = 0
+pointer 34 455 up
+frame 2.944

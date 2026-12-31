@@ -9,6 +9,7 @@ use "layout.ent";
 use "font.ent";
 use "color_wheel.ent";
 use "workbench.ent";
+use "emit_debug.ent";
 
 /// Finds the sample kernel index for the `target_slot`-th distinct non-empty category (`1..5`, `-1` if none).
 fn uc_distinct_cat_kernel_idx(kernels: Rows<KernelRow>, k_count: Int, target_slot: Int) -> Int {
@@ -79,6 +80,7 @@ kernel studio.ui_cards_emit@1 {
     input kernels: Rows<KernelRow>;
     input reply: Rows<Int>;
     input proto_log: Rows<ProtoLogRow>;
+    input debug_rank: Rows<Int>;
     output result: Rows<UiCard>;
     compute {
         let id = element();
@@ -392,6 +394,49 @@ kernel studio.ui_cards_emit@1 {
                 pane: 4, action: 45, aux_action: 59,
                 target_idx: row_i, aux_idx: slot, flags: 0, total_h: tot_h
             };
+        }
+
+        if u.pane_a_tab == 2 {
+            if id < 38 {
+                let ci = id - 32;
+                let cr = debug_chip_rect(pa_area, s, ci);
+                return UiCard {
+                    valid: true, visible: true,
+                    rect: uc_r2v(cr), aux_rect: vec4(0.0, 0.0, 0.0, 0.0), clip: uc_r2v(pa_area),
+                    pane: 11, action: 72, aux_action: 0,
+                    target_idx: ci, aux_idx: -1, flags: 0, total_h: 0.0
+                };
+            }
+            if id < 53 {
+                let slot = id - 38;
+                let rank_lim = min(size(debug_rank), 16);
+                let rank_cnt = loop rank_lim with cnt = 0 {
+                    let ri = at(debug_rank, index());
+                    if ri >= 0 && ri < n_count { cnt + 1 } else { cnt }
+                };
+                let list_r = debug_list_rect(pa_area, s);
+                let pitch = debug_row_pitch(s);
+                let tot_h = float(rank_cnt) * pitch;
+                let scr = clamp(u.pane_a_scroll, 0.0, max(0.0, tot_h - rect_size(list_r).y));
+                let first_row = max(0, int(floor(scr / max(1.0, pitch))));
+                let want = first_row + slot;
+                if want >= rank_cnt || want >= rank_lim {
+                    return if slot == 0 { UiCard { ..uc_empty_card(), pane: 12, total_h: tot_h } } else { uc_empty_card() };
+                }
+                let rank_idx = at(debug_rank, want);
+                if rank_idx < 0 || rank_idx >= n_count || !at(nodes, rank_idx).valid {
+                    return if slot == 0 { UiCard { ..uc_empty_card(), pane: 12, total_h: tot_h } } else { uc_empty_card() };
+                }
+                let rr = debug_row_rect(list_r, s, want, scr);
+                let on_scr = rr.hi.y >= list_r.lo.y - 2.0 * k && rr.lo.y <= list_r.hi.y + 2.0 * k;
+                return UiCard {
+                    valid: true, visible: on_scr,
+                    rect: uc_r2v(rr), aux_rect: uc_r2v(debug_row_eye_rect(rr, s)), clip: uc_r2v(list_r),
+                    pane: 12, action: 73, aux_action: 59,
+                    target_idx: rank_idx, aux_idx: want, flags: 0, total_h: tot_h
+                };
+            }
+            return uc_empty_card();
         }
 
         if !u.add_menu_open { return uc_empty_card(); }

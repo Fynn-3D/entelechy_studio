@@ -35,6 +35,7 @@ use "kernels/command.ent";
 use "kernels/nebula_view.ent";
 use "kernels/view_nebula.ent";
 use "kernels/emit_chrome.ent";
+use "kernels/emit_debug.ent";
 use "kernels/emit_pane_a.ent";
 use "kernels/emit_cards.ent";
 use "kernels/emit_proto.ent";
@@ -59,8 +60,8 @@ input swatches: Rows<SwatchRow> = "__world__/swatches.json";
 input proto_log: Rows<ProtoLogRow> = "__world__/proto_log.json";
 input thumbs: Image = "__world__/thumbs.png";
 
-// Fixed 8-char label slots (slots 0..54).
-input labels: Rows<Int> = text "STUDIO  PARAMS  GRAPH   PAUSE   PLAY    RESET   DOCK    OVER    FPS     MS      ON      OFF     STATE   OUT     NO PARAMNO NODESF12 HIDENODES   NEBULA  DAG     RADIAL  GRID    FIT     SNAP    PURE    IN      INSPECT NO NODE KERNEL  TIMING  PORTS   LINKS   SOUL    NOIR    BLENDER MONO    ALPHA   UPFLOW  ADD NODEPREVIEW DELETE  WIRE    UNWIRE  RO CAPS UNDO    REDO    ALL     SEARCH  THUMBS  PROBE   LAYOUT  ADD     EDIT    PIE     PROTO   ";
+// Fixed 8-char label slots (slots 0..57).
+input labels: Rows<Int> = text "STUDIO  PARAMS  GRAPH   PAUSE   PLAY    RESET   DOCK    OVER    FPS     MS      ON      OFF     STATE   OUT     NO PARAMNO NODESF12 HIDENODES   NEBULA  DAG     RADIAL  GRID    FIT     SNAP    PURE    IN      INSPECT NO NODE KERNEL  TIMING  PORTS   LINKS   SOUL    NOIR    BLENDER MONO    ALPHA   UPFLOW  ADD NODEPREVIEW DELETE  WIRE    UNWIRE  RO CAPS UNDO    REDO    ALL     SEARCH  THUMBS  PROBE   LAYOUT  ADD     EDIT    PIE     PROTO   DEBUG   STEP    HOTSPOTS";
 
 // Creation Protocol JSON command templates.
 input tpl_id: Rows<Int> = text "{\"id\":";
@@ -121,6 +122,8 @@ node ui_init: studio.state_init@1 { domain = 1; }
 node neb_init: studio.nebula_init@1 { nodes <- nodes.result; }
 node layers_init: studio.zero_layers@1 { nodes <- nodes.result; }
 node empty_pick_key: Rows<Int> { domain = 1; value = -1; }
+node empty_debug_rank: Rows<Int> { domain = 16; value = -1; }
+node perf_hist_init: studio.perf_hist_init@1 { domain = 65; }
 
 // Data-Driven GPU UI-ECS Entity Tables (pre-frame WYSIWYG cards+chrome -> state -> post-frame cards+chrome -> view).
 node ui_cards_pre: studio.ui_cards_emit@1 {
@@ -132,6 +135,7 @@ node ui_cards_pre: studio.ui_cards_emit@1 {
     kernels <- kernels;
     reply <- reply;
     proto_log <- proto_log;
+    debug_rank <~ debug_rank.result from empty_debug_rank.result;
     domain = 64;
 }
 
@@ -194,6 +198,23 @@ node need_glass: studio.need_glass@1 {
 node need_nebula_sim: studio.need_nebula_sim@1 {
     ui <- ui_state.result;
     domain = 1;
+}
+node need_debug: studio.need_debug@1 {
+    ui <- ui_state.result;
+    domain = 1;
+}
+node perf_hist: studio.perf_hist_step@1 {
+    awake = value(need_debug.result);
+    prev <~ perf_hist.result from perf_hist_init.result;
+    status <- status;
+    domain = 65;
+}
+node debug_rank: studio.debug_rank@1 {
+    awake = value(need_debug.result);
+    nodes <- nodes.result;
+    timings <- timings;
+    status <- status;
+    domain = 16;
 }
 node empty_sgrid: studio.zero_sgrid@1 { domain = vec2(64, 64); }
 node sgrid: studio.sgrid_splat@1 {
@@ -361,6 +382,7 @@ node ui_cards: studio.ui_cards_emit@1 {
     kernels <- kernels;
     reply <- reply;
     proto_log <- proto_log;
+    debug_rank <- debug_rank.result;
     domain = 64;
 }
 
@@ -378,6 +400,7 @@ node prims_a0: studio.emit_pane_a@1 {
     status <- status;
     nodes <- nodes.result;
     timings <- timings;
+    perf_hist <- perf_hist.result;
     widgets <- ui_widgets.result;
     cards <- ui_cards.result;
     base = 0;
@@ -390,6 +413,7 @@ node prims_a1: studio.emit_pane_a@1 {
     status <- status;
     nodes <- nodes.result;
     timings <- timings;
+    perf_hist <- perf_hist.result;
     widgets <- ui_widgets.result;
     cards <- ui_cards.result;
     base = 64;
@@ -547,6 +571,7 @@ node view: studio.view@1 {
     proto_log <- proto_log;
     proto_tx <- proto_tx.result;
     reply <- reply;
+    perf_hist <- perf_hist.result;
     workspace <- workspace.result;
     ui <- ui_state.result;
     domain = window();
