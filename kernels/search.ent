@@ -1,0 +1,426 @@
+// Global Search & Command Palette (`Ctrl+K` / Header `[⌕]`) — 100% Pure `.ent` JIT (`0.000 ms` when closed!):
+//   - Searches live across Scene Params (`PARM`), Graph Nodes & Kernels (`NODE`), and Studio Actions (`ACTN`)
+//   - `studio.need_search@1`: 1-element awake gate (0.000 ms steady-state when closed!)
+//   - `studio.search_match@1`: 16-slot JIT live substring matcher (`0..9` = top 10 hits, `15.target` = total count)
+//   - `emit_search_slot`: declarative floating optical-glass Command Palette renderer (`slots 8..127`)
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+
+struct SearchHit {
+    valid: Bool;
+    kind: Int;    // 0 = NODE, 1 = PARAM, 2 = ACTION
+    target: Int;  // node_idx, param_idx, or action_id (0..9)
+}
+
+fn empty_search_hit() -> SearchHit {
+    return SearchHit { valid: false, kind: -1, target: -1 };
+}
+
+kernel studio.empty_search_hits@1 {
+    requires { field.write; }
+    output result: Rows<SearchHit>;
+    compute { return empty_search_hit(); }
+}
+
+kernel studio.need_search@1 {
+    requires { field.read; field.write; }
+    input ui: Rows<UiState>;
+    output result: Rows<Int>;
+    compute {
+        let u = at(ui, 0);
+        return if !u.drawer_collapsed && u.search_open { 1 } else { 0 };
+    }
+}
+
+fn srch_empty16() -> [Int; 16] {
+    return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+}
+
+fn srch_set16(b: [Int; 16], pos: Int, ch: Int) -> [Int; 16] {
+    return [
+        if pos == 0 { ch } else { b[0] }, if pos == 1 { ch } else { b[1] },
+        if pos == 2 { ch } else { b[2] }, if pos == 3 { ch } else { b[3] },
+        if pos == 4 { ch } else { b[4] }, if pos == 5 { ch } else { b[5] },
+        if pos == 6 { ch } else { b[6] }, if pos == 7 { ch } else { b[7] },
+        if pos == 8 { ch } else { b[8] }, if pos == 9 { ch } else { b[9] },
+        if pos == 10 { ch } else { b[10] }, if pos == 11 { ch } else { b[11] },
+        if pos == 12 { ch } else { b[12] }, if pos == 13 { ch } else { b[13] },
+        if pos == 14 { ch } else { b[14] }, if pos == 15 { ch } else { b[15] }
+    ];
+}
+
+fn srch_lower(c: Int) -> Int {
+    return if c >= 65 && c <= 90 { c + 32 } else { c };
+}
+
+fn srch_match_arr20(hay: [Int; 20], q: [Int; 16], qlen: Int) -> Bool {
+    if qlen <= 0 { return true; }
+    let ql = min(qlen, 16);
+    let max_s = 20 - ql + 1;
+    let found = loop max_s with ok = 0 {
+        if ok != 0 {
+            1
+        } else {
+            let s0 = index();
+            if hay[s0] == 0 {
+                0
+            } else {
+                let m = loop ql with good = 1 {
+                    if good == 0 { 0 } else if srch_lower(hay[s0 + index()]) == srch_lower(q[index()]) { 1 } else { 0 }
+                };
+                m
+            }
+        }
+    };
+    return found != 0;
+}
+
+fn srch_match_arr24(hay: [Int; 24], q: [Int; 16], qlen: Int) -> Bool {
+    if qlen <= 0 { return true; }
+    let ql = min(qlen, 16);
+    let max_s = 24 - ql + 1;
+    let found = loop max_s with ok = 0 {
+        if ok != 0 {
+            1
+        } else {
+            let s0 = index();
+            if hay[s0] == 0 {
+                0
+            } else {
+                let m = loop ql with good = 1 {
+                    if good == 0 { 0 } else if srch_lower(hay[s0 + index()]) == srch_lower(q[index()]) { 1 } else { 0 }
+                };
+                m
+            }
+        }
+    };
+    return found != 0;
+}
+
+fn srch_action_name(aid: Int) -> [Int; 16] {
+    return match aid {
+        0 => [68, 69, 66, 85, 71, 32, 80, 82, 79, 70, 73, 76, 69, 82, 0, 0], // DEBUG PROFILER
+        1 => [78, 69, 66, 85, 76, 65, 32, 71, 82, 65, 80, 72, 0, 0, 0, 0],   // NEBULA GRAPH
+        2 => [80, 82, 79, 84, 79, 32, 67, 79, 78, 83, 79, 76, 69, 0, 0, 0],  // PROTO CONSOLE
+        3 => [70, 73, 84, 32, 86, 73, 69, 87, 0, 0, 0, 0, 0, 0, 0, 0],       // FIT VIEW
+        4 => [80, 65, 85, 83, 69, 32, 47, 32, 80, 76, 65, 89, 0, 0, 0, 0],   // PAUSE / PLAY
+        5 => [83, 84, 69, 80, 32, 70, 82, 65, 77, 69, 0, 0, 0, 0, 0, 0],     // STEP FRAME
+        6 => [80, 73, 88, 69, 76, 32, 80, 82, 79, 66, 69, 0, 0, 0, 0, 0],    // PIXEL PROBE
+        7 => [67, 89, 67, 76, 69, 32, 84, 72, 69, 77, 69, 0, 0, 0, 0, 0],    // CYCLE THEME
+        8 => [84, 79, 71, 71, 76, 69, 32, 84, 72, 85, 77, 66, 83, 0, 0, 0],  // TOGGLE THUMBS
+        _ => [82, 69, 83, 69, 84, 32, 87, 79, 82, 76, 68, 0, 0, 0, 0, 0]     // RESET WORLD
+    };
+}
+
+fn srch_match_action(aid: Int, q: [Int; 16], qlen: Int) -> Bool {
+    if qlen <= 0 { return true; }
+    let hay = srch_action_name(aid);
+    let ql = min(qlen, 16);
+    let max_s = 16 - ql + 1;
+    let found = loop max_s with ok = 0 {
+        if ok != 0 {
+            1
+        } else {
+            let s0 = index();
+            if hay[s0] == 0 {
+                0
+            } else {
+                let m = loop ql with good = 1 {
+                    if good == 0 { 0 } else if srch_lower(hay[s0 + index()]) == srch_lower(q[index()]) { 1 } else { 0 }
+                };
+                m
+            }
+        }
+    };
+    return found != 0;
+}
+
+/// Live cross-world Global Search matcher (`domain = 16`, `awake`-gated JIT -> `0.000 ms` when closed!).
+/// Slots `0..9` = top 10 matches across Params, Nodes/Kernels, and Quick Actions; slot `15.target` = total hit count.
+kernel studio.search_match@1 {
+    requires { field.read; field.write; }
+    input ui: Rows<UiState>;
+    input status: Rows<StatusRow>;
+    input nodes: Rows<NodeRow>;
+    input params: Rows<ParamRow>;
+    output result: Rows<SearchHit>;
+    compute {
+        let slot = element();
+        let u = at(ui, 0);
+        if !u.search_open { return empty_search_hit(); }
+        let st = at(status, 0);
+        let q = u.search_query;
+        let qlen = u.search_qlen;
+        let p_lim = min(max(0, min(st.param_count, size(params))), 64);
+        let n_lim = min(max(0, min(st.node_count, size(nodes))), 256);
+        // When query is empty, show curated mix: up to 3 params + up to 4 nodes + actions!
+        let p_cap = if qlen == 0 { min(p_lim, 3) } else { p_lim };
+        let n_cap = if qlen == 0 { min(n_lim, 4) } else { n_lim };
+
+        let want = if slot < 10 { slot } else { 999999 };
+
+        // 1. Scan Scene Params (`kind = 1`)
+        let r1 = if p_cap > 0 {
+            loop p_cap with acc = ivec3(0, -1, -1) {
+                let pi = index();
+                let p = at(params, pi);
+                if p.valid && srch_match_arr24(p.name, q, qlen) {
+                    if acc.x == want && acc.y < 0 { ivec3(acc.x + 1, 1, pi) } else { ivec3(acc.x + 1, acc.y, acc.z) }
+                } else { acc }
+            }
+        } else { ivec3(0, -1, -1) };
+
+        // 2. Scan Nodes by `id` OR `kernel` (`kind = 0`)
+        let r2 = if n_cap > 0 {
+            loop n_cap with acc = r1 {
+                let ni = index();
+                let n = at(nodes, ni);
+                if n.valid && (srch_match_arr20(n.id, q, qlen) || srch_match_arr24(n.kernel, q, qlen)) {
+                    if acc.x == want && acc.y < 0 { ivec3(acc.x + 1, 0, ni) } else { ivec3(acc.x + 1, acc.y, acc.z) }
+                } else { acc }
+            }
+        } else { r1 };
+
+        // 3. Scan 10 Studio Quick Actions (`kind = 2`)
+        let r3 = loop 10 with acc = r2 {
+            let ai = index();
+            if srch_match_action(ai, q, qlen) {
+                if acc.x == want && acc.y < 0 { ivec3(acc.x + 1, 2, ai) } else { ivec3(acc.x + 1, acc.y, acc.z) }
+            } else { acc }
+        };
+
+        if slot == 15 {
+            return SearchHit { valid: true, kind: -1, target: r3.x };
+        }
+        if slot >= 10 || r3.y < 0 { return empty_search_hit(); }
+        return SearchHit { valid: true, kind: r3.y, target: r3.z };
+    }
+}
+
+// ---------------------------------------------------------------- Command Palette Layout Geometry
+
+fn search_modal_rect(win: Vec2, dr: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let dr_w = rect_size(dr).x;
+    let w = clamp(min(340.0 * k, win.x - 24.0 * k), 220.0 * k, 360.0 * k);
+    let h = min(308.0 * k, max(160.0 * k, win.y - 60.0 * k));
+    let cx = if dr_w >= w + 16.0 * k { rect_middle(dr).x } else { win.x * 0.5 };
+    let x0 = clamp(floor(cx - w * 0.5), 12.0 * k, max(12.0 * k, win.x - 12.0 * k - w));
+    let y0 = clamp(floor(dr.lo.y + 38.0 * k), 12.0 * k, max(12.0 * k, win.y - 12.0 * k - h));
+    return Rect { lo: vec2(x0, y0), hi: vec2(x0 + w, y0 + h) };
+}
+
+fn search_input_rect(m: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    return Rect { lo: vec2(m.lo.x + 8.0 * k, m.lo.y + 8.0 * k), hi: vec2(m.hi.x - 8.0 * k, m.lo.y + 34.0 * k) };
+}
+
+fn search_row_rect(m: Rect, s: Float, ri: Int) -> Rect {
+    let k = ui_scale(s);
+    let y0 = m.lo.y + 42.0 * k + float(ri) * 25.5 * k;
+    return Rect { lo: vec2(m.lo.x + 8.0 * k, y0), hi: vec2(m.hi.x - 8.0 * k, y0 + 23.0 * k) };
+}
+
+// ---------------------------------------------------------------- Live Search Input Sub-Solver
+
+struct SearchStep {
+    open: Bool;
+    buf: [Int; 16];
+    len: Int;
+    sel: Int;
+    exec_row: Int;
+}
+
+fn step_search_query(
+    prev_u: UiState,
+    hit_cnt: Int,
+    toggle_btn: Bool,
+    toggle_key: Bool,
+    ui_clicked: Bool,
+    hk: Int,
+    hi: Int,
+    press_esc: Bool,
+    press_enter: Bool,
+    press_bs: Bool,
+    press_up: Bool,
+    press_down: Bool,
+    t0: Int,
+    t1: Int,
+    t2: Int
+) -> SearchStep {
+    let toggled = toggle_btn || toggle_key;
+    let vis_cnt = min(max(0, hit_cnt), 10);
+    let click_row = prev_u.search_open && ui_clicked && hk == 74 && hi >= 0 && hi < vis_cnt;
+    let enter_exec = prev_u.search_open && press_enter && vis_cnt > 0;
+    let exec_row = if click_row { hi } else if enter_exec { clamp(prev_u.search_sel, 0, max(0, vis_cnt - 1)) } else { -1 };
+    let click_outside = prev_u.search_open && ui_clicked && hk != 74 && hk != 75 && hk != 76;
+    let close_esc = prev_u.search_open && press_esc && prev_u.search_qlen == 0;
+    let next_open = if toggled { !prev_u.search_open }
+        else if exec_row >= 0 || click_outside || close_esc { false }
+        else { prev_u.search_open };
+
+    let reset_q = toggled || !next_open || (prev_u.search_open && press_esc && prev_u.search_qlen > 0);
+    let b0 = if reset_q { srch_empty16() }
+        else if prev_u.search_open && press_bs && prev_u.search_qlen > 0 { srch_set16(prev_u.search_query, prev_u.search_qlen - 1, 0) }
+        else { prev_u.search_query };
+    let l0 = if reset_q { 0 }
+        else if prev_u.search_open && press_bs && prev_u.search_qlen > 0 { prev_u.search_qlen - 1 }
+        else { prev_u.search_qlen };
+
+    let accept = prev_u.search_open && next_open && !reset_q && !press_enter;
+    let ok0 = accept && t0 >= 32 && t0 <= 126 && l0 < 16;
+    let b1 = if ok0 { srch_set16(b0, l0, t0) } else { b0 };
+    let l1 = if ok0 { l0 + 1 } else { l0 };
+    let ok1 = accept && t1 >= 32 && t1 <= 126 && l1 < 16;
+    let b2 = if ok1 { srch_set16(b1, l1, t1) } else { b1 };
+    let l2 = if ok1 { l1 + 1 } else { l1 };
+    let ok2 = accept && t2 >= 32 && t2 <= 126 && l2 < 16;
+    let b3 = if ok2 { srch_set16(b2, l2, t2) } else { b2 };
+    let l3 = if ok2 { l2 + 1 } else { l2 };
+
+    let q_changed = reset_q || ok0 || ok1 || ok2 || (prev_u.search_open && press_bs);
+    let next_sel = if q_changed || vis_cnt <= 0 { 0 }
+        else if prev_u.search_open && hk == 74 && hi >= 0 && hi < vis_cnt { hi }
+        else if prev_u.search_open && press_down { (prev_u.search_sel + 1) % vis_cnt }
+        else if prev_u.search_open && press_up { (prev_u.search_sel + vis_cnt - 1) % vis_cnt }
+        else { clamp(prev_u.search_sel, 0, max(0, vis_cnt - 1)) };
+
+    return SearchStep { open: next_open, buf: b3, len: l3, sel: next_sel, exec_row: exec_row };
+}
+
+// ---------------------------------------------------------------- Command Palette Primitive Emitter (`slots 8..127`)
+
+fn emit_search_slot(
+    slot: Int,
+    hits: Rows<SearchHit>,
+    nodes: Rows<NodeRow>,
+    params: Rows<ParamRow>,
+    u: UiState,
+    th: ThemePalette,
+    win: Vec2,
+    dr: Rect,
+    s: Float
+) -> UiPrim {
+    let k = ui_scale(s);
+    let win4 = vec4(0.0, 0.0, win.x, win.y);
+    let m = search_modal_rect(win, dr, s);
+    let m4 = ui_r2v(m);
+    let inp = search_input_rect(m, s);
+    let inp4 = ui_r2v(inp);
+    let hit_cnt = if size(hits) >= 16 { max(0, at(hits, 15).target) } else { 0 };
+
+    if slot == 8 {
+        return up_rect_shadow(m, win4, 8.0 * k, vec4(th.card_rgb * 0.96, 0.96), 1.2, vec4(th.accent.rgb, 0.72), vec2(0.0, 6.0 * k), 18.0 * k, 0.62);
+    }
+    if slot == 9 {
+        return up_rect(inp, m4, 5.0 * k, vec4(th.track_rgb, 0.95), 1.0, vec4(th.accent2.rgb, 0.65));
+    }
+    if slot == 10 {
+        return up_icon_glyph(vec2(inp.lo.x + 12.0 * k, rect_middle(inp).y), k * 0.95, 49, inp4, th.accent2);
+    }
+    let ch_q = 13.4 * k;
+    let ty_q = rect_middle(inp).y - ch_q * 0.5;
+    let tx_q = inp.lo.x + 24.0 * k;
+    if slot == 11 {
+        if u.search_qlen > 0 {
+            return up_text_packed(vec2(tx_q, ty_q), ch_q, min(16, u.search_qlen), up_pack_arr16(u.search_query), ivec4(0, 0, 0, 0), inp4, th.ink);
+        }
+        // Placeholder: `SEARCH NODES PARAMS`
+        return up_text_packed(
+            vec2(tx_q, ty_q), ch_q, 19,
+            ivec4(up_pack4(83, 69, 65, 82), up_pack4(67, 72, 32, 78), up_pack4(79, 68, 69, 83), up_pack4(32, 80, 65, 82)),
+            ivec4(up_pack4(65, 77, 83, 0), 0, 0, 0),
+            inp4, vec4(th.dim.rgb, 0.66)
+        );
+    }
+    if slot == 12 {
+        let cx = tx_q + float(u.search_qlen) * ttf_advance(ch_q) + 1.5 * k;
+        return up_rect(Rect { lo: vec2(cx - 0.8 * k, inp.lo.y + 5.0 * k), hi: vec2(cx + 0.8 * k, inp.hi.y - 5.0 * k) }, inp4, 0.0, th.accent2, 0.0, clear());
+    }
+    if slot == 13 {
+        let ch_c = 10.6 * k;
+        let nw = float(digit_count(hit_cnt)) * ttf_advance(ch_c);
+        return up_text_packed(vec2(inp.hi.x - 8.0 * k - nw, rect_middle(inp).y - ch_c * 0.5), ch_c, digit_count(hit_cnt), up_pack_int(hit_cnt), ivec4(0, 0, 0, 0), inp4, th.accent2);
+    }
+    if slot == 14 && hit_cnt == 0 {
+        return up_text_packed(vec2(m.lo.x + 14.0 * k, m.lo.y + 50.0 * k), 12.6 * k, 10, ivec4(up_pack4(78, 79, 32, 77), up_pack4(65, 84, 67, 72), up_pack4(69, 83, 0, 0), 0), ivec4(0, 0, 0, 0), m4, th.dim);
+    }
+    if slot == 15 {
+        let ch_f = 9.8 * k;
+        return up_text_packed(
+            vec2(m.lo.x + 10.0 * k, m.hi.y - 16.0 * k), ch_f, 25,
+            ivec4(up_pack4(85, 80, 47, 68), up_pack4(78, 32, 78, 65), up_pack4(86, 32, 47, 32), up_pack4(69, 78, 84, 69)),
+            ivec4(up_pack4(82, 32, 71, 79), up_pack4(32, 47, 32, 69), up_pack4(83, 67, 0, 0), 0),
+            m4, vec4(th.dim.rgb, 0.72)
+        );
+    }
+
+    // Slots 18..67: up to 10 result rows x 5 prims/row
+    if slot < 18 || slot >= 68 { return up_empty(); }
+    let ri = (slot - 18) / 5;
+    let sub = (slot - 18) % 5;
+    if ri >= size(hits) { return up_empty(); }
+    let h = at(hits, ri);
+    if !h.valid { return up_empty(); }
+
+    let rr = search_row_rect(m, s, ri);
+    if rr.hi.y > m.hi.y - 20.0 * k { return up_empty(); }
+    let r4 = ui_r2v(rr);
+    let sel = u.search_sel == ri || (u.hover_kind == 74 && u.hover_index == ri);
+    let bcol = if h.kind == 0 { th.accent2 } else if h.kind == 1 { th.accent } else { th.state_accent };
+    let mid_y = rect_middle(rr).y;
+
+    if sub == 0 {
+        return up_rect(rr, m4, 4.5 * k, if sel { vec4(bcol.rgb, 0.22) } else { vec4(th.btn_rgb, 0.36) }, if sel { 1.0 } else { 0.0 }, vec4(bcol.rgb, 0.78));
+    }
+    let br = Rect { lo: vec2(rr.lo.x + 6.0 * k, mid_y - 6.5 * k), hi: vec2(rr.lo.x + 38.0 * k, mid_y + 6.5 * k) };
+    if sub == 1 {
+        return up_rect(br, r4, 2.5 * k, vec4(bcol.rgb, 0.16), 0.85, vec4(bcol.rgb, 0.55));
+    }
+    if sub == 2 {
+        let ch_b = 9.8 * k;
+        let bt = if h.kind == 0 { ivec4(up_pack4(78, 79, 68, 69), 0, 0, 0) }
+            else if h.kind == 1 { ivec4(up_pack4(80, 65, 82, 77), 0, 0, 0) }
+            else { ivec4(up_pack4(65, 67, 84, 78), 0, 0, 0) };
+        let bx = rect_middle(br).x - 2.0 * ttf_advance(ch_b);
+        return up_text_packed(vec2(bx, mid_y - ch_b * 0.5), ch_b, 4, bt, ivec4(0, 0, 0, 0), r4, bcol);
+    }
+    let ch_n = 12.6 * k;
+    let ny = mid_y - ch_n * 0.5;
+    if sub == 3 {
+        let nx = rr.lo.x + 45.0 * k;
+        if h.kind == 0 && h.target >= 0 && h.target < size(nodes) {
+            let n = at(nodes, h.target);
+            return up_text_packed(vec2(nx, ny), ch_n, 16, up_pack_arr20_t0(n.id), up_pack_arr20_t1(n.id), r4, if sel { th.ink } else { vec4(th.ink.rgb, 0.92) });
+        }
+        if h.kind == 1 && h.target >= 0 && h.target < size(params) {
+            let p = at(params, h.target);
+            return up_text_packed(vec2(nx, ny), ch_n, 18, up_pack_arr24_t0(p.name), up_pack_arr24_t1(p.name), r4, if sel { th.ink } else { vec4(th.ink.rgb, 0.92) });
+        }
+        return up_text_packed(vec2(nx, ny), ch_n, 16, up_pack_arr16(srch_action_name(h.target)), ivec4(0, 0, 0, 0), r4, if sel { th.ink } else { vec4(th.ink.rgb, 0.92) });
+    }
+    // +4: Secondary right-aligned hint (`kernel` for NODE, value for PARAM)
+    let ch_d = 10.6 * k;
+    let dy = mid_y - ch_d * 0.5;
+    if h.kind == 0 && h.target >= 0 && h.target < size(nodes) {
+        let n = at(nodes, h.target);
+        let dx = rr.hi.x - 8.0 * k - 12.0 * ttf_advance(ch_d);
+        if dx > rr.lo.x + 150.0 * k {
+            return up_text_packed(vec2(dx, dy), ch_d, 12, up_pack_arr24_t0(n.kernel), up_pack_arr24_t1(n.kernel), r4, th.dim);
+        }
+    }
+    if h.kind == 1 && h.target >= 0 && h.target < size(params) {
+        let p = at(params, h.target);
+        if p.kind <= 1 {
+            let dec = if p.kind == 1 { 0 } else { 2 };
+            let vw = number_width(p.value, dec);
+            return up_text_packed(vec2(rr.hi.x - 8.0 * k - float(vw) * ttf_advance(ch_d), dy), ch_d, vw, up_pack_float(p.value, dec), ivec4(0, 0, 0, 0), r4, th.accent2);
+        }
+    }
+    return up_empty();
+}

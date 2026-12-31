@@ -23,6 +23,7 @@ use "kernels/glass.ent";
 use "kernels/nebula_layout.ent";
 use "kernels/nebula_raster.ent";
 use "kernels/pie_menu.ent";
+use "kernels/search.ent";
 use "kernels/type_preview.ent";
 use "kernels/state_pick.ent";
 use "kernels/state_helpers.ent";
@@ -46,7 +47,7 @@ input kernels: Rows<KernelRow> = "__world__/kernels.json";
 input swatches: Rows<SwatchRow> = "__world__/swatches.json";
 input proto_log: Rows<ProtoLogRow> = "__world__/proto_log.json";
 input thumbs: Image = "__world__/thumbs.png";
-input labels: Rows<Int> = text "STUDIO  PARAMS  GRAPH   PAUSE   PLAY    RESET   DOCK    OVER    FPS     MS      ON      OFF     STATE   OUT     NO PARAMNO NODESF12 HIDENODES   NEBULA  DAG     RADIAL  GRID    FIT     SNAP    PURE    IN      INSPECT NO NODE KERNEL  TIMING  PORTS   LINKS   SOUL    NOIR    BLENDER MONO    ALPHA   UPFLOW  ADD NODEPREVIEW DELETE  WIRE    UNWIRE  RO CAPS UNDO    REDO    ALL     SEARCH  THUMBS  PROBE   LAYOUT  ADD     EDIT    PIE     PROTO   DEBUG   STEP    HOTSPOTS";
+input labels: Rows<Int> = text "STUDIO  PARAMS  GRAPH   PAUSE   PLAY    RESET   DOCK    OVER    FPS     MS      ON      OFF     STATE   OUT     NO PARAMNO NODESF12 HIDENODES   NEBULA  DAG     RADIAL  GRID    FIT     SNAP    PURE    IN      INSPECT NO NODE KERNEL  TIMING  PORTS   LINKS   SOUL    NOIR    BLENDER MONO    ALPHA   UPFLOW  ADD NODEPREVIEW DELETE  WIRE    UNWIRE  RO CAPS UNDO    REDO    ALL     SEARCH  THUMBS  PROBE   LAYOUT  ADD     EDIT    PIE     PROTO   DEBUG   STEP    HOTSPOTSSCENE   NODE    ";
 
 // Procedural 10,000-node / 16,000-edge structured galaxy (baked once on GPU -> 0.00 ms steady-state!).
 node world_bg: studio.stress_bg@1 { domain = vec2(320, 180); }
@@ -76,6 +77,7 @@ node layers_init: studio.zero_layers@1 { nodes <- nodes.result; }
 node empty_pick_key: Rows<Int> { domain = 1; value = -1; }
 node empty_proto: Rows<Int> { domain = 1; value = 0; }
 node empty_debug_rank: Rows<Int> { domain = 16; value = -1; }
+node empty_search_hits: studio.empty_search_hits@1 { domain = 16; }
 node perf_hist_init: studio.perf_hist_init@1 { domain = 64; }
 
 node ui_cards_pre: studio.ui_cards_emit@1 {
@@ -112,6 +114,7 @@ node ui_state: studio.state_step@1 {
     proto_log <- proto_log;
     poses <~ nebula.result from neb_init.result;
     prev_pick_key <~ pick_probe.result from empty_pick_key.result;
+    search_hits <~ search_hits.result from empty_search_hits.result;
     domain = 1;
 }
 
@@ -165,6 +168,18 @@ node debug_rank: studio.debug_rank@1 {
     nodes <- nodes.result;
     timings <- timings;
     status <- status.result;
+    domain = 16;
+}
+node need_search: studio.need_search@1 {
+    ui <- ui_state.result;
+    domain = 1;
+}
+node search_hits: studio.search_match@1 {
+    awake = value(need_search.result);
+    ui <- ui_state.result;
+    status <- status.result;
+    nodes <- nodes.result;
+    params <- params;
     domain = 16;
 }
 node empty_sgrid: studio.zero_sgrid@1 { domain = vec2(64, 64); }
@@ -386,7 +401,9 @@ node prims_o0: studio.emit_overlay@1 {
     workspace <- workspace.result;
     status <- status.result;
     nodes <- nodes.result;
+    params <- params;
     kernels <- kernels;
+    search_hits <- search_hits.result;
     widgets <- ui_widgets.result;
     cards <- ui_cards.result;
     base = 0;
@@ -398,7 +415,9 @@ node prims_o1: studio.emit_overlay@1 {
     workspace <- workspace.result;
     status <- status.result;
     nodes <- nodes.result;
+    params <- params;
     kernels <- kernels;
+    search_hits <- search_hits.result;
     widgets <- ui_widgets.result;
     cards <- ui_cards.result;
     base = 64;

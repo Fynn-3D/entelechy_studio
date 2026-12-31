@@ -8,6 +8,7 @@ use "ui_ecs.entpkg";
 use "types.ent";
 use "layout.ent";
 use "pie_menu.ent";
+use "search.ent";
 
 /// Decodes a node index from the 1-element 32-bit GPU pick probe (`-1` if empty).
 fn decode_pick_key(key: Int, n_count: Int) -> Int {
@@ -289,6 +290,20 @@ fn hit_test_studio(
     port_count: Int
 ) -> IVec3 {
     let wid = ui_pick_widget(widgets, q);
+    if prev.search_open {
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let m = search_modal_rect(win, ws.drawer, s);
+        if contains(m, q) {
+            let hit_r = loop 10 with f = -1 {
+                if f >= 0 { f } else if contains(search_row_rect(m, s, index()), q) { index() } else { -1 }
+            };
+            if hit_r >= 0 { return ivec3(74, hit_r, 54); }
+            return ivec3(76, -1, 54);
+        }
+        if wid == 53 { return ivec3(75, -1, 53); }
+        return ivec3(77, -1, -1);
+    }
     if wid >= 0 && wid != 47 {
         let w = at(widgets, wid);
         return ivec3(w.action, w.aux, wid);

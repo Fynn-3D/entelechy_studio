@@ -8,6 +8,7 @@ use "layout.ent";
 use "theme.ent";
 use "workbench.ent";
 use "emit_debug.ent";
+use "search.ent";
 use "ui_cards_ecs.ent";
 
 /// Parallel 64-thread Chrome ECS emitter using declarative `studio_workspace(win, s, u)`.
@@ -222,22 +223,24 @@ kernel studio.ui_emit@1 {
             };
         }
 
-        // 34..35: Pane B Tabs (`PARAMS` / `INSPECT`)
+        // 34: Pane B Tab 0 (`INSPECT` — unified Scene Params + Selected Node Inspector)
         let pb_vis = u.split_collapsed != 2;
+        let pb_scope_fits = pane_b_scope_pill_rect(pb, s, 0).lo.x > pane_tab_rect(pb, s, 1).hi.x + 6.0 * k;
         if id == 34 {
             return UiWidget {
-                valid: true, visible: pb_vis, enabled: true, active: u.pane_b_tab == 0,
+                valid: true, visible: pb_vis, enabled: true, active: u.pane_b_tab == 0 || u.pane_b_tab == 1,
                 rect: ui_r2v(pane_tab_rect(pb, s, 0)), clip: pb4,
-                z: 50, region: 3, kind: 2, glyph: 2, action: 50, aux: 0, cursor: 1,
+                z: 50, region: 3, kind: 2, glyph: 3, action: 50, aux: 0, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
+        // 35: Pane B `[SCENE]` scope toggle pill (right side of Pane B tabbar when inside INSPECT)
         if id == 35 {
             return UiWidget {
-                valid: true, visible: pb_vis, enabled: true, active: u.pane_b_tab == 1,
-                rect: ui_r2v(pane_tab_rect(pb, s, 1)), clip: pb4,
-                z: 50, region: 3, kind: 2, glyph: 3, action: 51, aux: 1, cursor: 1,
-                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+                valid: true, visible: pb_vis && u.pane_b_tab != 2 && pb_scope_fits, enabled: true, active: u.pane_b_tab == 0,
+                rect: ui_r2v(pane_b_scope_pill_rect(pb, s, 0)), clip: pb4,
+                z: 52, region: 3, kind: 2, glyph: 0, action: 50, aux: 0, cursor: 1,
+                hint_slot: 1, hint_len: 6, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
 
@@ -343,11 +346,11 @@ kernel studio.ui_emit@1 {
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
-        // 48: Pane B Tab 2 (`PROTO` — Live Creation Protocol Console)
+        // 48: Pane B Tab 1 (`PROTO` — Live Creation Protocol Console, right next to `INSPECT`)
         if id == 48 {
             return UiWidget {
                 valid: true, visible: pb_vis, enabled: true, active: u.pane_b_tab == 2,
-                rect: ui_r2v(pane_tab_rect(pb, s, 2)), clip: pb4,
+                rect: ui_r2v(pane_tab_rect(pb, s, 1)), clip: pb4,
                 z: 50, region: 3, kind: 2, glyph: 4, action: 62, aux: 2, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
             };
@@ -377,6 +380,17 @@ kernel studio.ui_emit@1 {
             };
         }
 
+        // 51: Pane B `[NODE]` scope toggle pill (right side of Pane B tabbar when inside INSPECT)
+        if id == 51 {
+            let has_sel = u.selected_node >= 0 && u.selected_node < n_count;
+            return UiWidget {
+                valid: true, visible: pb_vis && u.pane_b_tab != 2 && pb_scope_fits, enabled: has_sel, active: u.pane_b_tab == 1,
+                rect: ui_r2v(pane_b_scope_pill_rect(pb, s, 1)), clip: pb4,
+                z: 52, region: 3, kind: 2, glyph: 0, action: 51, aux: 1, cursor: if has_sel { 1 } else { 0 },
+                hint_slot: 26, hint_len: 7, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
         // 52: Floating Top-Left Nebula Canvas HUD pill backdrop click-swallow (`z = 54`, below buttons/toggle)
         if id == 52 {
             let fits = rect_size(neb_canvas).x > 34.0 * k && rect_size(neb_canvas).y > 34.0 * k;
@@ -384,6 +398,27 @@ kernel studio.ui_emit@1 {
                 valid: true, visible: neb_tab && fits, enabled: true, active: false,
                 rect: ui_r2v(neb_hud_pill_rect(pa, s, u.neb_icons_open, g_count > 0)), clip: neb4,
                 z: 54, region: 2, kind: 8, glyph: 0, action: 46, aux: -1, cursor: 0,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 53: Header always-visible Global Search (`Ctrl+K`) icon button (`[⌕]`)
+        if id == 53 {
+            let sr = hdr_search_btn_rect(dr, s);
+            return UiWidget {
+                valid: true, visible: sr.lo.x > dr.lo.x + 28.0 * k, enabled: true, active: u.search_open,
+                rect: ui_r2v(sr), clip: hdr4,
+                z: 62, region: 1, kind: 1, glyph: 25, action: 75, aux: -1, cursor: 1,
+                hint_slot: 47, hint_len: 6, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 54: Global Search Command Palette modal surface (`z = 92` when open)
+        if id == 54 {
+            return UiWidget {
+                valid: true, visible: u.search_open, enabled: true, active: u.search_open,
+                rect: ui_r2v(search_modal_rect(win, dr, s)), clip: win4,
+                z: 92, region: 6, kind: 8, glyph: 0, action: 76, aux: -1, cursor: 0,
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }

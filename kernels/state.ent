@@ -12,6 +12,7 @@ use "ui_cards_ecs.ent";
 use "ui_ecs.ent";
 use "pie_menu.ent";
 use "emit_debug.ent";
+use "search.ent";
 use "state_pick.ent";
 use "state_helpers.ent";
 
@@ -46,10 +47,12 @@ kernel studio.state_init@1 {
             sel_box_lo: vec2(0.0, 0.0), sel_box_hi: vec2(0.0, 0.0),
             box_lo: vec2(0.0, 0.0), box_hi: vec2(0.0, 0.0),
             cut_a: vec2(0.0, 0.0), cut_b: vec2(0.0, 0.0), drag_world_delta: vec2(0.0, 0.0),
+            search_open: false, search_query: srch_empty16(), search_qlen: 0, search_sel: 0,
             prev_down: false, prev_pan_down: false,
             prev_key_a: false, prev_key_s: false, prev_key_z: false, prev_key_y: false,
             prev_key_f: false, prev_key_g: false, prev_key_t: false, prev_key_p: false,
             prev_key_tab: false, prev_key_enter: false, prev_key_del: false, prev_key_bs: false, prev_key_esc: false,
+            prev_key_k: false, prev_key_up: false, prev_key_down: false,
             drag_mode: 0, drag_moved: false, drag_index: -1, drag_chan: 0,
             drag_value: 0.0, drag_rgba: vec4(0.0, 0.0, 0.0, 1.0),
             drag_anchor: vec2(0.0, 0.0), drag_orig: vec2(0.0, 0.0), drag_preview_edge: -1,
@@ -76,6 +79,7 @@ kernel studio.state_step@1 {
     input proto_log: Rows<ProtoLogRow>;
     input poses: Rows<NodePose>;
     input prev_pick_key: Rows<Int>;
+    input search_hits: Rows<SearchHit>;
     output result: Rows<UiState>;
     compute {
         let prev = at(previous, 0);
@@ -100,10 +104,14 @@ kernel studio.state_step@1 {
 
         let mod_ctrl = key(17) || key(91);
         let k_a = key(65); let k_s = key(83); let k_z = key(90); let k_y = key(89);
-        let k_f = key(70); let k_g = key(71); let k_t = key(84); let k_p = key(80);
+        let k_f = key(70); let k_g = key(71); let k_t = key(84); let k_p = key(80); let k_k = key(75);
         let k_tab = key(9); let k_enter = key(13); let k_del = key(46); let k_bs = key(8); let k_esc = key(27);
+        let k_up = key(38); let k_down = key(40);
         let k_shift = key(16); let k_alt = key(18);
-        let typing_busy = prev.add_menu_open || prev.num_edit_kind != 0 || prev.proto_focus;
+        let toggle_search_key = mod_ctrl && k_k && !prev.prev_key_k;
+        let press_up_key = k_up && !prev.prev_key_up;
+        let press_down_key = k_down && !prev.prev_key_down;
+        let typing_busy = prev.add_menu_open || prev.search_open || prev.num_edit_kind != 0 || prev.proto_focus;
         let press_sel_all = !typing_busy && mod_ctrl && k_a && !prev.prev_key_a;
         let press_save_key = !typing_busy && mod_ctrl && !k_shift && k_s && !prev.prev_key_s;
         let press_undo_key = !typing_busy && mod_ctrl && !k_shift && k_z && !prev.prev_key_z;
@@ -174,12 +182,12 @@ kernel studio.state_step@1 {
         // Radial Pie Menu arbitration
         let cur_pie_c = clamp_pie_center(prev_u.pie_pos, win, s);
         let cur_pie_sec = if prev_u.pie_open { pie_hit_sector(cur_pie_c, s, q) } else { -1 };
-        let open_pie_rmb = rmb_tap && !prev_u.add_menu_open && prev_u.num_edit_kind == 0 && (raw_hk == 43 || raw_hk == 44 || raw_hk == 0);
-        let open_pie_tab = press_tab_key && !prev_u.pie_open;
+        let open_pie_rmb = rmb_tap && !prev_u.search_open && !prev_u.add_menu_open && prev_u.num_edit_kind == 0 && (raw_hk == 43 || raw_hk == 44 || raw_hk == 0);
+        let open_pie_tab = press_tab_key && !prev_u.pie_open && !prev_u.search_open;
         let pie_exec_click = prev_u.pie_open && clicked && cur_pie_sec >= 0;
         let pie_exec_flick = prev_u.pie_open && prev_u.pie_from_tab && release_tab_key && cur_pie_sec >= 0;
         let pie_exec = if pie_exec_click || pie_exec_flick { cur_pie_sec } else { -1 };
-        let pie_dismiss = prev_u.pie_open && !open_pie_rmb && (pie_exec >= 0 || (press_tab_key && prev_u.pie_open) || press_esc_key || (clicked && cur_pie_sec < 0));
+        let pie_dismiss = prev_u.pie_open && !open_pie_rmb && (pie_exec >= 0 || toggle_search_key || (press_tab_key && prev_u.pie_open) || press_esc_key || (clicked && cur_pie_sec < 0));
         let next_pie_open = if open_pie_rmb || open_pie_tab { true } else if pie_dismiss { false } else { prev_u.pie_open };
         let next_pie_pos = if open_pie_rmb || open_pie_tab { clamp_pie_center(q, win, s) } else { prev_u.pie_pos };
         let next_pie_from_tab = if open_pie_tab { true } else if open_pie_rmb || !next_pie_open || release_tab_key { false } else { prev_u.pie_from_tab };
@@ -190,6 +198,15 @@ kernel studio.state_step@1 {
         let hi = if prev_u.pie_open { -1 } else { raw_hi };
         let h_wid = if prev_u.pie_open { -1 } else { raw_wid };
         let ui_clicked = clicked && !pie_swallowed;
+
+        // Global Search Command Palette (`Ctrl+K` / Header `[⌕]`)
+        let srch_hit_cnt = if size(search_hits) >= 16 { max(0, at(search_hits, 15).target) } else { 0 };
+        let sr = step_search_query(prev_u, srch_hit_cnt, ui_clicked && hk == 75, toggle_search_key, ui_clicked, hk, hi, press_esc_key, press_enter_key, press_bs_key, press_up_key, press_down_key, ty0, ty1, ty2);
+        let sr_hit = if sr.exec_row >= 0 && sr.exec_row < size(search_hits) { at(search_hits, sr.exec_row) } else { empty_search_hit() };
+        let sr_pick_node = sr.exec_row >= 0 && sr_hit.valid && sr_hit.kind == 0 && sr_hit.target >= 0 && sr_hit.target < n_count;
+        let sr_pick_param = sr.exec_row >= 0 && sr_hit.valid && sr_hit.kind == 1;
+        let sr_pick_act = sr.exec_row >= 0 && sr_hit.valid && sr_hit.kind == 2;
+        let sr_act_id = if sr_pick_act { sr_hit.target } else { -1 };
 
         let wy = wheel().y;
         let wx = wheel().x;
@@ -212,7 +229,8 @@ kernel studio.state_step@1 {
         let next_add_cat = if open_toggled { 0 } else if cat_clicked { hi } else { prev_u.add_cat };
         let aq = step_add_query(prev_u, open_toggled, pick_kernel, cat_clicked, press_esc_key, press_bs_key, ty0, ty1, ty2);
         let close_by_esc = prev_u.add_menu_open && press_esc_key && prev_u.add_qlen == 0;
-        let next_add_open = if pie_exec == 0 { true }
+        let next_add_open = if sr.open { false }
+            else if pie_exec == 0 { true }
             else if ui_clicked && hk == 39 { !prev_u.add_menu_open }
             else if pick_kernel || close_by_esc { false }
             else if ui_clicked && hk != 41 && hk != 47 && !(hk == 60 && hi == 3) { false }
@@ -234,12 +252,13 @@ kernel studio.state_step@1 {
         let m_w_hi = screen_to_neb(neb_canvas, prev_u, max(next_box_lo, next_box_hi));
         let box_first_node = if end_marquee && marquee_dragged { first_node_in_box(nodes, poses, prev_u, n_count, m_w_lo, m_w_hi) } else { -1 };
 
-        let clear_sel_esc = !prev_u.pie_open && !prev_u.add_menu_open && prev_u.num_edit_kind == 0 && !prev_u.proto_focus && press_esc_key;
+        let clear_sel_esc = !prev_u.pie_open && !prev_u.search_open && !prev_u.add_menu_open && prev_u.num_edit_kind == 0 && !prev_u.proto_focus && press_esc_key;
         let click_dbg_chip = ui_clicked && hk == 72 && hi >= 0 && hi < 6;
         let click_dbg_hotspot = ui_clicked && hk == 73 && hi >= 0 && hi < n_count;
         let click_node = ui_clicked && !mod_ctrl && !key(32) && hk == 43 && hi >= 0 && hi < n_count;
         let click_node_already_sel = click_node && at(poses, hi).selected;
-        let next_selected = if rmb_sel_node { raw_hi }
+        let next_selected = if sr_pick_node { sr_hit.target }
+            else if rmb_sel_node { raw_hi }
             else if click_node || click_dbg_hotspot || (ui_clicked && (hk == 45 || hk == 59)) { hi }
             else if end_marquee && marquee_dragged { if box_first_node >= 0 { box_first_node } else { -1 } }
             else if (ui_clicked && !k_shift && (hk == 44 || hk == 55)) || (end_marquee && !marquee_dragged && !k_shift) || clear_sel_esc || press_del_key || pie_del_node { -1 }
@@ -249,18 +268,18 @@ kernel studio.state_step@1 {
             else if (keep_marquee || end_marquee) && marquee_dragged { if k_shift { 5 } else { 4 } }
             else if (end_marquee && !marquee_dragged && !k_shift) || clear_sel_esc || press_del_key || pie_del_node || (ui_clicked && hk == 55) { 3 }
             else if click_node && k_shift { 2 }
-            else if (click_node && !click_node_already_sel) || (rmb_sel_node && !at(poses, raw_hi).selected) || click_dbg_hotspot || (ui_clicked && (hk == 45 || hk == 59)) { 1 }
+            else if sr_pick_node || (click_node && !click_node_already_sel) || (rmb_sel_node && !at(poses, raw_hi).selected) || click_dbg_hotspot || (ui_clicked && (hk == 45 || hk == 59)) { 1 }
             else { 0 };
         let next_sel_target = if click_node && k_shift { hi } else { -1 };
 
-        let toggle_thumbs = (ui_clicked && hk == 29) || press_thumbs_key || pie_exec == 2;
+        let toggle_thumbs = (ui_clicked && hk == 29) || press_thumbs_key || pie_exec == 2 || sr_act_id == 8;
         let next_thumbs_enabled = if toggle_thumbs { !prev_u.thumbs_enabled }
             else if prev_u.cmd_kind != 16 && st.thumbs_enabled != prev_u.prev_st_thumbs { st.thumbs_enabled }
             else { prev_u.thumbs_enabled };
         let next_hdr_icons_open = if clicked && hk == 5 { !prev_u.hdr_icons_open } else { prev_u.hdr_icons_open };
         let next_neb_icons_open = if clicked && hk == 27 { !prev_u.neb_icons_open } else { prev_u.neb_icons_open };
         let next_insp_icons_open = if clicked && hk == 61 { !prev_u.insp_icons_open } else { prev_u.insp_icons_open };
-        let next_probe_enabled = if press_probe_key || pie_exec == 3 || (click_dbg_chip && hi == 2) { !prev_u.probe_enabled } else { prev_u.probe_enabled };
+        let next_probe_enabled = if press_probe_key || pie_exec == 3 || (click_dbg_chip && hi == 2) || sr_act_id == 6 { !prev_u.probe_enabled } else { prev_u.probe_enabled };
 
         // Unified 6-scrollbar step via `step_studio_scrolls` (reading precomputed `total_h` from 64-slot `cards`)
         let add_max_scroll = if next_add_open {
@@ -301,7 +320,7 @@ kernel studio.state_step@1 {
             screen_to_neb(neb_canvas, prev_u, q) - (q - rect_middle(neb_canvas)) / zoomed_cam_zoom
         } else { prev_u.cam_pos };
 
-        let next_theme_id = if clicked && hk == 13 { (prev_u.theme_id + 1) % 4 } else { prev_u.theme_id };
+        let next_theme_id = if (clicked && hk == 13) || sr_act_id == 7 { (prev_u.theme_id + 1) % 4 } else { prev_u.theme_id };
         let click_op_drop = clicked && hk == 14 && q.x < op_rect.lo.x + 15.0 * k;
         let click_op_bar = clicked && hk == 14 && q.x >= op_rect.lo.x + 15.0 * k;
         let drag_op_bar = !clicked && down && prev_u.drag_mode == 5;
@@ -317,27 +336,38 @@ kernel studio.state_step@1 {
 
         let is_dbl_click = ui_clicked && (now - prev_u.last_click_t) > 0.001 && (now - prev_u.last_click_t) <= 0.38
             && hk == prev_u.last_click_hk && hi == prev_u.last_click_hi && hi >= 0;
-        let dbl_jump_node = is_dbl_click && (hk == 45 || hk == 73) && hi >= 0 && hi < n_count;
-        let jump_node_row = if dbl_jump_node { at(nodes, hi) } else { at(nodes, 0) };
-        let jump_unfold_grp = if dbl_jump_node && node_is_collapsed_member(jump_node_row, hi, prev_u) { jump_node_row.group } else { -1 };
+        let dbl_jump_node = (is_dbl_click && (hk == 45 || hk == 73) && hi >= 0 && hi < n_count) || sr_pick_node;
+        let jump_idx = if sr_pick_node { sr_hit.target } else { hi };
+        let jump_node_row = if dbl_jump_node { at(nodes, jump_idx) } else { at(nodes, 0) };
+        let jump_unfold_grp = if dbl_jump_node && node_is_collapsed_member(jump_node_row, jump_idx, prev_u) { jump_node_row.group } else { -1 };
 
-        let dbg_pause = click_dbg_chip && hi == 0;
-        let dbg_step = click_dbg_chip && hi == 1;
+        let dbg_pause = (click_dbg_chip && hi == 0) || sr_act_id == 4;
+        let dbg_step = (click_dbg_chip && hi == 1) || sr_act_id == 5;
         let dbg_trace = click_dbg_chip && hi == 3;
         let dbg_prove = click_dbg_chip && hi == 4;
-        let dbg_reset = click_dbg_chip && hi == 5;
+        let dbg_reset = (click_dbg_chip && hi == 5) || sr_act_id == 9;
         let dbg_proto_op = dbg_step || dbg_trace || dbg_prove;
         let dbg_proto_id = if dbg_step { 7 } else if dbg_trace { 6 } else { 5 };
         let top_hot_idx = if at(cards, 40).valid && at(cards, 40).target_idx >= 0 && at(cards, 40).target_idx < n_count { at(cards, 40).target_idx } else { -1 };
         let dbg_proto_target = if clamped_sel >= 0 { clamped_sel } else { top_hot_idx };
 
         let next_split_viewport = if clicked && hk == 12 { !prev_u.split_viewport } else { prev_u.split_viewport };
-        let next_pane_a_tab = if dbl_jump_node || (clicked && hk == 30) { 0 }
+        let next_pane_a_tab = if dbl_jump_node || (clicked && hk == 30) || sr_act_id == 1 { 0 }
+            else if sr_act_id == 0 { 1 }
             else if clicked && hk == 31 { if h_wid == 22 && prev_u.pane_a_tab == 2 { 2 } else { 1 } }
             else if clicked && hk == 71 { 2 }
             else { prev_u.pane_a_tab };
-        let next_pane_b_tab = if clicked && hk == 50 { 0 } else if (clicked && hk == 51) || click_dbg_hotspot || (ui_clicked && hk == 45) { 1 } else if (clicked && hk == 62) || dbg_trace || dbg_prove { 2 } else { prev_u.pane_b_tab };
-        let pi = step_proto_input(prev_u, next_pane_b_tab, ui_clicked, hk, open_pie_rmb || open_pie_tab, press_esc_key, press_enter_key, press_bs_key, ty0, ty1, ty2);
+        let click_scene_pill = clicked && hk == 50 && h_wid == 35;
+        let click_insp_tab = clicked && hk == 50 && h_wid == 34;
+        let auto_inspect_node = sr_pick_node || click_dbg_hotspot || (ui_clicked && hk == 45) || (click_node && prev_u.pane_b_tab != 2);
+        let next_pane_b_tab = if (clicked && hk == 62) || dbg_trace || dbg_prove || sr_act_id == 2 { 2 }
+            else if click_scene_pill || sr_pick_param { 0 }
+            else if clicked && hk == 51 { if next_selected >= 0 { 1 } else { 0 } }
+            else if click_insp_tab { if prev_u.pane_b_tab == 2 { if next_selected >= 0 { 1 } else { 0 } } else if next_selected < 0 { 0 } else { prev_u.pane_b_tab } }
+            else if auto_inspect_node && next_selected >= 0 { 1 }
+            else if prev_u.pane_b_tab == 1 && next_selected < 0 { 0 }
+            else { prev_u.pane_b_tab };
+        let pi = step_proto_input(prev_u, next_pane_b_tab, ui_clicked, hk, open_pie_rmb || open_pie_tab || sr.open, press_esc_key, press_enter_key, press_bs_key, ty0, ty1, ty2);
         let click_proto_op = ui_clicked && hk == 63 && hi >= 0 && hi < 8;
         let click_proto_row = ui_clicked && hk == 68 && hi >= 0 && hi < size(proto_log);
         let clicked_row_seq = if click_proto_row && at(proto_log, hi).valid { at(proto_log, hi).seq } else { 0 };
@@ -346,7 +376,7 @@ kernel studio.state_step@1 {
             else { prev_u.proto_sel_seq };
 
         let layout_clicked = (ui_clicked && hk >= 32 && hk <= 36) || pie_exec == 7;
-        let fit_clicked = (ui_clicked && hk == 37) || press_fit_key || pie_exec == 6;
+        let fit_clicked = (ui_clicked && hk == 37) || press_fit_key || pie_exec == 6 || sr_act_id == 3;
         let cycled_layout = match prev_u.layout_mode { 0 => 4, 4 => 1, 1 => 2, 2 => 3, _ => 0 };
         let next_layout_mode = if pie_exec == 7 { cycled_layout } else if ui_clicked && hk == 32 { 0 } else if ui_clicked && hk == 33 { 4 } else if ui_clicked && hk == 34 { 1 } else if ui_clicked && hk == 35 { 2 } else if ui_clicked && hk == 36 { 3 } else { prev_u.layout_mode };
         let next_layout_epoch = if layout_clicked || fit_clicked || auto_galaxy || scene_switched { prev_u.layout_epoch + 1 } else { prev_u.layout_epoch };
@@ -550,7 +580,7 @@ kernel studio.state_step@1 {
         let fit_u = UiState { ..prev_u, group_folded: next_group_folded, focus_group: next_focus_group, focus_fade: if next_focus_group >= 0 { 1.0 } else { 0.0 } };
         let fit_view = if fit_clicked || layout_clicked || init_auto_fold { compute_neb_fit(neb_canvas, nodes, poses, fit_u, n_count) } else { vec3(0.0, 0.0, zoomed_cam_zoom) };
         let jump_pos = if dbl_jump_node {
-            let lead = if jump_unfold_grp >= 0 && jump_node_row.group_lead >= 0 && jump_node_row.group_lead < n_count { jump_node_row.group_lead } else { hi };
+            let lead = if jump_unfold_grp >= 0 && jump_node_row.group_lead >= 0 && jump_node_row.group_lead < n_count { jump_node_row.group_lead } else { jump_idx };
             at(poses, lead).pos
         } else { vec2(0.0, 0.0) };
         let next_cam_pos = if dbl_jump_node { jump_pos } else if fit_clicked || init_auto_fold { fit_view.xy } else if layout_clicked { vec2(0.0, 0.0) } else if next_drag_mode == 6 { next_drag_orig - drag_delta / max(0.02, zoomed_cam_zoom) } else { zoomed_cam_pos };
@@ -651,9 +681,11 @@ kernel studio.state_step@1 {
             color_sliders_mode: next_color_sliders_mode, color_hsv_owner: next_color_hsv_owner, color_hsv: next_color_hsv,
             sel_op: next_sel_op, sel_target: next_sel_target, sel_box_lo: m_w_lo, sel_box_hi: m_w_hi,
             box_lo: next_box_lo, box_hi: next_box_hi, cut_a: next_cut_a, cut_b: next_cut_b, drag_world_delta: next_drag_world_delta,
+            search_open: sr.open, search_query: sr.buf, search_qlen: sr.len, search_sel: sr.sel,
             prev_down: down, prev_pan_down: pan_btn,
             prev_key_a: k_a, prev_key_s: k_s, prev_key_z: k_z, prev_key_y: k_y, prev_key_f: k_f, prev_key_g: k_g,
             prev_key_t: k_t, prev_key_p: k_p, prev_key_tab: k_tab, prev_key_enter: k_enter, prev_key_del: k_del, prev_key_bs: k_bs, prev_key_esc: k_esc,
+            prev_key_k: k_k, prev_key_up: k_up, prev_key_down: k_down,
             drag_mode: next_drag_mode, drag_moved: next_drag_moved, drag_index: next_drag_index, drag_chan: next_drag_chan,
             drag_value: if sb_start { sc.start_val } else if click_slider || slider_moved { slider_val } else if np_edit_scalar { np_scalar_val } else { prev_u.drag_value },
             drag_rgba: if pc_idx >= 0 { pc_next_rgba } else if np_is_rgb { np_rgba_val } else { prev_u.drag_rgba },
@@ -665,11 +697,11 @@ kernel studio.state_step@1 {
             cmd_value: cmd_value, cmd_rgba: if p_edit_color { pc_next_rgba } else if np_edit_rgb { np_rgba_val } else { prev_u.cmd_rgba },
             capture_ptr: false, capture_kbd: false, cursor_id: 0
         };
-        let capture_ptr = in_studio_ui(q, win, s, next_u) || next_drag_mode != 0 || pan_btn || next_add_open || next_pie_open;
-        let capture_kbd = next_add_open || ne.kind != 0 || pi.focus || next_pie_open || capture_ptr;
+        let capture_ptr = in_studio_ui(q, win, s, next_u) || next_drag_mode != 0 || pan_btn || next_add_open || next_pie_open || sr.open;
+        let capture_kbd = next_add_open || sr.open || ne.kind != 0 || pi.focus || next_pie_open || capture_ptr;
         let cursor_id = resolve_studio_cursor(
             widgets, ws, h_wid, hk, next_dock_edge, next_drag_mode, next_drag_chan, np_is_rgb,
-            next_pie_open, ne.kind, next_add_open && contains(add_menu_search_rect(add_menu, s), q), hk == 64, next_probe_enabled, capture_ptr
+            next_pie_open, ne.kind, next_add_open && contains(add_menu_search_rect(add_menu, s), q), hk == 64 || hk == 76, next_probe_enabled, capture_ptr
         );
         return UiState { ..next_u, capture_ptr: capture_ptr, capture_kbd: capture_kbd, cursor_id: cursor_id };
     }

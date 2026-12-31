@@ -23,8 +23,36 @@ fn studio_dock_spec(u: UiState) -> UiDockSpec {
     };
 }
 
+fn drawer_footer_rect(dr: Rect, s: Float) -> Rect {
+    let h = 22.0 * ui_scale(s);
+    return Rect { lo: vec2(dr.lo.x, max(dr.lo.y + 30.0 * ui_scale(s), dr.hi.y - h)), hi: dr.hi };
+}
+
 fn studio_workspace(win: Vec2, s: Float, u: UiState) -> UiWorkspace {
-    return ui_solve_workspace(win, s, studio_dock_spec(u));
+    let base = ui_solve_workspace(win, s, studio_dock_spec(u));
+    if u.drawer_collapsed { return base; }
+    let k = ui_scale(s);
+    let fh = 22.0 * k;
+    let body = Rect { lo: base.body.lo, hi: vec2(base.body.hi.x, max(base.body.lo.y + 1.0, base.body.hi.y - fh)) };
+    let horiz = split_is_horizontal(body);
+    let pos = inner_split_coord(body, s, u);
+    let pa = pane_a_rect(body, s, u);
+    let pb = pane_b_rect(body, s, u);
+    return UiWorkspace {
+        ..base,
+        body: body,
+        pane_a: pa,
+        pane_b: pb,
+        pane_a_content: pane_content_rect(pa, s),
+        pane_b_content: pane_content_rect(pb, s),
+        pane_a_area: padded_list_rect(pa, s),
+        pane_b_area: padded_list_rect(pb, s),
+        inner_sash: inner_sash_rect(body, s, u),
+        inner_collapse_a: inner_collapse_btn_rect(body, s, u, 0),
+        inner_collapse_b: inner_collapse_btn_rect(body, s, u, 1),
+        split_horiz: horiz,
+        split_pos: pos
+    };
 }
 
 fn is_side_dock(edge: Int) -> Bool { return ui_is_side_dock(edge); }
@@ -125,6 +153,15 @@ fn header_toggle_btn_rect(dr: Rect, s: Float) -> Rect {
     return Rect { lo: vec2(x, y0), hi: vec2(x + iw, y0 + bh) };
 }
 
+/// Always-visible Global Search (`Ctrl+K`) button sitting cleanly beside the header toggle.
+fn hdr_search_btn_rect(dr: Rect, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let tog = header_toggle_btn_rect(dr, s);
+    let iw = 20.0 * k;
+    let x = tog.lo.x - 4.0 * k - iw;
+    return Rect { lo: vec2(x, tog.lo.y), hi: vec2(x + iw, tog.hi.y) };
+}
+
 fn header_btn_rect(dr: Rect, s: Float, which: Int) -> Rect {
     let k = ui_scale(s);
     let hdr = drawer_header_rect(dr, s);
@@ -135,8 +172,8 @@ fn header_btn_rect(dr: Rect, s: Float, which: Int) -> Rect {
     let iw = 20.0 * k;
     let w_op = 56.0 * k;
 
-    let x_tog = hdr.hi.x - 8.0 * k - iw;
-    let x8 = x_tog - gap - iw;
+    let x_srch = hdr_search_btn_rect(dr, s).lo.x;
+    let x8 = x_srch - 4.0 * k - iw;
     let x7 = x8 - gap - iw;
     let x6 = x7 - gap - iw;
     let x5 = x6 - gap - iw;
@@ -170,7 +207,7 @@ fn header_btn_rect(dr: Rect, s: Float, which: Int) -> Rect {
 fn hdr_icon_strip_rect(dr: Rect, s: Float) -> Rect {
     let k = ui_scale(s);
     let hdr = drawer_header_rect(dr, s);
-    let x_hi = header_toggle_btn_rect(dr, s).lo.x - 4.0 * k;
+    let x_hi = hdr_search_btn_rect(dr, s).lo.x - 4.0 * k;
     let x_lo = min(x_hi - 20.0 * k, dr.lo.x + 104.0 * k);
     return Rect { lo: vec2(max(dr.lo.x + 22.0 * k, x_lo), hdr.lo.y), hi: vec2(max(dr.lo.x + 24.0 * k, x_hi), hdr.hi.y) };
 }
@@ -220,6 +257,24 @@ fn pane_tab_rect(pane: Rect, s: Float, tab_idx: Int) -> Rect {
         Rect { lo: vec2(x1, y0), hi: vec2(x1 + w1, y0 + bh) }
     } else {
         Rect { lo: vec2(x2, y0), hi: vec2(x2 + w2, y0 + bh) }
+    };
+}
+
+/// Right-aligned `[SCENE]` (which=0) / `[NODE]` (which=1) scope pills in Pane B's tabbar.
+fn pane_b_scope_pill_rect(pb: Rect, s: Float, which: Int) -> Rect {
+    let k = ui_scale(s);
+    let bar = pane_tabbar_rect(pb, s);
+    let ph = 17.0 * k;
+    let y0 = floor((bar.lo.y + bar.hi.y - ph) * 0.5);
+    let w_n = 42.0 * k;
+    let w_s = 46.0 * k;
+    let gap = 3.5 * k;
+    let x_n = pb.hi.x - 8.0 * k - w_n;
+    let x_s = x_n - gap - w_s;
+    return if which == 0 {
+        Rect { lo: vec2(x_s, y0), hi: vec2(x_s + w_s, y0 + ph) }
+    } else {
+        Rect { lo: vec2(x_n, y0), hi: vec2(x_n + w_n, y0 + ph) }
     };
 }
 

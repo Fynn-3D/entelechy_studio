@@ -8,6 +8,7 @@ use "layout.ent";
 use "theme.ent";
 use "font.ent";
 use "pie_menu.ent";
+use "search.ent";
 use "studio_prims.ent";
 
 /// Emits floating overlay primitives on JIT (`base = 0` or `64`, time-independent!).
@@ -17,7 +18,9 @@ kernel studio.emit_overlay@1 {
     input workspace: Rows<UiWorkspace>;
     input status: Rows<StatusRow>;
     input nodes: Rows<NodeRow>;
+    input params: Rows<ParamRow>;
     input kernels: Rows<KernelRow>;
+    input search_hits: Rows<SearchHit>;
     input widgets: Rows<UiWidget>;
     input cards: Rows<UiCard>;
     param base: Int = 0;
@@ -78,6 +81,11 @@ kernel studio.emit_overlay@1 {
             }
             let xcol = if hov { vec4(th.accent.rgb, fa) } else { vec4(th.dim.rgb, fa) };
             return up_icon_glyph(vec2(pill.hi.x - 11.0 * k, mid_y), k * 0.82, 27, can4, xcol);
+        }
+
+        // ---- 8..127: Global Search Command Palette (`u.search_open`, takes priority over other popups!)
+        if !u.drawer_collapsed && u.search_open && slot >= 8 {
+            return emit_search_slot(slot, search_hits, nodes, params, u, th, win, ws.drawer, s);
         }
 
         // ---- 8..127: `+ Add Node` Searchable Kernel Picker (`in_neb && u.add_menu_open`)

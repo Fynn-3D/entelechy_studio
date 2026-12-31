@@ -241,8 +241,8 @@ struct UiState {
     // Adaptive internal split-pane + bidirectional collapse:
     split_ratio: Float;
     split_collapsed: Int;
-    pane_a_tab: Int;          // 0 = NEBULA, 1 = NODES
-    pane_b_tab: Int;          // 0 = PARAMS, 1 = INSPECT, 2 = PROTO
+    pane_a_tab: Int;          // 0 = NEBULA, 1 = DEBUG (HOT), 2 = DEBUG (ALL)
+    pane_b_tab: Int;          // 0 = INSPECT (SCENE), 1 = INSPECT (NODE), 2 = PROTO
     pane_a_scroll: Float;
     pane_b_scroll: Float;
     inspect_scroll: Float;
@@ -318,6 +318,12 @@ struct UiState {
     cut_b: Vec2;
     drag_world_delta: Vec2;
 
+    // Global Search & Command Palette (`Ctrl+K` / Header `[⌕]`):
+    search_open: Bool;
+    search_query: [Int; 16];
+    search_qlen: Int;
+    search_sel: Int;
+
     // Pointer interaction & drag arbitration:
     //   drag_mode:
     //     0 = none, 1 = param slider, 2 = outer breathing sash, 3 = inner split divider,
@@ -341,6 +347,9 @@ struct UiState {
     prev_key_del: Bool;
     prev_key_bs: Bool;
     prev_key_esc: Bool;
+    prev_key_k: Bool;
+    prev_key_up: Bool;
+    prev_key_down: Bool;
     drag_mode: Int;
     drag_moved: Bool;
     drag_index: Int;
