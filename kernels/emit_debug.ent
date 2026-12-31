@@ -1,6 +1,6 @@
 // Optical GPU Frame-Time Oscilloscope & Live Top-Hotspots Profiler (`DEBUG` tab, Pane A Tab 2):
 //   - `studio.need_debug@1`: 1-element awake gate (0.000 ms overhead when `DEBUG` tab is closed!)
-//   - `studio.perf_hist_step@1`: 65-slot JIT rolling frame_ms oscilloscope buffer (~3.2 s trace)
+//   - `studio.perf_hist_step@1`: 64-slot pure-JIT rolling frame_ms oscilloscope buffer (`0..59` = samples, `60..62` = state)
 //   - `studio.debug_rank@1`: 16-slot JIT descending hotspot sorter over live `TimingRow`s
 //   - `emit_debug_slot`: pure-JIT declarative `UiPrim` builder for telemetry, scope, controls & hotspots
 use "text.entpkg";
@@ -23,14 +23,14 @@ kernel studio.need_debug@1 {
     }
 }
 
-/// Zero-initialized 65-slot rolling oscilloscope buffer (`0..63` = ms samples, `64` = frame divider).
+/// Zero-initialized 64-slot pure-JIT rolling oscilloscope buffer (`0..59` = ms samples, `60` = divider, `61` = last_frame, `62` = scene_sig).
 kernel studio.perf_hist_init@1 {
     requires { field.write; }
     output result: Rows<Float>;
     compute { return 0.0; }
 }
 
-/// Updates the 64-sample rolling frame-time oscilloscope buffer on JIT (`awake`-gated!).
+/// Updates the 60-sample rolling frame-time oscilloscope buffer strictly on JIT (`domain = 64`, `awake`-gated!).
 kernel studio.perf_hist_step@1 {
     requires { field.read; field.write; }
     input prev: Rows<Float>;
@@ -39,19 +39,26 @@ kernel studio.perf_hist_step@1 {
     compute {
         let i = element();
         let st = at(status, 0);
-        let cur = max(0.05, st.frame_ms);
-        let cnt = at(prev, 64);
-        if i == 64 {
-            return if cnt >= 2.0 { 0.0 } else { cnt + 1.0 };
+        let cur = max(0.02, st.frame_ms);
+        let cur_frame = float(st.frame % 1000000);
+        let cur_sig = float((st.node_count * 97 + st.scene[0] * 13 + st.scene[1] * 3 + st.scene[2]) % 65536 + 1);
+        let prev_cnt = at(prev, 60);
+        let prev_frame = at(prev, 61);
+        let prev_sig = at(prev, 62);
+        let reset = prev_sig <= 0.5 || abs(prev_sig - cur_sig) > 0.5;
+        let frame_stepped = abs(cur_frame - prev_frame) > 0.5;
+        let do_shift = !reset && ((!st.paused && prev_cnt >= 3.0) || (st.paused && frame_stepped));
+
+        if i == 63 { return 0.0; }
+        if i == 62 { return cur_sig; }
+        if i == 61 { return cur_frame; }
+        if i == 60 {
+            if reset || st.paused { return 0.0; }
+            return if prev_cnt >= 3.0 { 0.0 } else { prev_cnt + 1.0 };
         }
-        // First open: seed flat calibrated trace at current `frame_ms` (zero cliff from 0.0!).
-        if at(prev, 63) <= 0.001 {
-            return cur;
-        }
-        if cnt < 2.0 {
-            return at(prev, i);
-        }
-        return if i < 63 { at(prev, i + 1) } else { cur };
+        if reset { return cur; }
+        if !do_shift { return at(prev, i); }
+        return if i < 59 { at(prev, i + 1) } else { cur };
     }
 }
 
@@ -139,11 +146,16 @@ fn dbg_has_error(st: StatusRow) -> Bool {
 }
 
 fn dbg_scope_ymax(hist: Rows<Float>, cur_ms: Float) -> Float {
-    let lim = min(size(hist), 64);
-    let peak = loop lim with mx = max(cur_ms, 1.0) {
+    let lim = min(size(hist), 60);
+    let peak = loop lim with mx = max(cur_ms, 0.04) {
         max(mx, at(hist, index()))
     };
-    return if peak <= 6.5 { 10.0 }
+    return if peak <= 0.16 { 0.25 }
+        else if peak <= 0.35 { 0.5 }
+        else if peak <= 0.72 { 1.0 }
+        else if peak <= 1.50 { 2.0 }
+        else if peak <= 3.20 { 4.0 }
+        else if peak <= 6.50 { 10.0 }
         else if peak <= 13.5 { 18.0 }
         else if peak <= 26.0 { 34.0 }
         else { ceil(peak * 1.25) };
@@ -224,11 +236,12 @@ fn emit_debug_slot(
         }
         let fps_w = float(number_width(st.fps, 0)) * adv;
         let ms_x = hr.lo.x + 20.0 * k + fps_w + 26.0 * k;
-        let ms_w = float(number_width(st.frame_ms, 1)) * adv;
+        let ms_dec = if st.frame_ms < 10.0 { 2 } else { 1 };
+        let ms_w = float(number_width(st.frame_ms, ms_dec)) * adv;
         if slot == 2 { return up_text_packed(vec2(hr.lo.x + 20.0 * k, ty), ch, number_width(st.fps, 0), up_pack_float(st.fps, 0), ivec4(0, 0, 0, 0), h4, th.ink); }
         if slot == 3 { return up_text_slot(vec2(hr.lo.x + 22.0 * k + fps_w, ty), ch, 8, 3, h4, th.dim); }
-        if slot == 4 { return up_text_packed(vec2(ms_x, ty), ch, number_width(st.frame_ms, 1), up_pack_float(st.frame_ms, 1), ivec4(0, 0, 0, 0), h4, th.accent2); }
-        if slot == 5 { return up_text_slot(vec2(ms_x + ms_w + 2.0 * k, ty), ch, 9, 2, h4, th.dim); }
+        if slot == 4 { return up_text_packed(vec2(ms_x, ty), ch, number_width(st.frame_ms, ms_dec), up_pack_float(st.frame_ms, ms_dec), ivec4(0, 0, 0, 0), h4, th.accent2); }
+        if slot == 5 { return up_text_slot(vec2(ms_x + ms_w + 3.5 * k, ty), ch, 9, 2, h4, th.dim); }
 
         // Right-side Backend badge + Frame counter (`#1240`)
         let ch_b = 10.2 * k;
@@ -274,18 +287,24 @@ fn emit_debug_slot(
             return up_text_packed(vec2(sr.lo.x + 7.0 * k, sr.lo.y + 3.0 * k), ch_s, 10, ivec4(up_pack4(70, 82, 65, 77), up_pack4(69, 32, 84, 73), up_pack4(77, 69, 0, 0), 0), ivec4(0, 0, 0, 0), s4, vec4(th.ink.rgb, 0.80));
         }
         if slot == 15 {
-            let w = number_width(y_max, 1);
+            let y_dec = if y_max < 1.0 { 2 } else { 1 };
+            let w = number_width(y_max, y_dec);
             let x0 = sr.hi.x - 7.0 * k - float(w + 2) * adv_s - 4.0 * k;
-            return up_text_packed(vec2(x0, sr.lo.y + 3.0 * k), ch_s, w, up_pack_float(y_max, 1), ivec4(0, 0, 0, 0), s4, vec4(th.ink.rgb, 0.78));
+            return up_text_packed(vec2(x0, sr.lo.y + 3.0 * k), ch_s, w, up_pack_float(y_max, y_dec), ivec4(0, 0, 0, 0), s4, vec4(th.ink.rgb, 0.78));
         }
         if slot == 18 {
             return up_text_slot(vec2(sr.hi.x - 7.0 * k - 2.0 * adv_s, sr.lo.y + 3.0 * k), ch_s, 9, 2, s4, vec4(th.dim.rgb, 0.78));
         }
         if slot == 16 {
             let v120 = 8.333 / y_max;
-            if v120 >= 0.92 { return up_empty(); }
-            let y120 = max(inner.lo.y, mix(inner.hi.y, inner.lo.y, v120) - ch_s - 1.5 * k);
-            return up_text_packed(vec2(inner.lo.x + 3.0 * k, y120), ch_s, 4, ivec4(up_pack4(56, 46, 51, 109), 0, 0, 0), ivec4(0, 0, 0, 0), s4, vec4(th.accent2.rgb, 0.82));
+            if v120 < 0.92 {
+                let y120 = max(inner.lo.y, mix(inner.hi.y, inner.lo.y, v120) - ch_s - 1.5 * k);
+                return up_text_packed(vec2(inner.lo.x + 3.0 * k, y120), ch_s, 4, ivec4(up_pack4(56, 46, 51, 109), 0, 0, 0), ivec4(0, 0, 0, 0), s4, vec4(th.accent2.rgb, 0.82));
+            }
+            let half_v = y_max * 0.5;
+            let h_dec = if half_v < 1.0 { 2 } else { 1 };
+            let y_mid = max(inner.lo.y, mix(inner.hi.y, inner.lo.y, 0.5) - ch_s - 1.5 * k);
+            return up_text_packed(vec2(inner.lo.x + 3.0 * k, y_mid), ch_s, number_width(half_v, h_dec), up_pack_float(half_v, h_dec), ivec4(0, 0, 0, 0), s4, vec4(th.accent2.rgb, 0.72));
         }
         if slot == 17 {
             let v60 = 16.667 / y_max;

@@ -626,7 +626,7 @@ pointer 152 455 down
 frame 2.736
 expect ui_state.result[0].pane_a_tab = 2
 expect need_debug.result[0] = 1
-expect perf_hist.result[63] > 0.04
+expect perf_hist.result[59] > 0.01
 expect debug_rank.result[0] >= 0
 pointer 152 455 up
 frame 2.752

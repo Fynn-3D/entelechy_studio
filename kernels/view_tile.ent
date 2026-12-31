@@ -421,7 +421,7 @@ fn eval_probe(world: Image, box_r: Rect, vp: Rect, pp: Vec4, th: ThemePalette, q
 
 fn eval_debug_scope(perf_hist: Rows<Float>, box_r: Rect, pp: Vec4, th: ThemePalette, now: Float, q: Vec2) -> Vec4 {
     if !contains(box_r, q) { return clear(); }
-    let y_max = max(1.0, pp.x);
+    let y_max = max(0.1, pp.x);
     let k = max(0.5, pp.z);
     let sz = max(vec2(1.0, 1.0), rect_size(box_r));
     let u = saturate((q.x - box_r.lo.x) / sz.x);
@@ -433,12 +433,16 @@ fn eval_debug_scope(perf_hist: Rows<Float>, box_r: Rect, pp: Vec4, th: ThemePale
     let grid_cov = max(cover(gx - 0.45), cover(gy - 0.45));
     var px = vec4(th.border_rgb, grid_cov * 0.12);
 
-    // Dashed budget reference rails: 8.333ms (120 FPS) & 16.667ms (60 FPS)
+    // Dashed budget reference rails: 8.333ms (120 FPS) & 16.667ms (60 FPS), or 50% mid-scale on micro scales
     let dash = if fract((q.x - box_r.lo.x) / (7.0 * k)) < 0.58 { 1.0 } else { 0.0 };
-    let y120 = mix(box_r.hi.y, box_r.lo.y, 8.333 / y_max);
-    if 8.333 < y_max * 0.96 {
+    if 8.333 < y_max * 0.92 {
+        let y120 = mix(box_r.hi.y, box_r.lo.y, 8.333 / y_max);
         let c120 = cover(abs(q.y - y120) - 0.55) * dash;
         px = over(px, vec4(th.accent2.rgb, c120 * 0.42));
+    } else {
+        let y_mid = mix(box_r.hi.y, box_r.lo.y, 0.5);
+        let cmid = cover(abs(q.y - y_mid) - 0.55) * dash;
+        px = over(px, vec4(th.accent2.rgb, cmid * 0.34));
     }
     let y60 = mix(box_r.hi.y, box_r.lo.y, 16.667 / y_max);
     if 16.667 < y_max * 0.96 {
@@ -446,8 +450,8 @@ fn eval_debug_scope(perf_hist: Rows<Float>, box_r: Rect, pp: Vec4, th: ThemePale
         px = over(px, vec4(th.state_accent.rgb, c60 * 0.46));
     }
 
-    // 64-sample rolling waveform with slope-corrected analytical SDF thickness & thermal bloom
-    let n_lim = max(2, min(size(perf_hist), 64));
+    // 60-sample rolling waveform with slope-corrected analytical SDF thickness & thermal bloom
+    let n_lim = max(2, min(size(perf_hist), 60));
     let fx = u * float(n_lim - 1);
     let i0 = clamp(int(floor(fx)), 0, n_lim - 1);
     let i1 = clamp(i0 + 1, 0, n_lim - 1);

@@ -76,7 +76,7 @@ node layers_init: studio.zero_layers@1 { nodes <- nodes.result; }
 node empty_pick_key: Rows<Int> { domain = 1; value = -1; }
 node empty_proto: Rows<Int> { domain = 1; value = 0; }
 node empty_debug_rank: Rows<Int> { domain = 16; value = -1; }
-node perf_hist_init: studio.perf_hist_init@1 { domain = 65; }
+node perf_hist_init: studio.perf_hist_init@1 { domain = 64; }
 
 node ui_cards_pre: studio.ui_cards_emit@1 {
     ui <~ ui_state.result from ui_init.result;
@@ -158,7 +158,7 @@ node perf_hist: studio.perf_hist_step@1 {
     awake = value(need_debug.result);
     prev <~ perf_hist.result from perf_hist_init.result;
     status <- status.result;
-    domain = 65;
+    domain = 64;
 }
 node debug_rank: studio.debug_rank@1 {
     awake = value(need_debug.result);
