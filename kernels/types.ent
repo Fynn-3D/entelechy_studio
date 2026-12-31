@@ -28,7 +28,6 @@ struct StatusRow {
     gpu_ms: Float;
     wait_ms: Float;
     present_ms: Float;
-    shell_ms: Float;
     node_count: Int;
     edge_count: Int;
     param_count: Int;

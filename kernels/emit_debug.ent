@@ -296,7 +296,7 @@ fn emit_debug_slot(
         return up_empty();
     }
 
-    // ---- 10..21: 4-Column Global Breakdown Strip (`GPU` | `CPU` | `WAIT` | `UI` x 3 prims each)
+    // ---- 10..21: 4-Column Global Breakdown Strip (`GPU` | `CPU` | `WAIT` | `PRES` x 3 prims each, 1:1 with F10)
     if slot >= 10 && slot <= 21 {
         let col_i = (slot - 10) / 3;
         let sub = (slot - 10) % 3;
@@ -307,13 +307,13 @@ fn emit_debug_slot(
             0 => if has_gpu { st.gpu_ms } else { -1.0 },
             1 => st.cpu_ms,
             2 => st.wait_ms,
-            _ => st.shell_ms
+            _ => st.present_ms
         };
         let col_acc = match col_i {
             0 => if has_gpu { th.accent2 } else { th.dim },
             1 => th.accent,
             2 => if st.wait_ms >= 0.15 { th.state_accent } else { vec4(th.dim.rgb, 0.85) },
-            _ => if st.shell_ms >= 4.0 { th.state_accent } else { vec4(th.ink.rgb, 0.86) }
+            _ => vec4(th.dim.rgb, 0.85)
         };
         if sub == 0 {
             let ca = mix(0.52, 0.88, op);
@@ -326,12 +326,12 @@ fn emit_debug_slot(
         }
         if sub == 1 {
             let ch_l = 9.8 * k;
-            let len = match col_i { 0 => 3, 1 => 3, 2 => 4, _ => 2 };
+            let len = match col_i { 0 => 3, 1 => 3, _ => 4 };
             let t0 = match col_i {
                 0 => ivec4(up_pack4(71, 80, 85, 0), 0, 0, 0),
                 1 => ivec4(up_pack4(67, 80, 85, 0), 0, 0, 0),
                 2 => ivec4(up_pack4(87, 65, 73, 84), 0, 0, 0),
-                _ => ivec4(up_pack4(85, 73, 0, 0), 0, 0, 0)
+                _ => ivec4(up_pack4(80, 82, 69, 83), 0, 0, 0)
             };
             return up_text_packed(vec2(br.lo.x + 6.0 * k, mid_y - ch_l * 0.5), ch_l, len, t0, ivec4(0, 0, 0, 0), b4, vec4(th.dim.rgb, 0.92));
         }
@@ -342,7 +342,7 @@ fn emit_debug_slot(
         }
         let v_dec = if val < 10.0 { 2 } else { 1 };
         let vw = float(number_width(val, v_dec)) * adv_v;
-        let vcol = if col_i == 2 && st.wait_ms < 0.15 { vec4(th.ink.rgb, 0.72) } else { col_acc };
+        let vcol = if col_i == 3 || (col_i == 2 && st.wait_ms < 0.15) { vec4(th.ink.rgb, 0.78) } else { col_acc };
         return up_text_packed(vec2(br.hi.x - 5.5 * k - vw, mid_y - ch_v * 0.5), ch_v, number_width(val, v_dec), up_pack_float(val, v_dec), ivec4(0, 0, 0, 0), b4, vcol);
     }
 
