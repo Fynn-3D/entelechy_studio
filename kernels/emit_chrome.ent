@@ -73,6 +73,8 @@ fn widget_icon_to_prim(
         12 => if w.active { 16 } else { 15 },
         13 => 17, 14 => 18, 15 => 19, 16 => 20, 17 => 21, 18 => 22,
         19 => 23, 20 => 24, 21 => 25, 22 => 26, 23 => 27,
+        24 => if w.active { 48 } else { 47 },
+        25 => 49,
         _ => -1
     };
     if slot < 0 { return up_empty(); }
@@ -85,8 +87,8 @@ fn widget_icon_to_prim(
     } else if w.glyph == 4 || w.glyph == 5 {
         if !w.enabled { vec4(th.dim.rgb, 0.32) }
         else if hovered { th.accent } else { vec4(th.ink.rgb, 0.84) }
-    } else if w.glyph == 13 || w.glyph == 22 {
-        if w.active || (w.glyph == 22 && hovered) { th.accent2 } else if hovered { th.ink } else { vec4(th.ink.rgb, 0.82) }
+    } else if w.glyph == 13 || w.glyph == 22 || w.glyph == 25 {
+        if w.active || ((w.glyph == 22 || w.glyph == 25) && hovered) { th.accent2 } else if hovered { th.ink } else { vec4(th.ink.rgb, 0.82) }
     } else if w.glyph == 23 {
         if hovered { warn } else { vec4(th.dim.rgb, 0.86) }
     } else if w.glyph == 7 || w.glyph == 19 || w.glyph == 21 {
@@ -98,9 +100,9 @@ fn widget_icon_to_prim(
     return up_icon_btn(r, w.clip, k, slot, badge, ink, bg, bd, fade_l, fade_r, strip_lo_x, strip_hi_x);
 }
 
-/// Emits all Studio Chrome UI primitives on JIT (`domain = 64`).
+/// Emits all Studio Chrome UI primitives on JIT (`domain = 64`, time-independent so `tile_bins` caches at `0.00 ms`!).
 kernel studio.emit_chrome@1 {
-    requires { field.read; field.write; input.read; time.read; }
+    requires { field.read; field.write; input.read; }
     input ui: Rows<UiState>;
     input workspace: Rows<UiWorkspace>;
     input status: Rows<StatusRow>;
@@ -117,7 +119,7 @@ kernel studio.emit_chrome@1 {
         let th = get_theme(u.theme_id);
         let op = u.glass_opacity;
         let win4 = vec4(0.0, 0.0, win.x, win.y);
-        let breath = 0.5 + 0.5 * sin(time() * 2.0);
+        let breath = 0.0;
         let ptr = pointer();
 
         // Dock preview ghost (active even when drawer is dragging)
@@ -177,11 +179,11 @@ kernel studio.emit_chrome@1 {
         let left_limit = if u.hdr_icons_open {
             max(h_strip.lo.x - 4.0 * k, header_btn_rect_scrolled(dr, s, 12, hs).lo.x - 8.0 * k)
         } else {
-            header_toggle_btn_rect(dr, s).lo.x - 8.0 * k
+            hdr_search_btn_rect(dr, s).lo.x - 8.0 * k
         };
         if id == 3 {
             let avail_w = left_limit - (hdr.lo.x + 22.0 * k);
-            let ch_t = 12.0 * k;
+            let ch_t = 14.5 * k;
             if avail_w <= 52.0 * k { return up_empty(); }
             let max_c = clamp(int(floor(min(avail_w, 130.0 * k) / ttf_advance(ch_t))), 4, 20);
             return up_text_packed(
@@ -190,28 +192,28 @@ kernel studio.emit_chrome@1 {
             );
         }
         if id >= 4 && id <= 6 {
-            let ch_tel = 10.5 * k;
+            let ch_tel = 13.0 * k;
             let ty_tel = mid_y - ch_tel * 0.5;
-            let tel_x = hdr.lo.x + 114.0 * k;
-            if tel_x + 98.0 * k >= left_limit { return up_empty(); }
+            let tel_x = hdr.lo.x + 122.0 * k;
+            if tel_x + 112.0 * k >= left_limit { return up_empty(); }
             let fps_w = float(number_width(st.fps, 0)) * ttf_advance(ch_tel);
             if id == 4 {
                 return up_text_packed(vec2(tel_x, ty_tel), ch_tel, number_width(st.fps, 0), up_pack_float(st.fps, 0), ivec4(0, 0, 0, 0), hdr4, th.ink);
             }
             if id == 5 {
-                let ms_x = tel_x + fps_w + 24.0 * k;
+                let ms_x = tel_x + fps_w + 28.0 * k;
                 return up_text_packed(vec2(ms_x, ty_tel), ch_tel, number_width(st.frame_ms, 1), up_pack_float(st.frame_ms, 1), ivec4(0, 0, 0, 0), hdr4, th.accent2);
             }
             // Slot 6: "FPS" at tel_x + fps_w + 3k (and ms label in slot 61!)
             return up_text_slot(vec2(tel_x + fps_w + 3.0 * k, ty_tel), ch_tel, 8, 3, hdr4, th.dim);
         }
         if id == 61 {
-            let ch_tel = 10.5 * k;
+            let ch_tel = 13.0 * k;
             let ty_tel = mid_y - ch_tel * 0.5;
-            let tel_x = hdr.lo.x + 114.0 * k;
-            if tel_x + 98.0 * k >= left_limit { return up_empty(); }
+            let tel_x = hdr.lo.x + 122.0 * k;
+            if tel_x + 112.0 * k >= left_limit { return up_empty(); }
             let fps_w = float(number_width(st.fps, 0)) * ttf_advance(ch_tel);
-            let ms_x = tel_x + fps_w + 24.0 * k;
+            let ms_x = tel_x + fps_w + 28.0 * k;
             let ms_w = float(number_width(st.frame_ms, 1)) * ttf_advance(ch_tel);
             return up_text_slot(vec2(ms_x + ms_w + 2.5 * k, ty_tel), ch_tel, 9, 2, hdr4, th.dim);
         }
@@ -253,43 +255,53 @@ kernel studio.emit_chrome@1 {
             if id == 24 || id == 25 {
                 let ti = id - 24;
                 let r = pane_tab_rect(pa, s, ti);
-                let act = u.pane_a_tab == ti;
-                let hov = u.hover_kind == (30 + ti);
-                let bg = if act { vec4(th.accent.rgb, mix(0.12, 0.18, op)) } else if hov { vec4(th.btn_hover_rgb, mix(0.45, 0.68, op)) } else { vec4(th.btn_rgb, mix(0.22, 0.40, op)) };
-                let ink = if act { th.accent } else if hov { th.ink } else { th.dim };
-                return up_tab(r, pa4, k, ti, act, ink, bg, th.accent);
+                let act = if ti == 0 { u.pane_a_tab == 0 } else { u.pane_a_tab == 1 || u.pane_a_tab == 2 };
+                let hov = (ti == 0 && u.hover_kind == 30) || (ti == 1 && u.hover_wid == 22);
+                let acc = if ti == 0 { th.accent } else { th.accent2 };
+                let bg = if act { vec4(acc.rgb, mix(0.13, 0.20, op)) } else if hov { vec4(th.btn_hover_rgb, mix(0.45, 0.68, op)) } else { vec4(th.btn_rgb, mix(0.22, 0.40, op)) };
+                let ink = if act { acc } else if hov { th.ink } else { th.dim };
+                return up_tab(r, pa4, k, if ti == 0 { 0 } else { 5 }, act, ink, bg, acc);
             }
             if id == 26 || id == 27 {
                 let ti = id - 26;
                 let r = pane_tab_rect(pa, s, ti);
-                let act = u.pane_a_tab == ti;
-                let hov = u.hover_kind == (30 + ti);
-                let ink = if act { th.accent } else if hov { th.ink } else { th.dim };
-                let ch = 10.5 * k;
-                return up_text_slot(vec2(r.lo.x + 19.0 * k, rect_middle(r).y - ch * 0.5), ch, if ti == 0 { 18 } else { 17 }, if ti == 0 { 6 } else { 5 }, pa4, ink);
+                let act = if ti == 0 { u.pane_a_tab == 0 } else { u.pane_a_tab == 1 || u.pane_a_tab == 2 };
+                let hov = (ti == 0 && u.hover_kind == 30) || (ti == 1 && u.hover_wid == 22);
+                let acc = if ti == 0 { th.accent } else { th.accent2 };
+                let ink = if act { acc } else if hov { th.ink } else { th.dim };
+                let ch = 12.2 * k;
+                let x_off = if ti == 0 { 18.0 * k } else { 19.0 * k };
+                return up_text_slot(vec2(r.lo.x + x_off, rect_middle(r).y - ch * 0.5), ch, if ti == 0 { 18 } else { 55 }, if ti == 0 { 6 } else { 5 }, pa4, ink);
             }
             let n_strip = neb_icon_strip_rect(pa, s);
             let w_nsb = at(widgets, 46);
             let n_max_s = w_nsb.val1;
             let ns = clamp(u.neb_icon_scroll, 0.0, n_max_s);
-            if id >= 28 && id <= 37 {
+            let neb4 = ui_r2v(ws.pane_a_content);
+            if id == 28 {
+                let w_pill = at(widgets, 52);
+                if !w_pill.valid || !w_pill.visible { return up_empty(); }
+                let pr = ui_v2r(w_pill.rect);
+                let ca = mix(0.76, 0.94, op);
+                let bd = if u.neb_icons_open { vec4(th.accent.rgb, 0.42) } else { vec4(th.border_rgb, 0.34) };
+                return up_rect_shadow(pr, neb4, 6.0 * k, vec4(th.hdr_rgb * 1.05, ca), 1.0, bd, vec2(0.0, 2.5 * k), 10.0 * k, 0.42);
+            }
+            if id == 29 {
+                return widget_icon_to_prim(at(widgets, 23), u.hover_wid == 23, false, th, op, k, false, false, 0.0, 0.0);
+            }
+            if id >= 30 && id <= 39 {
                 if u.pane_a_tab != 0 || !u.neb_icons_open { return up_empty(); }
-                let wi = 24 + (id - 28);
-                let fade_l = n_max_s > 1.0 && ns < n_max_s - 0.5;
-                let fade_r = n_max_s > 1.0 && ns > 0.5;
+                let wi = 24 + (id - 30);
+                let fade_l = n_max_s > 1.0 && ns > 0.5;
+                let fade_r = n_max_s > 1.0 && ns < n_max_s - 0.5;
                 return widget_icon_to_prim(at(widgets, wi), u.hover_wid == wi, false, th, op, k, fade_l, fade_r, n_strip.lo.x, n_strip.hi.x);
             }
-            if id == 38 {
-                let vis = w_nsb.visible && (contains(n_strip, ptr) || (u.drag_mode == 12 && u.drag_index == 5));
-                if !vis { return up_empty(); }
-                return up_scrollbar(ui_v2r(w_nsb.rect), w_nsb.val0, w_nsb.val1, w_nsb.val2, true, u.hover_wid == 46, u.drag_mode == 12 && u.drag_index == 5, s, pa4);
-            }
-            return widget_icon_to_prim(at(widgets, 23), u.hover_wid == 23, false, th, op, k, false, false, 0.0, 0.0);
+            return up_empty();
         }
 
-        // ---- 40..50: Pane B Tabbar & Contextual Status Hint
+        // ---- 40..49: Pane B Tabbar (`INSPECT` | `PROTO` + right-aligned `[SCENE]`/`[NODE]` scope pills)
         let pb = ws.pane_b;
-        if id >= 40 && id <= 50 {
+        if id >= 40 && id <= 49 {
             if u.split_collapsed == 2 { return up_empty(); }
             let bar = pane_tabbar_rect(pb, s);
             let pb4 = ui_r2v(pb);
@@ -304,49 +316,51 @@ kernel studio.emit_chrome@1 {
                 return if u.split_viewport { up_rect(lr, pb4, 0.0, col, 0.0, clear()) }
                     else { up_rect_feathered(lr, pb4, col, dr, u.dock_edge, k) };
             }
-            if id >= 42 && id <= 44 {
+            if id == 42 || id == 43 {
                 let ti = id - 42;
                 let r = pane_tab_rect(pb, s, ti);
-                let act = u.pane_b_tab == ti;
-                let hov = (ti == 0 && u.hover_kind == 50) || (ti == 1 && u.hover_kind == 51) || (ti == 2 && u.hover_kind == 62);
+                let act = if ti == 0 { u.pane_b_tab == 0 || u.pane_b_tab == 1 } else { u.pane_b_tab == 2 };
+                let hov = (ti == 0 && u.hover_wid == 34) || (ti == 1 && u.hover_kind == 62);
                 let bg = if act { vec4(th.accent.rgb, mix(0.12, 0.18, op)) } else if hov { vec4(th.btn_hover_rgb, mix(0.45, 0.68, op)) } else { vec4(th.btn_rgb, mix(0.22, 0.40, op)) };
                 let ink = if act { th.accent } else if hov { th.ink } else { th.dim };
-                return up_tab(r, pb4, k, 2 + ti, act, ink, bg, th.accent);
+                return up_tab(r, pb4, k, 3 + ti, act, ink, bg, th.accent);
             }
-            if id >= 45 && id <= 47 {
+            if id == 45 || id == 46 {
                 let ti = id - 45;
                 let r = pane_tab_rect(pb, s, ti);
-                let act = u.pane_b_tab == ti;
-                let hov = (ti == 0 && u.hover_kind == 50) || (ti == 1 && u.hover_kind == 51) || (ti == 2 && u.hover_kind == 62);
+                let act = if ti == 0 { u.pane_b_tab == 0 || u.pane_b_tab == 1 } else { u.pane_b_tab == 2 };
+                let hov = (ti == 0 && u.hover_wid == 34) || (ti == 1 && u.hover_kind == 62);
                 let ink = if act { th.accent } else if hov { th.ink } else { th.dim };
-                let ch = 10.5 * k;
-                let slot = match ti { 0 => 1, 1 => 26, _ => 54 };
-                let slen = match ti { 0 => 6, 1 => 7, _ => 5 };
-                return up_text_slot(vec2(r.lo.x + 19.0 * k, rect_middle(r).y - ch * 0.5), ch, slot, slen, pb4, ink);
+                let ch = 12.2 * k;
+                let slot = if ti == 0 { 26 } else { 54 };
+                let slen = if ti == 0 { 7 } else { 5 };
+                return up_text_slot(vec2(r.lo.x + 17.5 * k, rect_middle(r).y - ch * 0.5), ch, slot, slen, pb4, ink);
             }
-            let tab2_hi = pane_tab_rect(pb, s, 2).hi.x;
-            if bar.hi.x - tab2_hi < 88.0 * k { return up_empty(); }
-            let ch = 10.0 * k;
-            let bmid = rect_middle(bar).y;
-            let ty = bmid - ch * 0.5;
-            if u.hover_port >= 0 && u.hover_port < size(ports) {
-                let p = at(ports, u.hover_port);
-                let px = max(tab2_hi + 12.0 * k, bar.hi.x - 102.0 * k);
-                if id == 48 { return up_disc(vec2(px - 6.0 * k, bmid), 2.3 * k, pb4, if p.is_output { th.accent } else { th.accent2 }); }
-                if id == 49 { return up_text_packed(vec2(px, ty), ch, 14, up_pack_arr16(p.name), ivec4(0, 0, 0, 0), pb4, th.ink); }
-                return up_empty();
+            // Right-aligned `[SCENE]` (`44`/`47`) & `[NODE]` (`48`/`49`) scope pills inside INSPECT
+            if u.pane_b_tab == 2 { return up_empty(); }
+            let is_node_pill = id == 48 || id == 49;
+            let w_p = at(widgets, if is_node_pill { 51 } else { 35 });
+            if !w_p.valid || !w_p.visible { return up_empty(); }
+            let pr = ui_v2r(w_p.rect);
+            let act = w_p.active;
+            let en = w_p.enabled;
+            let hov = en && u.hover_wid == (if is_node_pill { 51 } else { 35 });
+            let acc = if is_node_pill { th.accent2 } else { th.accent };
+            if id == 44 || id == 48 {
+                let bg = if act { vec4(acc.rgb, 0.22) } else if hov { vec4(acc.rgb, 0.14) } else { vec4(th.btn_rgb, if en { 0.42 } else { 0.18 }) };
+                let bd = if act || hov { acc } else { vec4(th.border_rgb, if en { 0.24 } else { 0.10 }) };
+                return up_rect(pr, pb4, 2.5 * k, bg, 1.0, bd);
             }
-            let hw = if u.hover_wid >= 0 && u.hover_wid < size(widgets) { at(widgets, u.hover_wid) } else { ui_empty_widget() };
-            let has_ecs = hw.valid && hw.hint_slot >= 0 && hw.hint_len > 0;
-            let h_slot = if has_ecs { hw.hint_slot } else if u.drag_mode == 5 { 36 } else if u.hover_kind == 56 { 42 } else if u.drag_mode == 8 { 41 } else { theme_label_slot(u.theme_id) };
-            let h_len = if has_ecs { hw.hint_len } else if u.drag_mode == 5 { 5 } else if u.hover_kind == 56 { 6 } else if u.drag_mode == 8 { 4 } else { theme_label_len(u.theme_id) };
-            let pct = int(round(u.glass_opacity * 100.0));
-            let pw = float(digit_count(pct)) * ttf_advance(ch);
-            let px = bar.hi.x - 10.0 * k - pw;
-            let hx = px - 7.0 * k - float(h_len) * ttf_advance(ch);
-            if id == 48 { return up_disc(vec2(hx - 6.0 * k, bmid), 2.3 * k, pb4, th.accent); }
-            if id == 49 { return up_text_slot(vec2(hx, ty), ch, h_slot, h_len, pb4, vec4(th.ink.rgb, 0.78)); }
-            return up_text_packed(vec2(px, ty), ch, digit_count(pct), up_pack_int(pct), ivec4(0, 0, 0, 0), pb4, th.accent2);
+            let ch_p = 10.4 * k;
+            let slen = if is_node_pill { 4 } else { 5 };
+            let ink = if !en { vec4(th.dim.rgb, 0.36) } else if act { acc } else if hov { th.ink } else { th.dim };
+            let org = vec2(rect_middle(pr).x - float(slen) * ttf_advance(ch_p) * 0.5, rect_middle(pr).y - ch_p * 0.5);
+            return up_text_slot(org, ch_p, if is_node_pill { 59 } else { 58 }, slen, pb4, ink);
+        }
+
+        // ---- 50: Header always-visible Global Search (`[⌕]` / `Ctrl+K`) button
+        if id == 50 {
+            return widget_icon_to_prim(at(widgets, 53), u.hover_wid == 53, false, th, op, k, false, false, 0.0, 0.0);
         }
 
         // ---- 51..55: Inner & Outer Feathered Sashes + Collapse Chevrons
@@ -383,30 +397,133 @@ kernel studio.emit_chrome@1 {
             return up_chevron(rect_middle(ws.outer_collapse), 4.4 * k, 1.4 * k, dir_out, win4, col);
         }
 
-        // ---- 58..59: Error Status Toast
-        if id == 58 || id == 59 {
-            if !status_has_error(st) { return up_empty(); }
-            let toast = Rect { lo: vec2(dr.lo.x + 10.0 * k, dr.hi.y - 28.0 * k), hi: vec2(dr.hi.x - 10.0 * k, dr.hi.y - 6.0 * k) };
-            let t4 = ui_r2v(toast);
-            if id == 58 {
-                return up_rect(toast, t4, 5.0 * k, vec4(0.18, 0.04, 0.07, 0.92), 1.0, vec4(1.0, 0.34, 0.42, 0.85));
+        // ---- 56: Hover-only horizontal scrollbar for Floating Top-Left Nebula HUD Toolbar (drawn on top!)
+        if id == 56 {
+            if u.split_collapsed == 1 || u.pane_a_tab != 0 { return up_empty(); }
+            let n_strip = neb_icon_strip_rect(pa, s);
+            let w_nsb = at(widgets, 46);
+            let vis = w_nsb.visible && (contains(n_strip, ptr) || (u.drag_mode == 12 && u.drag_index == 5));
+            if !vis { return up_empty(); }
+            return up_scrollbar(ui_v2r(w_nsb.rect), w_nsb.val0, w_nsb.val1, w_nsb.val2, true, u.hover_wid == 46, u.drag_mode == 12 && u.drag_index == 5, s, ui_r2v(ws.pane_a_content));
+        }
+
+        // ---- 57..59 & 62..63: Bottom Optical Status & Contextual Hint Bar (Footer Strip)
+        if id == 57 || id == 58 || id == 59 || id == 62 || id == 63 {
+            let ftr = drawer_footer_rect(dr, s);
+            let f4 = ui_r2v(ftr);
+            let fmid = rect_middle(ftr).y;
+            let has_err = status_has_error(st);
+            let ch = 11.0 * k;
+            let adv = ttf_advance(ch);
+            let ty = fmid - ch * 0.5;
+            let pct = int(round(u.glass_opacity * 100.0));
+            let th_len = theme_label_len(u.theme_id);
+            let pw = float(digit_count(pct)) * adv;
+            let px = ftr.hi.x - 10.0 * k - pw;
+            let tx = px - 6.0 * k - float(th_len) * adv;
+            let hint_hi_x = if has_err { ftr.hi.x - 8.0 * k } else { max(ftr.lo.x + 24.0 * k, tx - 10.0 * k) };
+
+            if id == 57 {
+                let bg = if has_err { vec4(0.22, 0.04, 0.08, 0.92) } else { vec4(th.hdr_rgb, mix(0.32, 0.62, op)) };
+                let bd = if has_err { vec4(1.0, 0.34, 0.42, 0.75) } else { vec4(th.border_rgb, 0.20) };
+                return up_rect(ftr, f4, 0.0, bg, 0.85, bd);
             }
-            let ch = 10.5 * k;
-            let max_c = clamp(int(floor((rect_size(toast).x - 16.0 * k) / ttf_advance(ch))), 4, 32);
-            let org = vec2(toast.lo.x + 8.0 * k, rect_middle(toast).y - ch * 0.5);
-            let t0 = ivec4(
-                up_pack4(st.status[0], st.status[1], st.status[2], st.status[3]),
-                up_pack4(st.status[4], st.status[5], st.status[6], st.status[7]),
-                up_pack4(st.status[8], st.status[9], st.status[10], st.status[11]),
-                up_pack4(st.status[12], st.status[13], st.status[14], st.status[15])
+            if id == 58 {
+                let dcol = if has_err { vec4(1.0, 0.32, 0.40, 1.0) }
+                    else if u.search_open || u.hover_port >= 0 || u.drag_mode == 8 || u.hover_kind == 69 || u.hover_kind == 70 { th.accent2 }
+                    else if st.paused || st.dirty { th.state_accent }
+                    else { th.accent };
+                return up_disc(vec2(ftr.lo.x + 11.0 * k, fmid), 2.5 * k, f4, dcol);
+            }
+            if id == 62 {
+                if has_err || tx <= ftr.lo.x + 80.0 * k { return up_empty(); }
+                return up_text_slot(vec2(tx, ty), ch, theme_label_slot(u.theme_id), th_len, f4, vec4(th.dim.rgb, 0.88));
+            }
+            if id == 63 {
+                if has_err || tx <= ftr.lo.x + 80.0 * k { return up_empty(); }
+                return up_text_packed(vec2(px, ty), ch, digit_count(pct), up_pack_int(pct), ivec4(0, 0, 0, 0), f4, th.accent2);
+            }
+            // id == 59: Dynamic Contextual Hint / Error / Port / Shortcut Readout
+            let hclip = vec4(ftr.lo.x + 18.0 * k, ftr.lo.y, hint_hi_x, ftr.hi.y);
+            let hx = ftr.lo.x + 19.0 * k;
+            let max_c = clamp(int(floor(max(1.0, hint_hi_x - hx) / adv)), 4, 32);
+            if has_err {
+                let t0 = ivec4(
+                    up_pack4(st.status[0], st.status[1], st.status[2], st.status[3]),
+                    up_pack4(st.status[4], st.status[5], st.status[6], st.status[7]),
+                    up_pack4(st.status[8], st.status[9], st.status[10], st.status[11]),
+                    up_pack4(st.status[12], st.status[13], st.status[14], st.status[15])
+                );
+                let t1 = ivec4(
+                    up_pack4(st.status[16], st.status[17], st.status[18], st.status[19]),
+                    up_pack4(st.status[20], st.status[21], st.status[22], st.status[23]),
+                    up_pack4(st.status[24], st.status[25], st.status[26], st.status[27]),
+                    up_pack4(st.status[28], st.status[29], st.status[30], st.status[31])
+                );
+                return up_text_packed(vec2(hx, ty), ch, max_c, t0, t1, hclip, vec4(1.0, 0.86, 0.88, 1.0));
+            }
+            if u.hover_port >= 0 && u.hover_port < size(ports) {
+                let p = at(ports, u.hover_port);
+                return up_text_packed(vec2(hx, ty), ch, min(16, max_c), up_pack_arr16(p.name), ivec4(0, 0, 0, 0), hclip, th.accent2);
+            }
+            if u.drag_mode == 8 {
+                return up_text_packed(vec2(hx, ty), ch, min(17, max_c), ivec4(up_pack4(68, 82, 79, 80), up_pack4(32, 80, 79, 82), up_pack4(84, 32, 84, 79), up_pack4(32, 87, 73, 82)), ivec4(up_pack4(69, 0, 0, 0), 0, 0, 0), hclip, th.accent2);
+            }
+            if u.drag_mode == 11 {
+                return up_text_packed(vec2(hx, ty), ch, min(19, max_c), ivec4(up_pack4(82, 69, 76, 69), up_pack4(65, 83, 69, 32), up_pack4(84, 79, 32, 67), up_pack4(85, 84, 32, 87)), ivec4(up_pack4(73, 82, 69, 0), 0, 0, 0), hclip, vec4(1.0, 0.42, 0.48, 1.0));
+            }
+            if u.hover_kind == 69 || u.hover_kind == 70 {
+                return up_text_packed(vec2(hx, ty), ch, min(13, max_c), ivec4(up_pack4(82, 69, 83, 69), up_pack4(84, 32, 68, 69), up_pack4(70, 65, 85, 76), up_pack4(84, 0, 0, 0)), ivec4(0, 0, 0, 0), hclip, th.accent2);
+            }
+            if u.hover_kind == 52 || u.hover_kind == 58 {
+                return up_text_packed(vec2(hx, ty), ch, min(27, max_c), ivec4(up_pack4(68, 82, 65, 71), up_pack4(32, 47, 32, 83), up_pack4(72, 73, 70, 84), up_pack4(32, 70, 73, 78)), ivec4(up_pack4(69, 32, 47, 32), up_pack4(82, 77, 66, 32), up_pack4(82, 83, 84, 0), 0), hclip, vec4(th.ink.rgb, 0.82));
+            }
+            if u.hover_kind == 67 {
+                let len = if u.hover_index == 0 { 18 } else if u.hover_index == 1 { 16 } else if u.hover_index == 2 { 19 } else { 18 };
+                let t0 = if u.hover_index == 0 { ivec4(up_pack4(70, 73, 76, 84), up_pack4(69, 82, 58, 32), up_pack4(65, 76, 76, 32), up_pack4(69, 86, 69, 78)) }
+                    else if u.hover_index == 1 { ivec4(up_pack4(65, 73, 32, 65), up_pack4(71, 69, 78, 84), up_pack4(32, 47, 32, 77), up_pack4(67, 80, 32, 66)) }
+                    else if u.hover_index == 2 { ivec4(up_pack4(72, 85, 77, 65), up_pack4(78, 32, 47, 32), up_pack4(83, 84, 85, 68), up_pack4(73, 79, 32, 85)) }
+                    else { ivec4(up_pack4(68, 73, 83, 75), up_pack4(32, 72, 79, 84), up_pack4(45, 82, 69, 76), up_pack4(79, 65, 68, 32)) };
+                let t1 = if u.hover_index == 0 { ivec4(up_pack4(84, 83, 0, 0), 0, 0, 0) }
+                    else if u.hover_index == 1 { ivec4(0, 0, 0, 0) }
+                    else if u.hover_index == 2 { ivec4(up_pack4(73, 0, 0, 0), 0, 0, 0) }
+                    else { ivec4(up_pack4(70, 83, 0, 0), 0, 0, 0) };
+                return up_text_packed(vec2(hx, ty), ch, min(len, max_c), t0, t1, hclip, th.accent2);
+            }
+            if u.hover_kind == 72 {
+                let len = if u.hover_index == 0 { 17 } else if u.hover_index == 1 { 18 } else { 17 };
+                let t0 = if u.hover_index == 0 { ivec4(up_pack4(80, 65, 85, 83), up_pack4(69, 32, 47, 32), up_pack4(80, 76, 65, 89), up_pack4(32, 40, 70, 56)) }
+                    else if u.hover_index == 1 { ivec4(up_pack4(83, 84, 69, 80), up_pack4(32, 43, 49, 32), up_pack4(84, 73, 67, 75), up_pack4(32, 40, 70, 57)) }
+                    else { ivec4(up_pack4(80, 73, 88, 69), up_pack4(76, 32, 80, 82), up_pack4(79, 66, 69, 32), up_pack4(76, 79, 85, 80)) };
+                let t1 = if u.hover_index <= 1 { ivec4(up_pack4(41, 0, 0, 0), 0, 0, 0) } else { ivec4(up_pack4(69, 0, 0, 0), 0, 0, 0) };
+                return up_text_packed(vec2(hx, ty), ch, min(len, max_c), t0, t1, hclip, th.accent2);
+            }
+            if u.hover_kind == 78 || u.drag_mode == 14 {
+                return up_text_packed(vec2(hx, ty), ch, min(22, max_c), ivec4(up_pack4(68, 82, 65, 71), up_pack4(32, 83, 80, 76), up_pack4(73, 84, 32, 47), up_pack4(32, 68, 66, 76)), ivec4(up_pack4(32, 82, 69, 83), up_pack4(69, 84, 0, 0), 0, 0), hclip, th.accent2);
+            }
+            if u.hover_kind == 77 {
+                return up_text_packed(vec2(hx, ty), ch, min(20, max_c), ivec4(up_pack4(84, 65, 66, 32), up_pack4(79, 82, 32, 67), up_pack4(76, 73, 67, 75), up_pack4(32, 67, 79, 77)), ivec4(up_pack4(80, 76, 69, 84), 0, 0, 0), hclip, th.accent2);
+            }
+            if u.hover_kind == 43 || u.hover_kind == 45 || u.hover_kind == 73 {
+                return up_text_packed(vec2(hx, ty), ch, min(24, max_c), ivec4(up_pack4(67, 76, 73, 67), up_pack4(75, 32, 73, 78), up_pack4(83, 80, 69, 67), up_pack4(84, 32, 47, 32)), ivec4(up_pack4(68, 66, 76, 32), up_pack4(74, 85, 77, 80), 0, 0), hclip, vec4(th.ink.rgb, 0.82));
+            }
+            let hw = if u.hover_wid >= 0 && u.hover_wid < size(widgets) { at(widgets, u.hover_wid) } else { ui_empty_widget() };
+            if hw.valid && hw.hint_slot >= 0 && hw.hint_len > 0 {
+                return up_text_slot(vec2(hx, ty), ch, hw.hint_slot, min(hw.hint_len, max_c), hclip, vec4(th.ink.rgb, 0.86));
+            }
+            if u.drag_mode == 5 {
+                return up_text_slot(vec2(hx, ty), ch, 36, min(5, max_c), hclip, th.accent2);
+            }
+            if u.hover_kind == 56 {
+                return up_text_slot(vec2(hx, ty), ch, 42, min(6, max_c), hclip, th.accent2);
+            }
+            // Idle instrument hint: `CTRL+K SEARCH / RMB PIE / F12`
+            return up_text_packed(
+                vec2(hx, ty), ch, min(29, max_c),
+                ivec4(up_pack4(67, 84, 82, 76), up_pack4(43, 75, 32, 83), up_pack4(69, 65, 82, 67), up_pack4(72, 32, 47, 32)),
+                ivec4(up_pack4(82, 77, 66, 32), up_pack4(80, 73, 69, 32), up_pack4(47, 32, 70, 49), up_pack4(50, 0, 0, 0)),
+                hclip, vec4(th.dim.rgb, 0.88)
             );
-            let t1 = ivec4(
-                up_pack4(st.status[16], st.status[17], st.status[18], st.status[19]),
-                up_pack4(st.status[20], st.status[21], st.status[22], st.status[23]),
-                up_pack4(st.status[24], st.status[25], st.status[26], st.status[27]),
-                up_pack4(st.status[28], st.status[29], st.status[30], st.status[31])
-            );
-            return up_text_packed(org, ch, max_c, t0, t1, t4, vec4(1.0, 0.86, 0.88, 1.0));
         }
 
         return up_empty();

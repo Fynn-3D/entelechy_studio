@@ -167,7 +167,9 @@ fn theme_label_len(theme_id: Int) -> Int {
 /// Adapts Studio's calibrated 4-theme `ThemePalette` into `proto.entpkg`'s `ProtoPanelTheme`.
 fn theme_for_proto(th: ThemePalette, opacity: Float) -> ProtoPanelTheme {
     return ProtoPanelTheme {
+        hdr_rgb: th.hdr_rgb,
         card_rgb: th.card_rgb,
+        card_hover_rgb: th.card_hover_rgb,
         btn_rgb: th.btn_rgb,
         btn_hover_rgb: th.btn_hover_rgb,
         track_rgb: th.track_rgb,

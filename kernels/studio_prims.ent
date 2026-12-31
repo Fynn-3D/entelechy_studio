@@ -11,6 +11,7 @@ fn st_tag_text_wrap() -> Int { return 3; }
 fn st_tag_deck() -> Int { return 4; }
 fn st_tag_pie_ring() -> Int { return 5; }
 fn st_tag_probe_loupe() -> Int { return 6; }
+fn st_tag_debug_scope() -> Int { return 7; }
 
 fn st_theme_orb(r: Rect, clip: Vec4, k: Float, hovered: Bool, accent: Vec4, accent2: Vec4, bg: Vec4, bd: Vec4, fade_l: Bool, fade_r: Bool, strip_lo_x: Float, strip_hi_x: Float) -> UiPrim {
     return up_custom(
@@ -110,6 +111,20 @@ fn st_probe_loupe(box_r: Rect, vp: Rect, ptr: Vec2, s: Float, clip: Vec4) -> UiP
         vec4(vp.lo.x, vp.lo.y, vp.hi.x, vp.hi.y),
         z, z, z, z,
         vec4(ptr.x, ptr.y, s, 0.0),
+        ivec4(0, 0, 0, 0),
+        0,
+        0
+    );
+}
+
+fn st_debug_scope(box_r: Rect, clip: Vec4, y_max: Float, cur_ms: Float, k: Float, has_gpu: Bool) -> UiPrim {
+    let z = vec4(0.0, 0.0, 0.0, 0.0);
+    return up_custom(
+        vec4(box_r.lo.x, box_r.lo.y, box_r.hi.x, box_r.hi.y),
+        clip,
+        st_tag_debug_scope(),
+        z, z, z, z, z,
+        vec4(y_max, cur_ms, k, if has_gpu { 1.0 } else { 0.0 }),
         ivec4(0, 0, 0, 0),
         0,
         0

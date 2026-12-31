@@ -28,6 +28,7 @@ struct ChassisState {
     prev_enter: Bool;
     prev_bs: Bool;
     prev_esc: Bool;
+    prev_tab: Bool;
     drag_mode: Int;          // 0=none, 1=outer sash, 2=header drag-to-dock, 3=opacity scrubber, 4=hdr hscroll
     drag_moved: Bool;
     drag_anchor: Vec2;
@@ -191,7 +192,7 @@ kernel chassis.state_init@1 {
             dock_edge: 0, drawer_extent: 0.0, drawer_collapsed: false, split_viewport: false,
             hdr_icons_open: true, hdr_icon_scroll: 0.0, theme_id: 0, glass_opacity: 0.62,
             prev_down: false, prev_z: false, prev_y: false, prev_s: false,
-            prev_enter: false, prev_bs: false, prev_esc: false,
+            prev_enter: false, prev_bs: false, prev_esc: false, prev_tab: false,
             drag_mode: 0, drag_moved: false, drag_anchor: vec2(0.0, 0.0), drag_orig: 0.0,
             drag_preview_edge: -1, hover_kind: 0, hover_wid: -1,
             cmd_seq: 0, cmd_kind: 0, proto: proto_panel_init(),
@@ -222,13 +223,14 @@ kernel chassis.state_step@1 {
 
         let ctrl = key(17) || key(91);
         let k_z = key(90); let k_y = key(89); let k_s = key(83);
-        let k_enter = key(13); let k_bs = key(8); let k_esc = key(27);
+        let k_enter = key(13); let k_bs = key(8); let k_esc = key(27); let k_tab = key(9);
         let press_z = ctrl && k_z && !prev.prev_z;
         let press_y = ctrl && k_y && !prev.prev_y;
         let press_s = ctrl && k_s && !prev.prev_s;
         let press_enter = k_enter && !prev.prev_enter;
         let press_bs = k_bs && !prev.prev_bs;
         let press_esc = k_esc && !prev.prev_esc;
+        let press_tab = k_tab && !prev.prev_tab;
         let t0 = typed(0); let t1 = typed(1); let t2 = typed(2);
 
         let ws = chassis_workspace(win, s, prev);
@@ -314,8 +316,8 @@ kernel chassis.state_step@1 {
         let plugin_blocked = prev.drag_mode != 0 || next_drag != 0 || h_wid >= 0;
         let next_proto = proto_panel_step(
             prev.proto, plugin_area, ws.body, !next_collapsed, plugin_blocked,
-            proto_log, reply, q, down, clicked, wy,
-            press_enter, press_bs, press_esc, t0, t1, t2, s
+            proto_log, reply, [0; 20], [0; 24], q, down, clicked, wy,
+            press_enter, press_bs, press_esc, press_tab, t0, t1, t2, s
         );
 
         let fired = hdr_cmd != 0 || next_proto.cmd_kind != 0;
@@ -326,7 +328,7 @@ kernel chassis.state_step@1 {
             split_viewport: next_split, hdr_icons_open: next_icons_open, hdr_icon_scroll: next_hscroll,
             theme_id: next_theme, glass_opacity: next_opacity,
             prev_down: down, prev_z: k_z, prev_y: k_y, prev_s: k_s,
-            prev_enter: k_enter, prev_bs: k_bs, prev_esc: k_esc,
+            prev_enter: k_enter, prev_bs: k_bs, prev_esc: k_esc, prev_tab: k_tab,
             drag_mode: next_drag, drag_moved: next_moved, drag_anchor: next_anchor, drag_orig: next_orig,
             drag_preview_edge: next_preview_edge, hover_kind: hk, hover_wid: h_wid,
             cmd_seq: next_seq, cmd_kind: hdr_cmd, proto: next_proto,
@@ -359,7 +361,7 @@ kernel chassis.cmd@1 {
             let code = match c.cmd_kind { 1 => 1, 2 => 2, 3 => 5, 4 => 6, 5 => 8, _ => 9 };
             return proto_cmd_simple(c.cmd_seq, code);
         }
-        return proto_panel_cmd(c.proto, c.cmd_seq, false, false, [0; 20], [0; 24]);
+        return proto_panel_cmd(c.proto, c.cmd_seq);
     }
 }
 

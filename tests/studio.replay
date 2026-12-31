@@ -29,42 +29,42 @@ expect ui_state.result[0].hdr_icons_open = true
 pointer 1265 13 up
 frame 0.028
 
-# Cycle all 4 themes via Theme Swatch Orb (x=1116, y=13)
-pointer 1116 13 down
+# Cycle all 4 themes via Theme Swatch Orb (x=1095, y=13)
+pointer 1095 13 down
 frame 0.032
 expect ui_state.result[0].theme_id = 1
-pointer 1116 13 up
+pointer 1095 13 up
 frame 0.048
-pointer 1116 13 down
+pointer 1095 13 down
 frame 0.064
 expect ui_state.result[0].theme_id = 2
-pointer 1116 13 up
+pointer 1095 13 up
 frame 0.080
-pointer 1116 13 down
+pointer 1095 13 down
 frame 0.096
 expect ui_state.result[0].theme_id = 3
-pointer 1116 13 up
+pointer 1095 13 up
 frame 0.112
-pointer 1116 13 down
+pointer 1095 13 down
 frame 0.128
 expect ui_state.result[0].theme_id = 0
-pointer 1116 13 up
+pointer 1095 13 up
 frame 0.144
 
-# Opacity droplet preset & continuous scrub (x=1133 droplet -> 0.76, scrub bar x=1145..1163)
-pointer 1133 13 down
+# Opacity droplet preset & continuous scrub (x=1112 droplet -> 0.76, scrub bar x=1124..1142)
+pointer 1112 13 down
 frame 0.160
 expect ui_state.result[0].glass_opacity = 0.76
-pointer 1133 13 up
+pointer 1112 13 up
 frame 0.176
-pointer 1145 13 down
+pointer 1124 13 down
 frame 0.192
 expect ui_state.result[0].drag_mode = 5
 expect ui_state.result[0].glass_opacity < 0.45
-pointer 1163 13 down
+pointer 1142 13 down
 frame 0.208
 expect ui_state.result[0].glass_opacity > 0.65
-pointer 1163 13 up
+pointer 1142 13 up
 frame 0.224
 
 # Drag outer breathing sash (x=852) to 100% fullscreen -> collapse -> reopen
@@ -88,88 +88,89 @@ pointer 1274 360 up
 frame 0.336
 
 # 4-edge docking (Right -> Bottom -> Left -> Top -> Bottom)
-pointer 1227 13 down
+pointer 1205 13 down
 frame 0.352
 expect ui_state.result[0].dock_edge = 2
-pointer 1227 13 up
+pointer 1205 13 up
 frame 0.368
-pointer 1188 431 down
+pointer 1167 431 down
 frame 0.384
 expect ui_state.result[0].dock_edge = 1
-pointer 1188 431 up
+pointer 1167 431 up
 frame 0.400
-pointer 394 13 down
+pointer 373 13 down
 frame 0.416
 expect ui_state.result[0].dock_edge = 3
-pointer 394 13 up
+pointer 373 13 up
 frame 0.432
-pointer 1227 13 down
+pointer 1205 13 down
 frame 0.448
 expect ui_state.result[0].dock_edge = 2
-pointer 1227 13 up
+pointer 1205 13 up
 frame 0.464
 
 # Bidirectional internal split collapse (A -> restore -> B -> restore)
-pointer 716 561 down
+pointer 716 552 down
 frame 0.480
 expect ui_state.result[0].split_collapsed = 1
-pointer 716 561 up
+pointer 716 552 up
 frame 0.496
-pointer 9 582 down
+pointer 9 573 down
 frame 0.512
 expect ui_state.result[0].split_collapsed = 0
-pointer 9 582 up
+pointer 9 573 up
 frame 0.528
-pointer 716 602 down
+pointer 716 593 down
 frame 0.544
 expect ui_state.result[0].split_collapsed = 2
-pointer 716 602 up
+pointer 716 593 up
 frame 0.560
-pointer 1271 582 down
+pointer 1271 573 down
 frame 0.576
 expect ui_state.result[0].split_collapsed = 0
-pointer 1271 582 up
+pointer 1271 573 up
 frame 0.592
 
-# Expand Nebula toolbar icon strip via far-right toggle button (x=699, y=455)
-pointer 699 455 down
+# Expand floating Top-Left Nebula Canvas HUD toolbar via toggle button (x=18, y=483)
+pointer 18 483 down
 frame 0.600
 expect ui_state.result[0].neb_icons_open = true
-pointer 699 455 up
+pointer 18 483 up
 frame 0.604
 
-# All 5 Nebula layouts incl. Bottom-to-Top UPFLOW (4)
-pointer 542 455 down
+# All 5 Nebula layouts incl. Bottom-to-Top UPFLOW (4) inside top-left HUD pill:
+#   tog=18, +Add=39, Snap=60, Fit=79, DAG=100, UPFLOW=119, NEBULA=139, RADIAL=158, GRID=177, Thumbs=198
+pointer 100 483 down
 frame 0.608
 expect ui_state.result[0].layout_mode = 0
-pointer 542 455 up
+pointer 100 483 up
 frame 0.624
-pointer 561 455 down
+pointer 119 483 down
 frame 0.640
 expect ui_state.result[0].layout_mode = 4
-pointer 561 455 up
+pointer 119 483 up
 frame 0.656
-pointer 600 455 down
+pointer 158 483 down
 frame 0.672
 expect ui_state.result[0].layout_mode = 2
-pointer 600 455 up
+pointer 158 483 up
 frame 0.688
-pointer 619 455 down
+pointer 177 483 down
 frame 0.704
 expect ui_state.result[0].layout_mode = 3
-pointer 619 455 up
+pointer 177 483 up
 frame 0.720
 
-# `+ Add Node` Searchable & Categorized Kernel Picker (x=680, y=455) -> type "pbr" -> pick matched kernel (`render.pbr@1`, index 3)
-pointer 680 455 down
+# `+ Add Node` Searchable & Categorized Kernel Picker (x=39, y=483) -> type "pbr" -> pick matched kernel (`render.pbr@1`, index 3)
+pointer 39 483 down
 frame 0.736
 expect ui_state.result[0].add_menu_open = true
-pointer 680 455 up
+pointer 39 483 up
 frame 0.752
 type "pbr"
 frame 0.768
 expect ui_state.result[0].add_qlen = 3
-pointer 600 542 down
+pointer 100 568 down
 frame 0.784
 expect ui_state.result[0].add_menu_open = false
 expect ui_state.result[0].cmd_kind = 11
@@ -177,24 +178,25 @@ expect ui_state.result[0].cmd_param = 3
 expect cmd.result[0].id > 0
 expect cmd.result[0].op.0 = 99
 expect cmd.result[0].text.0 = 110
-pointer 600 542 up
+pointer 100 568 up
 frame 0.800
 
-# Select node 3 (`lighting`) via NODES tab, switch Pane B to INSPECT -> test Reset (6), Live Preview (10), RGB Color Picker (15), Node Scalar (14), Scrolled Unwire (9), Delete (7), Ctrl+Z Undo (12), Ctrl+Y Redo (13)!
+# Select node 3 (`lighting`, #1 hotspot) via unified DEBUG tab (`94, 455`), auto-opens Pane B INSPECT -> test Reset (6), Live Preview (10), RGB Color Picker (15), Node Scalar (14), Scrolled Unwire (9), Delete (7), Ctrl+Z Undo (12), Ctrl+Y Redo (13)!
 pointer 94 455 down
 frame 0.816
 expect ui_state.result[0].pane_a_tab = 1
 pointer 94 455 up
 frame 0.832
-pointer 120 598 down
+pointer 120 601 down
 frame 0.848
 expect ui_state.result[0].selected_node = 3
-pointer 120 598 up
+expect ui_state.result[0].pane_b_tab = 1
+pointer 120 601 up
 frame 0.864
-pointer 812 455 down
+pointer 1256 455 down
 frame 0.880
 expect ui_state.result[0].pane_b_tab = 1
-pointer 812 455 up
+pointer 1256 455 up
 frame 0.896
 # Expand INSPECT card action icon strip via `‹:` toggle (x=1256, y=486)
 expect ui_state.result[0].insp_icons_open = false
@@ -289,14 +291,14 @@ key 89 up
 key 17 up
 frame 1.168
 
-# Switch back to NEBULA tab (35, 455) + DAG (542, 455) + settle + FIT (640, 455) -> live port-to-port wire drag (`drag_mode = 8` -> `cmd_kind = 8`!)
+# Switch back to NEBULA tab (35, 455) + DAG (100, 483) + settle + FIT (79, 483) -> live port-to-port wire drag (`drag_mode = 8` -> `cmd_kind = 8`!)
 pointer 35 455 down
 frame 1.024
 pointer 35 455 up
 frame 1.040
-pointer 542 455 down
+pointer 100 483 down
 frame 1.056
-pointer 542 455 up
+pointer 100 483 up
 frame 1.072
 frame 1.088
 frame 1.104
@@ -307,40 +309,40 @@ frame 1.168
 frame 1.184
 frame 1.200
 frame 1.216
-pointer 640 455 down
+pointer 79 483 down
 frame 1.232
-pointer 640 455 up
+pointer 79 483 up
 frame 1.248
-# Drag from lighting right output port (410, 593) to tonemap left input port (572, 593) -> emits compose wire JSON (`cmd_kind = 8`)!
-pointer 410 593 down
+# Drag from lighting right output port (410, 584) to tonemap left input port (572, 584) -> emits compose wire JSON (`cmd_kind = 8`)!
+pointer 410 584 down
 frame 1.264
 expect ui_state.result[0].drag_mode = 8
-pointer 572 593 down
+pointer 572 584 down
 frame 1.280
-pointer 572 593 up
+pointer 572 584 up
 frame 1.296
 expect ui_state.result[0].cmd_kind = 8
 expect cmd.result[0].op.0 = 99
 expect cmd.result[0].clear = false
 
-# Toggle OVER -> DOCK viewport split (1095, 431) -> whole-pixel 418.0
-pointer 1095 431 down
+# Toggle OVER -> DOCK viewport split (1073, 431) -> whole-pixel 418.0
+pointer 1073 431 down
 frame 1.312
 expect ui_state.result[0].split_viewport = true
 expect route.result[5] = 418.0
-pointer 1095 431 up
+pointer 1073 431 up
 frame 1.328
 
-# Toggleable Live Image + Data-Type Previews (`🖼` toolbar button at 521, 455 + `T` hotkey)
+# Toggleable Live Image + Data-Type Previews (`🖼` toolbar button at 198, 483 + `T` hotkey)
 expect ui_state.result[0].thumbs_enabled = false
-pointer 521 455 down
+pointer 198 483 down
 frame 1.344
 expect ui_state.result[0].thumbs_enabled = true
 expect ui_state.result[0].cmd_kind = 16
 expect ui_state.result[0].cmd_value = 1.0
 expect cmd.result[0].op.0 = 116
 expect cmd.result[0].enabled = true
-pointer 521 455 up
+pointer 198 483 up
 frame 1.360
 key 84 down
 frame 1.376
@@ -356,11 +358,12 @@ expect ui_state.result[0].cmd_kind = 16
 expect ui_state.result[0].cmd_value = 1.0
 key 84 up
 frame 1.424
-# Click node `lighting` directly on live DAG canvas (357, 593)
-pointer 357 593 down
+# Click node `lighting` directly on live DAG canvas (357, 584) -> auto-opens INSPECT [NODE] (`pane_b_tab = 1`)!
+pointer 357 584 down
 frame 1.440
 expect ui_state.result[0].selected_node >= 0
-pointer 357 593 up
+expect ui_state.result[0].pane_b_tab = 1
+pointer 357 584 up
 frame 1.456
 
 # AAA Radial Pie Menu (`Tab` key at 360, 560) -> hover SE wedge (`PROBE`) -> click to toggle Live Pixel Probe!
@@ -384,11 +387,11 @@ pointer 220 180
 frame 1.552
 expect route.result[6] = 7.0
 
-# Double-click inline exact numeric input on `PARAMS` slider 0 (`exposure`) -> type "2.75" -> Enter!
-pointer 752 455 down
+# Double-click inline exact numeric input on `INSPECT [SCENE]` slider 0 (`exposure`) via `[SCENE]` pill (1216, 455) -> type "2.75" -> Enter!
+pointer 1216 455 down
 frame 1.568
 expect ui_state.result[0].pane_b_tab = 0
-pointer 752 455 up
+pointer 1216 455 up
 frame 1.584
 pointer 900 491 down
 frame 1.600
@@ -413,15 +416,15 @@ expect ui_state.result[0].cmd_value = 2.75
 key 13 up
 frame 1.728
 
-# Scene `PARAMS` Vec4 RGBA Color Wheel (`ambient_rgba`, index 4): auto-expanded! Fold header (900, 560) -> re-expand header (900, 659) -> drag Hue Ring (999, 588) & Alpha Checkerboard Bar (920, 689) -> `cmd_kind = 19`!
+# Scene `INSPECT [SCENE]` Vec4 RGBA Color Wheel (`ambient_rgba`, index 4): auto-expanded! Fold header (900, 542) -> re-expand header (900, 641) -> drag Hue Ring (999, 570) & Alpha Checkerboard Bar (920, 671) -> `cmd_kind = 19`!
 pointer 900 580
 wheel 0 -9.0
 frame 1.732
 wheel 0 0.0
-pointer 900 560 down
+pointer 900 542 down
 frame 1.733
 expect ui_state.result[0].color_open_kind = -1
-pointer 900 560 up
+pointer 900 542 up
 frame 1.734
 pointer 900 659 down
 frame 1.735
@@ -433,7 +436,7 @@ pointer 900 580
 wheel 0 -9.0
 frame 1.737
 wheel 0 0.0
-pointer 999 588 down
+pointer 999 570 down
 frame 1.738
 expect ui_state.result[0].drag_mode = 13
 expect ui_state.result[0].drag_chan = 0
@@ -441,15 +444,15 @@ expect ui_state.result[0].cmd_kind = 19
 expect ui_state.result[0].cmd_param = 4
 expect cmd.result[0].op.0 = 112
 expect cmd.result[0].value_kind = 5
-pointer 999 588 up
+pointer 999 570 up
 frame 1.739
-pointer 920 689 down
+pointer 920 671 down
 frame 1.740
 expect ui_state.result[0].drag_mode = 13
 expect ui_state.result[0].drag_chan = 2
 expect ui_state.result[0].cmd_kind = 19
 expect ui_state.result[0].drag_rgba.w < 0.5
-pointer 920 689 up
+pointer 920 671 up
 frame 1.741
 
 # Marquee Box-Select (`drag_mode = 10`) over `gbuffer` (2) + `lighting` (3) -> multi-selects BOTH nodes on GPU!
@@ -503,12 +506,12 @@ frame 2.016
 frame 2.032
 frame 2.048
 frame 2.064
-pointer 357 593 down
+pointer 357 584 down
 frame 2.080
 expect ui_state.result[0].selected_node >= 0
 expect ui_state.result[0].drag_moved = false
 expect ui_state.result[0].nebula_ticks > 60
-pointer 357 593 up
+pointer 357 584 up
 frame 2.096
 
 # Collapse both Header and Nebula icon strips cleanly back to ultra-minimalist mode!
@@ -517,118 +520,198 @@ frame 2.112
 expect ui_state.result[0].hdr_icons_open = false
 pointer 1265 431 up
 frame 2.128
-pointer 699 455 down
+pointer 18 483 down
 frame 2.144
 expect ui_state.result[0].neb_icons_open = false
-pointer 699 455 up
+pointer 18 483 up
 frame 2.160
 
-# Outliner `NODES` tab (94, 455): click inline Quick-Preview Eye (`👁` on row 3 at x=693, y=598 -> cmd_kind=10), then double-click row 3 -> jumps to NEBULA (`pane_a_tab = 0`)!
+# Unified `DEBUG` tab (94, 455): click inline Quick-Preview Eye (`👁` on #1 hotspot row 0 = node 3 at x=697, y=601 -> cmd_kind=10), then double-click row 0 -> jumps to NEBULA (`pane_a_tab = 0`)!
 pointer 94 455 down
 frame 2.176
 expect ui_state.result[0].pane_a_tab = 1
 pointer 94 455 up
 frame 2.192
-pointer 693 598 down
+pointer 697 601 down
 frame 2.208
 expect ui_state.result[0].selected_node = 3
 expect ui_state.result[0].cmd_kind = 10
 expect cmd.result[0].op.0 = 112
 expect cmd.result[0].node.0 = 108
-pointer 693 598 up
+pointer 697 601 up
 frame 2.224
-pointer 120 598 down
+pointer 120 601 down
 frame 2.240
-pointer 120 598 up
+pointer 120 601 up
 frame 2.256
-pointer 120 598 down
+pointer 120 601 down
 frame 2.272
 expect ui_state.result[0].pane_a_tab = 0
-pointer 120 598 up
+pointer 120 601 up
 frame 2.288
 
-# Pane B Tab 2 (`PROTO` at 870, 455 — right next to `INSPECT`):
-# Switch tab -> click `STATUS` chip (780, 506) -> click `PROVE` chip (920, 525, targets selected node 3) ->
-# focus console (820, 546), type "catalog", press Enter -> emits live Creation Protocol JSON (`cmd_kind = 21`) -> Clear (`×` at 1263, 546) ->
-# filter timeline by `AI` (773, 568) -> click AI `compose` row 0 (860, 589 -> pins seq 3) -> click again to unpin (LIVE) ->
-# filter `ALL` (740, 568) -> click `FS` hot-reload row 1 (860, 607 -> pins seq 2) -> click `STATUS` chip -> returns to LIVE (`proto_sel_seq = 0`)!
-pointer 870 455 down
+# Pane B Tab 1 (`PROTO` Minimalist Human + AI Bus at 814, 455 — right next to `INSPECT`):
+# Switch tab -> focus bottom prompt (820, 684), type "catalog", press Enter -> emits live Creation Protocol JSON (`cmd_kind = 21`) -> Clear (`×` at 1263, 684) ->
+# filter bus by `AI` (770, 477) -> click AI `compose` row 0 (860, 500 -> pins seq 3) -> click again to unpin (LIVE) ->
+# filter `ALL` (739, 477) -> click `FS` hot-reload row 1 (860, 518 -> pins seq 2) -> click `#2` unpin pill (1245, 477) -> returns to LIVE (`proto_sel_seq = 0`)!
+pointer 814 455 down
 frame 2.304
 expect ui_state.result[0].pane_b_tab = 2
-pointer 870 455 up
+pointer 814 455 up
 frame 2.320
 
-pointer 780 506 down
-frame 2.336
-expect ui_state.result[0].cmd_kind = 20
-expect ui_state.result[0].cmd_param = 0
-expect cmd.result[0].op.0 = 115
-pointer 780 506 up
-frame 2.352
-
-pointer 920 525 down
-frame 2.368
-expect ui_state.result[0].cmd_kind = 20
-expect ui_state.result[0].cmd_param = 5
-expect ui_state.result[0].cmd_aux = 3
-expect cmd.result[0].op.0 = 112
-expect cmd.result[0].kernel.0 = 114
-pointer 920 525 up
-frame 2.384
-
-pointer 820 546 down
+pointer 820 684 down
 frame 2.400
 expect ui_state.result[0].proto_focus = true
 expect route.result[6] = 6.0
-pointer 820 546 up
+pointer 820 684 up
 frame 2.416
 type "cat"
 frame 2.432
-type "alo"
+expect ui_state.result[0].proto_len = 3
+# Tab autocompletes `"cat"` -> `"catalog"` (`proto_len = 7`) without opening Radial Pie Menu!
+key 9 down
 frame 2.448
-type "g"
-frame 2.464
 expect ui_state.result[0].proto_len = 7
+expect ui_state.result[0].pie_open = false
+key 9 up
+frame 2.464
 key 13 down
 frame 2.480
 expect ui_state.result[0].cmd_kind = 21
 expect cmd.result[0].raw.0 = 99
 key 13 up
 frame 2.496
-pointer 1263 546 down
+pointer 1263 684 down
 frame 2.512
 expect ui_state.result[0].proto_len = 0
-pointer 1263 546 up
+pointer 1263 684 up
 frame 2.528
 
-pointer 773 568 down
+pointer 770 477 down
 frame 2.544
 expect ui_state.result[0].proto_filter = 1
-pointer 773 568 up
+pointer 770 477 up
 frame 2.560
-pointer 860 589 down
+pointer 860 500 down
 frame 2.576
 expect ui_state.result[0].proto_sel_seq = 3
-pointer 860 589 up
+pointer 860 500 up
 frame 2.592
-pointer 860 589 down
+pointer 860 500 down
 frame 2.608
 expect ui_state.result[0].proto_sel_seq = 0
-pointer 860 589 up
+pointer 860 500 up
 frame 2.624
-pointer 740 568 down
+pointer 739 477 down
 frame 2.640
 expect ui_state.result[0].proto_filter = 0
-pointer 740 568 up
+pointer 739 477 up
 frame 2.656
-pointer 860 607 down
+pointer 860 518 down
 frame 2.672
 expect ui_state.result[0].proto_sel_seq = 2
-pointer 860 607 up
+pointer 860 518 up
 frame 2.688
-pointer 780 506 down
+pointer 1245 477 down
 frame 2.704
 expect ui_state.result[0].proto_sel_seq = 0
-expect ui_state.result[0].cmd_kind = 20
-pointer 780 506 up
+pointer 1245 477 up
+frame 2.710
+# Drag PROTO stream/inspector split sash (y=568 -> y=612) -> `drag_mode = 14`, `proto_split > 0.55`, cursor NS (5)
+pointer 950 568 down
+frame 2.714
+expect ui_state.result[0].drag_mode = 14
+expect route.result[6] = 5.0
+pointer 950 612 down
+frame 2.718
+expect ui_state.result[0].proto_split > 0.55
+pointer 950 612 up
 frame 2.720
+
+# Unified Pane A Tab 1 (`DEBUG` Optical Profiler + Outliner at 94, 455 — awake-gated 0.000 ms when closed!):
+expect need_debug.result[0] = 0
+pointer 94 455 down
+frame 2.736
+expect ui_state.result[0].pane_a_tab = 1
+expect need_debug.result[0] = 1
+expect perf_hist.result[59].x > 0.01
+expect perf_hist.result[59].y > 0.01
+expect debug_rank.result[0] >= 0
+pointer 94 455 up
+frame 2.752
+# Click `STEP` icon (`▶|` at 652, 483) -> emits `pause { step: 1 }` (cmd_kind=20, cmd_param=8)
+pointer 652 483 down
+frame 2.768
+expect ui_state.result[0].cmd_kind = 20
+expect ui_state.result[0].cmd_param = 8
+expect cmd.result[0].raw.0 = 123
+expect cmd.result[0].raw.21 = 49
+pointer 652 483 up
+frame 2.784
+# Click #1 Hotspot row (200, 601) -> selects hottest node + opens Pane B `INSPECT` (tab 1)
+pointer 200 601 down
+frame 2.800
+expect ui_state.result[0].selected_node = 3
+expect ui_state.result[0].pane_b_tab = 1
+pointer 200 601 up
+frame 2.816
+# Toggle `[ALL]` pill (62, 581) -> full outliner mode (`pane_a_tab = 2`), then back to `[HOT]` (25, 581)
+pointer 62 581 down
+frame 2.832
+expect ui_state.result[0].pane_a_tab = 2
+expect need_debug.result[0] = 1
+pointer 62 581 up
+frame 2.848
+pointer 25 581 down
+frame 2.864
+expect ui_state.result[0].pane_a_tab = 1
+pointer 25 581 up
+frame 2.880
+# Click `PROBE` icon (`⌖` at 670, 483) -> toggles live 11x11 pixel loupe OFF (was ON from line 370), then ON
+pointer 670 483 down
+frame 2.928
+expect ui_state.result[0].probe_enabled = false
+pointer 670 483 up
+frame 2.944
+pointer 670 483 down
+frame 2.960
+expect ui_state.result[0].probe_enabled = true
+pointer 670 483 up
+frame 2.976
+# Return to `NEBULA` tab (34, 455) -> `need_debug` sleeps back to 0!
+pointer 34 455 down
+frame 2.992
+expect ui_state.result[0].pane_a_tab = 0
+expect need_debug.result[0] = 0
+pointer 34 455 up
+frame 3.008
+
+# Global Search Command Palette (`Ctrl+K` / Header `[⌕]` at 1245, 431) -> filter "light" -> Enter jumps to lighting + INSPECT [NODE]!
+expect need_search.result[0] = 0
+pointer 1245 431 down
+frame 3.024
+expect ui_state.result[0].search_open = true
+expect need_search.result[0] = 1
+pointer 1245 431 up
+frame 3.040
+type "lig"
+frame 3.056
+type "ht"
+frame 3.072
+expect ui_state.result[0].search_qlen = 5
+key 13 down
+frame 3.088
+expect ui_state.result[0].search_open = false
+expect need_search.result[0] = 0
+expect ui_state.result[0].selected_node = 3
+expect ui_state.result[0].pane_b_tab = 1
+key 13 up
+frame 3.104
+# Press Esc to deselect -> unified INSPECT auto-returns cleanly to `[SCENE]` params (`pane_b_tab = 0`, zero `NO NODE` screen)!
+key 27 down
+frame 3.120
+expect ui_state.result[0].selected_node = -1
+expect ui_state.result[0].pane_b_tab = 0
+key 27 up
+frame 3.136

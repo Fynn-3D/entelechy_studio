@@ -37,17 +37,30 @@ fn sample_rgba_sharp(img: Image, uv: Vec2, fit: Float) -> Vec4 {
 }
 
 /// Samples `world` aspect-fitted into viewport `vp` at window coordinate `q`.
+/// Uses 1-tap `at` at native 1:1, 1-tap hardware `at_linear` when downscaling,
+/// and sharp area magnification only when upscaling pixel art (`fit > 1`).
 fn sample_world_fitted(world: Image, vp: Rect, q: Vec2) -> Vec3 {
+    if !contains(vp, q) {
+        return vec3(0.020, 0.024, 0.036);
+    }
     let vp_sz = max(rect_size(vp), vec2(1.0, 1.0));
     let src_sz = vec2(float(max(1, size(world).x)), float(max(1, size(world).y)));
     let fit = min(vp_sz.x / src_sz.x, vp_sz.y / src_sz.y);
     let draw_sz = src_sz * fit;
     let draw_lo = vp.lo + (vp_sz - draw_sz) * 0.5;
-    let uv = (q - draw_lo) / max(draw_sz, vec2(1.0, 1.0));
-    if uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 {
+    let rel = q - draw_lo;
+    if rel.x < 0.0 || rel.y < 0.0 || rel.x > draw_sz.x || rel.y > draw_sz.y {
         return vec3(0.020, 0.024, 0.036);
     }
-    let px = sample_rgba_sharp(world, uv, fit);
+    let px = if src_sz.x <= 1.0 && src_sz.y <= 1.0 {
+        at(world, ivec2(0, 0))
+    } else if abs(fit - 1.0) < 0.001 && abs(draw_lo.x - floor(draw_lo.x)) < 0.01 && abs(draw_lo.y - floor(draw_lo.y)) < 0.01 {
+        at(world, ivec2(int(floor(rel.x)), int(floor(rel.y))))
+    } else if fit <= 1.0 {
+        at_linear(world, (rel / max(draw_sz, vec2(1.0, 1.0))) * src_sz)
+    } else {
+        sample_rgba_sharp(world, rel / max(draw_sz, vec2(1.0, 1.0)), fit)
+    };
     if px.a < 0.999 {
         let cx = int(floor(q.x / 8.0));
         let cy = int(floor(q.y / 8.0));
@@ -58,18 +71,41 @@ fn sample_world_fitted(world: Image, vp: Rect, q: Vec2) -> Vec3 {
     return px.rgb;
 }
 
-/// Horizontal 9-tap separable Gaussian blur at 1/4 window resolution with drawer-scissor early-out.
+/// Fast single-tap hardware-bilinear sample of `world` for Gaussian backdrop blur.
+fn sample_world_blur(world: Image, vp: Rect, q: Vec2) -> Vec3 {
+    let vp_sz = max(rect_size(vp), vec2(1.0, 1.0));
+    let src_sz = vec2(float(max(1, size(world).x)), float(max(1, size(world).y)));
+    let fit = min(vp_sz.x / src_sz.x, vp_sz.y / src_sz.y);
+    let draw_sz = src_sz * fit;
+    let draw_lo = vp.lo + (vp_sz - draw_sz) * 0.5;
+    let uv = (q - draw_lo) / max(draw_sz, vec2(1.0, 1.0));
+    if uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 {
+        return vec3(0.020, 0.024, 0.036);
+    }
+    let px = at_linear(world, clamp(uv, vec2(0.0, 0.0), vec2(1.0, 1.0)) * src_sz);
+    return px.rgb * saturate(px.a) + vec3(0.085, 0.085, 0.092) * (1.0 - saturate(px.a));
+}
+
+/// 1-element JIT wake predicate: `1` only while the frosted glass drawer is open.
+kernel studio.need_glass@1 {
+    requires { field.read; field.write; }
+    input ui: Rows<UiState>;
+    output result: Rows<Int>;
+    compute {
+        return if at(ui, 0).drawer_collapsed { 0 } else { 1 };
+    }
+}
+
+/// Horizontal 5-tap hardware-bilinear Gaussian blur (exact 9-tap curve) at 1/4 window resolution.
+/// Gated by `awake = value(need_glass.result)` and decoupled from `ui_state` so static worlds stay 100% cached!
 kernel studio.blur_h@1 {
     requires { field.read; field.write; input.read; }
     input world: Image;
     input workspace: Rows<UiWorkspace>;
-    input ui: Rows<UiState>;
     output result: Grid<Vec4 as unorm8>;
     compute {
         let win = max(window(), vec2(320.0, 180.0));
         let s = scale();
-        let u = at(ui, 0);
-        if u.drawer_collapsed { return vec4(0.0, 0.0, 0.0, 1.0); }
         let dst_sz = max(vec2(64.0, 64.0), floor(win / vec2(256.0, 4.0)) * vec2(64.0, 1.0));
         let uv = (coord() + 0.5) / dst_sz;
         let q = uv * win;
@@ -78,12 +114,12 @@ kernel studio.blur_h@1 {
 
         let vp = ws.world_viewport;
         let step = 2.6 * (win.x / dst_sz.x);
-        let c0 = sample_world_fitted(world, vp, q) * 0.227027;
-        let c1 = (sample_world_fitted(world, vp, q + vec2(step, 0.0)) + sample_world_fitted(world, vp, q - vec2(step, 0.0))) * 0.194595;
-        let c2 = (sample_world_fitted(world, vp, q + vec2(step * 2.0, 0.0)) + sample_world_fitted(world, vp, q - vec2(step * 2.0, 0.0))) * 0.121622;
-        let c3 = (sample_world_fitted(world, vp, q + vec2(step * 3.0, 0.0)) + sample_world_fitted(world, vp, q - vec2(step * 3.0, 0.0))) * 0.054054;
-        let c4 = (sample_world_fitted(world, vp, q + vec2(step * 4.0, 0.0)) + sample_world_fitted(world, vp, q - vec2(step * 4.0, 0.0))) * 0.016216;
-        return vec4(c0 + c1 + c2 + c3 + c4, 1.0);
+        let o1 = step * 1.3846154;
+        let o2 = step * 3.2307692;
+        let c0 = sample_world_blur(world, vp, q) * 0.2270270;
+        let c1 = (sample_world_blur(world, vp, q + vec2(o1, 0.0)) + sample_world_blur(world, vp, q - vec2(o1, 0.0))) * 0.3162162;
+        let c2 = (sample_world_blur(world, vp, q + vec2(o2, 0.0)) + sample_world_blur(world, vp, q - vec2(o2, 0.0))) * 0.0702703;
+        return vec4(c0 + c1 + c2, 1.0);
     }
 }
 
@@ -91,18 +127,15 @@ fn sample_blur_v(blur_h: Grid<Vec4 as unorm8>, uv: Vec2, dy: Float) -> Vec3 {
     return sample_rgb_u8(blur_h, clamp(uv + vec2(0.0, dy), vec2(0.001, 0.001), vec2(0.999, 0.999)));
 }
 
-/// Vertical 9-tap separable Gaussian blur finishing the frosted backdrop with early-out.
+/// Vertical 5-tap hardware-bilinear Gaussian blur (exact 9-tap curve) finishing the frosted backdrop.
 kernel studio.blur_v@1 {
     requires { field.read; field.write; input.read; }
     input blur_h: Grid<Vec4 as unorm8>;
     input workspace: Rows<UiWorkspace>;
-    input ui: Rows<UiState>;
     output result: Grid<Vec4 as unorm8>;
     compute {
         let win = max(window(), vec2(320.0, 180.0));
         let s = scale();
-        let u = at(ui, 0);
-        if u.drawer_collapsed { return vec4(0.0, 0.0, 0.0, 1.0); }
         let sz = vec2(float(max(1, size(blur_h).x)), float(max(1, size(blur_h).y)));
         let uv = (coord() + 0.5) / sz;
         let q = uv * win;
@@ -110,24 +143,71 @@ kernel studio.blur_v@1 {
         if !near_rect(ws.drawer, q, 44.0 * ui_scale(s)) { return vec4(0.0, 0.0, 0.0, 1.0); }
 
         let dy = 2.6 / sz.y;
-        let c0 = sample_blur_v(blur_h, uv, 0.0) * 0.227027;
-        let c1 = (sample_blur_v(blur_h, uv, dy) + sample_blur_v(blur_h, uv, -dy)) * 0.194595;
-        let c2 = (sample_blur_v(blur_h, uv, dy * 2.0) + sample_blur_v(blur_h, uv, -dy * 2.0)) * 0.121622;
-        let c3 = (sample_blur_v(blur_h, uv, dy * 3.0) + sample_blur_v(blur_h, uv, -dy * 3.0)) * 0.054054;
-        let c4 = (sample_blur_v(blur_h, uv, dy * 4.0) + sample_blur_v(blur_h, uv, -dy * 4.0)) * 0.016216;
-        return vec4(c0 + c1 + c2 + c3 + c4, 1.0);
+        let o1 = dy * 1.3846154;
+        let o2 = dy * 3.2307692;
+        let c0 = sample_blur_v(blur_h, uv, 0.0) * 0.2270270;
+        let c1 = (sample_blur_v(blur_h, uv, o1) + sample_blur_v(blur_h, uv, -o1)) * 0.3162162;
+        let c2 = (sample_blur_v(blur_h, uv, o2) + sample_blur_v(blur_h, uv, -o2)) * 0.0702703;
+        return vec4(c0 + c1 + c2, 1.0);
     }
 }
 
-fn sample_glass(glass_bg: Grid<Vec4 as unorm8>, win: Vec2, q: Vec2, tint: Vec3, tint_a: Float) -> Vec3 {
-    let uv = clamp(q / max(win, vec2(1.0, 1.0)), vec2(0.002, 0.002), vec2(0.998, 0.998));
-    let blur = sample_rgb_u8(glass_bg, uv);
-    let luma = dot(blur, vec3(0.299, 0.587, 0.114));
-    let frost = mix(vec3(luma, luma, luma), blur, 0.68) * 0.92;
-    return mix(frost, tint, tint_a);
+/// Tactile high-frequency optical frost micro-grain (eliminates dark 8-bit banding).
+fn optical_frost_grain(q: Vec2) -> Float {
+    let h = fract(sin(dot(floor(q), vec2(127.1, 311.7))) * 43758.5453);
+    return (h - 0.5) * 0.016;
 }
 
-/// Renders the unified frosted-glass Studio drawer backdrop with theme tint & seamless OVER feathering.
+/// Procedural optical quartz glass sample with chromatic prism edge dispersion,
+/// living spectral interference caustics, and pointer-reactive specular reflection.
+fn sample_optical_glass(
+    glass_bg: Grid<Vec4 as unorm8>,
+    win: Vec2,
+    dr: Rect,
+    q: Vec2,
+    ptr: Vec2,
+    now: Float,
+    th: ThemePalette,
+    tint_a: Float,
+    prism_dir: Vec2,
+    prism_strength: Float
+) -> Vec3 {
+    let inv_w = vec2(1.0, 1.0) / max(win, vec2(1.0, 1.0));
+    let uv = clamp(q * inv_w, vec2(0.002, 0.002), vec2(0.998, 0.998));
+    let blur = if prism_strength > 0.01 {
+        let disp = prism_dir * inv_w * (2.6 * prism_strength);
+        let r = sample_rgb_u8(glass_bg, clamp(uv + disp, vec2(0.002, 0.002), vec2(0.998, 0.998))).x;
+        let g = sample_rgb_u8(glass_bg, uv).y;
+        let b = sample_rgb_u8(glass_bg, clamp(uv - disp, vec2(0.002, 0.002), vec2(0.998, 0.998))).z;
+        vec3(r, g, b)
+    } else {
+        sample_rgb_u8(glass_bg, uv)
+    };
+    let luma = dot(blur, vec3(0.299, 0.587, 0.114));
+    let frost = mix(vec3(luma, luma, luma), blur, 0.72) * 0.92;
+    let base = mix(frost, th.glass_tint, tint_a);
+
+    // Living whisper-subtle procedural spectral interference caustic inside the quartz slab
+    let dsz = max(vec2(1.0, 1.0), rect_size(dr));
+    let nuv = (q - dr.lo) / dsz;
+    let w1 = sin(nuv.x * 5.2 + nuv.y * 3.1 - now * 0.55);
+    let w2 = cos(nuv.x * 3.4 - nuv.y * 6.4 + now * 0.42);
+    let caustic = pow(saturate(0.5 + 0.5 * (w1 * w2)), 2.4);
+    let spec_col = mix(th.accent.rgb, th.accent2.rgb, saturate(nuv.y * 0.85 + 0.15 * sin(now * 0.35)));
+    let ambient_aura = spec_col * (caustic * 0.024);
+
+    // Pointer-reactive optical glass specular reflection (tracks cursor across the Studio)
+    let dp = q - ptr;
+    let ptr_r = max(120.0, min(dsz.x, dsz.y) * 0.42);
+    let ptr_glow = exp(-dot(dp, dp) / (ptr_r * ptr_r)) * 0.042;
+    let ptr_col = mix(th.accent.rgb, th.accent2.rgb, 0.5 + 0.5 * sin(nuv.x * 4.0 + now * 0.7)) * ptr_glow;
+
+    let grain = optical_frost_grain(q);
+    return max(vec3(0.0, 0.0, 0.0), base + ambient_aura + ptr_col + vec3(grain, grain, grain));
+}
+
+/// Renders the unified procedural optical-quartz Studio drawer backdrop with chromatic
+/// edge refraction, Fresnel specular rim, and seamless OVER feathering.
 fn draw_glass_drawer(
     glass_bg: Grid<Vec4 as unorm8>,
     win: Vec2,
@@ -137,9 +217,34 @@ fn draw_glass_drawer(
     th: ThemePalette,
     opacity: Float,
     k: Float,
+    now: Float,
+    ptr: Vec2,
     q: Vec2
 ) -> Vec4 {
     let op = clamp(opacity, 0.22, 0.96);
+    let prism_n = match edge {
+        0 => vec2(1.0, 0.0),
+        1 => vec2(-1.0, 0.0),
+        2 => vec2(0.0, 1.0),
+        _ => vec2(0.0, -1.0)
+    };
+    let dist_in = match edge {
+        0 => q.x - dr.lo.x,
+        1 => dr.hi.x - q.x,
+        2 => q.y - dr.lo.y,
+        _ => dr.hi.y - q.y
+    };
+    let along = if edge == 0 || edge == 1 {
+        saturate((q.y - dr.lo.y) / max(1.0, rect_size(dr).y))
+    } else {
+        saturate((q.x - dr.lo.x) / max(1.0, rect_size(dr).x))
+    };
+    let along_d = if edge == 0 || edge == 1 { q.y - ptr.y } else { q.x - ptr.x };
+    let ptr_edge_flare = exp(-(along_d * along_d) / max(1.0, 12500.0 * k * k));
+    let rim_base = mix(th.accent.rgb, th.accent2.rgb, 0.5 + 0.5 * sin(along * 4.8 - now * 1.15));
+    let rim_col = mix(rim_base, th.ink.rgb, ptr_edge_flare * 0.42);
+    let rim_boost = 1.0 + ptr_edge_flare * 1.15;
+
     if split_viewport {
         let sh_off = match edge {
             0 => vec2(-4.0, 0.0),
@@ -149,18 +254,14 @@ fn draw_glass_drawer(
         };
         let sh = shadow(dr, 0.0, sh_off, 16.0 * k, mix(0.20, 0.42, op), q);
         if !contains(dr, q) { return sh; }
-        let rgb0 = sample_glass(glass_bg, win, q, th.glass_tint, op);
+        let prism_s = smoothstep(28.0 * k, 0.0, dist_in) * (1.0 + ptr_edge_flare * 0.5);
+        let rgb0 = sample_optical_glass(glass_bg, win, dr, q, ptr, now, th, op, prism_n, prism_s);
         let v_frac = saturate((q.y - dr.lo.y) / max(1.0, rect_size(dr).y));
-        let sheen_s = smoothstep(0.24, 0.0, v_frac);
-        return vec4(rgb0 + th.sheen * sheen_s, 1.0);
+        let sheen_s = smoothstep(0.26, 0.0, v_frac);
+        let bevel = exp(-(dist_in * dist_in) / max(0.8, 2.2 * k * k)) * 0.28 * rim_boost;
+        return vec4(rgb0 + th.sheen * sheen_s + rim_col * bevel, 1.0);
     }
 
-    let dist_in = match edge {
-        0 => q.x - dr.lo.x,
-        1 => dr.hi.x - q.x,
-        2 => q.y - dr.lo.y,
-        _ => dr.hi.y - q.y
-    };
     let in_perp = if edge == 0 || edge == 1 { q.y >= dr.lo.y && q.y <= dr.hi.y } else { q.x >= dr.lo.x && q.x <= dr.hi.x };
     let far_in = match edge { 0 => q.x <= dr.hi.x, 1 => q.x >= dr.lo.x, 2 => q.y <= dr.hi.y, _ => q.y >= dr.lo.y };
     let out_apron = 32.0 * k;
@@ -168,10 +269,16 @@ fn draw_glass_drawer(
     if !in_perp || !far_in || dist_in < -out_apron { return clear(); }
     let raw_blend = smoothstep(-out_apron, in_feather, dist_in);
     let glass_alpha = pow(raw_blend, 1.18);
-    let rgb0 = sample_glass(glass_bg, win, q, th.glass_tint, op * mix(0.62, 1.0, smoothstep(0.0, in_feather, dist_in)));
+    let prism_s = exp(-pow((dist_in - 6.0 * k) / max(1.0, 22.0 * k), 2.0)) * (1.0 + ptr_edge_flare * 0.5);
+    let rgb0 = sample_optical_glass(
+        glass_bg, win, dr, q, ptr, now, th,
+        op * mix(0.62, 1.0, smoothstep(0.0, in_feather, dist_in)),
+        prism_n, prism_s
+    );
     let v_frac = saturate((q.y - dr.lo.y) / max(1.0, rect_size(dr).y));
-    let sheen_s = smoothstep(0.24, 0.0, v_frac) * smoothstep(0.0, in_feather, dist_in);
-    return vec4(rgb0 + th.sheen * sheen_s, glass_alpha);
+    let sheen_s = smoothstep(0.26, 0.0, v_frac) * smoothstep(0.0, in_feather, dist_in);
+    let rim_band = exp(-pow((dist_in - 1.0 * k) / max(1.0, 2.8 * k), 2.0)) * 0.19 * rim_boost;
+    return vec4(rgb0 + th.sheen * sheen_s + rim_col * rim_band, glass_alpha);
 }
 
 // ---------------------------------------------------------------- thin theme adapters over `ui_ecs.entpkg`

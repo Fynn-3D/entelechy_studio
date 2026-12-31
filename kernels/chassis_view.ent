@@ -33,12 +33,12 @@ kernel chassis.blur_h@1 {
         if !near_rect(ws.drawer, q, 48.0 * ui_scale(s)) { return vec4(0.0, 0.0, 0.0, 1.0); }
         let vp = ws.world_viewport;
         let step = 2.6 * (win.x / dst_sz.x);
-        let c0 = sample_world_fitted(world, vp, q) * 0.227027;
-        let c1 = (sample_world_fitted(world, vp, q + vec2(step, 0.0)) + sample_world_fitted(world, vp, q - vec2(step, 0.0))) * 0.194595;
-        let c2 = (sample_world_fitted(world, vp, q + vec2(step * 2.0, 0.0)) + sample_world_fitted(world, vp, q - vec2(step * 2.0, 0.0))) * 0.121622;
-        let c3 = (sample_world_fitted(world, vp, q + vec2(step * 3.0, 0.0)) + sample_world_fitted(world, vp, q - vec2(step * 3.0, 0.0))) * 0.054054;
-        let c4 = (sample_world_fitted(world, vp, q + vec2(step * 4.0, 0.0)) + sample_world_fitted(world, vp, q - vec2(step * 4.0, 0.0))) * 0.016216;
-        return vec4(c0 + c1 + c2 + c3 + c4, 1.0);
+        let o1 = step * 1.3846154;
+        let o2 = step * 3.2307692;
+        let c0 = sample_world_blur(world, vp, q) * 0.2270270;
+        let c1 = (sample_world_blur(world, vp, q + vec2(o1, 0.0)) + sample_world_blur(world, vp, q - vec2(o1, 0.0))) * 0.3162162;
+        let c2 = (sample_world_blur(world, vp, q + vec2(o2, 0.0)) + sample_world_blur(world, vp, q - vec2(o2, 0.0))) * 0.0702703;
+        return vec4(c0 + c1 + c2, 1.0);
     }
 }
 
@@ -57,12 +57,12 @@ kernel chassis.blur_v@1 {
         let uv = (coord() + 0.5) / sz;
         if !near_rect(at(workspace, 0).drawer, uv * win, 44.0 * ui_scale(s)) { return vec4(0.0, 0.0, 0.0, 1.0); }
         let dy = 2.6 / sz.y;
-        let c0 = sample_blur_v(blur_h, uv, 0.0) * 0.227027;
-        let c1 = (sample_blur_v(blur_h, uv, dy) + sample_blur_v(blur_h, uv, -dy)) * 0.194595;
-        let c2 = (sample_blur_v(blur_h, uv, dy * 2.0) + sample_blur_v(blur_h, uv, -dy * 2.0)) * 0.121622;
-        let c3 = (sample_blur_v(blur_h, uv, dy * 3.0) + sample_blur_v(blur_h, uv, -dy * 3.0)) * 0.054054;
-        let c4 = (sample_blur_v(blur_h, uv, dy * 4.0) + sample_blur_v(blur_h, uv, -dy * 4.0)) * 0.016216;
-        return vec4(c0 + c1 + c2 + c3 + c4, 1.0);
+        let o1 = dy * 1.3846154;
+        let o2 = dy * 3.2307692;
+        let c0 = sample_blur_v(blur_h, uv, 0.0) * 0.2270270;
+        let c1 = (sample_blur_v(blur_h, uv, o1) + sample_blur_v(blur_h, uv, -o1)) * 0.3162162;
+        let c2 = (sample_blur_v(blur_h, uv, o2) + sample_blur_v(blur_h, uv, -o2)) * 0.0702703;
+        return vec4(c0 + c1 + c2, 1.0);
     }
 }
 
@@ -70,7 +70,7 @@ kernel chassis.blur_v@1 {
 /// Header bar, 13 collapsible scrollable tool icons, FPS/ms telemetry, 4-edge dock preview ghost,
 /// hover-reveal outer feathered breathing sash + collapse chevron, whisper reopen tab & error toast.
 kernel chassis.emit_chrome@1 {
-    requires { field.read; field.write; input.read; time.read; }
+    requires { field.read; field.write; input.read; }
     input ui: Rows<ChassisState>;
     input workspace: Rows<UiWorkspace>;
     input status: Rows<StatusRow>;
@@ -86,7 +86,7 @@ kernel chassis.emit_chrome@1 {
         let th = get_theme(c.theme_id);
         let op = c.glass_opacity;
         let win4 = vec4(0.0, 0.0, win.x, win.y);
-        let breath = 0.5 + 0.5 * sin(time() * 2.0);
+        let breath = 0.85;
         let ptr = pointer();
 
         if id == 60 {
@@ -200,9 +200,9 @@ kernel chassis.emit_chrome@1 {
     }
 }
 
-/// Pure-JIT `proto.entpkg` plugin slot emitter (`domain = 64`, `base = 0 / 64 / 128`).
+/// Pure-JIT `proto.entpkg` plugin slot emitter (`domain = 64`, `base = 0 / 64 / 128`, time-independent!).
 kernel chassis.emit_proto@1 {
-    requires { field.read; field.write; input.read; time.read; }
+    requires { field.read; field.write; input.read; }
     input ui: Rows<ChassisState>;
     input workspace: Rows<UiWorkspace>;
     input proto_log: Rows<ProtoLogRow>;
@@ -216,8 +216,7 @@ kernel chassis.emit_proto@1 {
         let s = scale();
         let area = chassis_plugin_area(ws.body, s);
         let th = theme_for_proto(get_theme(c.theme_id), c.glass_opacity);
-        let breath = 0.5 + 0.5 * sin(time() * 2.0);
-        return proto_panel_emit_slot(base + element(), c.proto, area, ws.body, proto_log, reply, false, false, th, pointer(), s, breath);
+        return proto_panel_emit_slot(base + element(), c.proto, area, ws.body, proto_log, reply, th, pointer(), s, 0.85);
     }
 }
 
@@ -266,9 +265,17 @@ fn cv_eval_wrap(
     return faded(col_px, cov);
 }
 
+fn cv_eval_sharp(r: Rect, bg_top: Vec4, bg_bot: Vec4, gc0: Vec4, gc1: Vec4, gc2: Vec4, pp: Vec4, rail_rgb: IVec4, q: Vec2) -> Vec4 {
+    let box_px = ui_draw_sharp_box(r, pp.x, false, bg_top, bg_bot, gc0, gc1, gc2, pp.y, q);
+    if rail_rgb.w == 0 || pp.z <= 0.1 || (q.x - r.lo.x) > pp.z { return box_px; }
+    let rv = saturate((q.y - r.lo.y) / max(1.0, rect_size(r).y));
+    let rrgb = vec3(float(rail_rgb.x) / 255.0, float(rail_rgb.y) / 255.0, float(rail_rgb.z) / 255.0);
+    return over(box_px, vec4(rrgb, mix(0.92, 0.18, rv)));
+}
+
 /// Final Single-Pass 32x32 GPU Tile Compositor for the Pluggable Studio Chassis (`chassis.view@1` -> `Image`).
 kernel chassis.view@1 {
-    requires { field.read; field.write; input.read; }
+    requires { field.read; field.write; input.read; time.read; }
     input world: Image;
     input glass_bg: Grid<Vec4 as unorm8>;
     input font_atlas: Grid<Float as unorm8>;
@@ -296,8 +303,10 @@ kernel chassis.view@1 {
         if bin.n <= 0 && !in_apron { return vec4(bg, 1.0); }
 
         let th = get_theme(c.theme_id);
+        let now = time();
+        let ptr = pointer();
         let glass = if in_apron {
-            draw_glass_drawer(glass_bg, win, ws.drawer, c.dock_edge, c.split_viewport, th, c.glass_opacity, k, q)
+            draw_glass_drawer(glass_bg, win, ws.drawer, c.dock_edge, c.split_viewport, th, c.glass_opacity, k, now, ptr, q)
         } else { clear() };
         let base_rgb = onto(bg, glass);
         if bin.n <= 0 { return vec4(base_rgb, 1.0); }
@@ -316,8 +325,9 @@ kernel chassis.view@1 {
                         over(sh, over(fl, b))
                     },
                     UiPrimBody.RectFeathered { dr, fill: fc, p: pp, dock } => vec4(fc.rgb, fc.a * drawer_world_edge_mask(ui_v2r(dr), dock, false, pp.x, q)),
-                    UiPrimBody.Sharp { bg_top, bg_bot, gc0, gc1, gc2, p: pp } => ui_draw_sharp_box(ui_v2r(p.rect), pp.x, false, bg_top, bg_bot, gc0, gc1, gc2, pp.y, q),
+                    UiPrimBody.Sharp { bg_top, bg_bot, gc0, gc1, gc2, p: pp, rail_rgb, h0, h1 } => cv_eval_sharp(ui_v2r(p.rect), bg_top, bg_bot, gc0, gc1, gc2, pp, rail_rgb, q),
                     UiPrimBody.Disc { col: dc, p: pp } => disc(pp.xy, pp.z, dc, q),
+                    UiPrimBody.RingDisc { ring_col, disc_col, p: pp, center } => over(ring(center.xy, pp.x, pp.y, ring_col, q), disc(center.xy, pp.z, disc_col, q)),
                     UiPrimBody.Chevron { col: cc, p: pp, dir } => ui_draw_soft_chevron(pp.xy, pp.z, pp.w, dir, cc, q),
                     UiPrimBody.IconBtn { r, ink, bg: bbg, bd, p: pp, strip, slot, badge } => {
                         let rr = ui_v2r(r);

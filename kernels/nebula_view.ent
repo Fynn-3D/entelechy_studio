@@ -39,51 +39,93 @@ fn draw_nebula_grid(
     n_count: Int,
     q: Vec2
 ) -> Vec4 {
+    let c_mid = rect_middle(canvas);
+    let c_sz = max(vec2(1.0, 1.0), rect_size(canvas));
+    let rel_c = (q - c_mid) / (c_sz * 0.5);
+    let rad_glow = exp(-dot(rel_c, rel_c) * 1.45);
+    let field_aura = vec4(mix(th.accent.rgb, th.accent2.rgb, saturate(0.5 - rel_c.y * 0.45)), rad_glow * 0.020);
+
     if is_galaxy_lod(u.cam_zoom) {
         let gp = screen_to_neb(canvas, u, q);
         let r = length(gp);
         let ring_d = abs(r - round(r / 900.0) * 900.0) * u.cam_zoom;
         let axis_d = min(abs(gp.x), abs(gp.y)) * u.cam_zoom;
-        return over(faded(vec4(th.grid_rgb, 0.07), cover(ring_d - 0.6)), faded(vec4(th.grid_rgb, 0.05), cover(axis_d - 0.5)));
+        let ang = atan2(gp.y, gp.x);
+        let sec = abs(fract(ang / 0.5235988 + 0.5) - 0.5) * 0.5235988 * r * u.cam_zoom;
+        let spoke = faded(vec4(th.accent2.rgb, 0.028), cover(sec - 0.45) * smoothstep(60.0, 320.0, r * u.cam_zoom));
+        let rings = over(faded(vec4(th.grid_rgb, 0.055), cover(ring_d - 0.55)), faded(vec4(th.grid_rgb, 0.035), cover(axis_d - 0.45)));
+        return over(field_aura, over(rings, spoke));
     }
 
     let gp = screen_to_neb(canvas, u, q);
     let step = if u.snap_enabled { 16.0 } else { 32.0 };
+    let major = step * 4.0;
     let nearest = round(gp / step) * step;
     let sp = neb_to_screen(canvas, u, nearest);
-    let base_dot = faded(vec4(th.grid_rgb, 0.12), cover(length(q - sp) - 0.95));
+    let base_dot = faded(vec4(th.grid_rgb, 0.045), cover(length(q - sp) - 0.72));
+
+    // Whisper-refined engraved major crosshairs `+` at 4x intervals
+    let maj_p = round(gp / major) * major;
+    let msp = neb_to_screen(canvas, u, maj_p);
+    let md = abs(q - msp);
+    let arm = clamp(2.8 * u.cam_zoom, 1.8, 3.8);
+    let cross_cov = max(
+        cover(md.y - 0.38) * cover(md.x - arm),
+        cover(md.x - 0.38) * cover(md.y - arm)
+    );
+    let major_cross = faded(vec4(mix(th.grid_rgb, th.border_rgb, 0.55), 0.105), cross_cov);
+    let grid_base = over(field_aura, over(base_dot, major_cross));
 
     if u.drag_mode == 7 && u.snap_enabled && u.drag_index >= 0 && u.drag_index < n_count {
         let np = neb_to_screen(canvas, u, at(poses, u.drag_index).pos);
         let dx = abs(q.x - np.x);
         let dy = abs(q.y - np.y);
-        let vx = faded(vec4(th.accent.rgb, 0.24), exp(-(dx * dx) * 0.45));
-        let hy = faded(vec4(th.accent.rgb, 0.24), exp(-(dy * dy) * 0.45));
-        return over(base_dot, over(vx, hy));
+        let vx = faded(vec4(th.accent2.rgb, 0.30), exp(-(dx * dx) * 0.42));
+        let hy = faded(vec4(th.accent2.rgb, 0.30), exp(-(dy * dy) * 0.42));
+        return over(grid_base, over(vx, hy));
     }
-    return base_dot;
+    return grid_base;
 }
 
-/// O(1) tone-mapped readout of the GPU-scattered edge & starlight buffer `edge_acc`
-/// (animated `<~` feedback pulse happens here in O(1) so `edge_splat` stays 100% cached!).
-fn draw_scattered_edges(edge_acc: Grid<IVec4>, u: UiState, th: ThemePalette, now: Float, q: Vec2) -> Vec4 {
-    let px = int(floor(q.x));
-    let py = int(floor(q.y));
+/// O(1) tone-mapped readout of the canvas-local `Grid<IVec2>` edge & half-res Galaxy starlight buffers.
+fn draw_scattered_edges(
+    edge_acc: Grid<IVec2>,
+    star_acc: Grid<IVec2>,
+    origin: Vec2,
+    u: UiState,
+    th: ThemePalette,
+    q: Vec2
+) -> Vec4 {
+    let lx = int(floor(q.x - origin.x));
+    let ly = int(floor(q.y - origin.y));
     let sz = size(edge_acc);
-    if px < 0 || py < 0 || px >= int(sz.x) || py >= int(sz.y) { return clear(); }
-    let raw = at(edge_acc, ivec2(px, py));
-    if raw.x <= 0 && raw.y <= 0 && raw.z <= 0 && raw.w <= 0 { return clear(); }
-
     let galaxy = is_galaxy_lod(u.cam_zoom);
-    let e_norm = float(raw.x) / (if galaxy { 210.0 } else { 220.0 });
-    let e_foc = float(raw.y) / 210.0;
-    let e_st = float(raw.z) / (if galaxy { 200.0 } else { 210.0 });
-    let e_star = float(raw.w) / 260.0;
-    let st_pulse = if galaxy { 1.0 } else { 0.78 + 0.22 * sin((q.x + q.y) * 0.045 - now * 3.4) };
+    let edge_raw = if lx >= 0 && ly >= 0 && lx < int(sz.x) && ly < int(sz.y) {
+        at(edge_acc, ivec2(lx, ly))
+    } else {
+        ivec2(0, 0)
+    };
+    let star_raw = if galaxy {
+        let ssz = size(star_acc);
+        let hx = int(floor((q.x - origin.x) * 0.5));
+        let hy = int(floor((q.y - origin.y) * 0.5));
+        if hx >= 0 && hy >= 0 && hx < int(ssz.x) && hy < int(ssz.y) {
+            at(star_acc, ivec2(hx, hy))
+        } else {
+            ivec2(0, 0)
+        }
+    } else {
+        ivec2(0, 0)
+    };
+    if edge_raw.x <= 0 && edge_raw.y <= 0 && star_raw.x <= 0 && star_raw.y <= 0 { return clear(); }
+    let e_norm = float(edge_raw.x) / (if galaxy { 210.0 } else { 220.0 });
+    let e_foc = float(edge_raw.y / 32768 + star_raw.y / 32768) / 52.5;
+    let e_st = float(edge_raw.y % 32768 + star_raw.y % 32768) / (if galaxy { 50.0 } else { 52.5 });
+    let e_star = float(star_raw.x) / 260.0;
 
     let a_norm = if galaxy { (1.0 - exp(-e_norm * 0.92)) * 0.64 } else { (1.0 - exp(-e_norm * 1.05)) * 0.44 };
     let a_foc = (1.0 - exp(-e_foc * 1.20)) * 0.90;
-    let a_st = (1.0 - exp(-e_st * 1.08)) * (if galaxy { 0.76 } else { 0.80 * st_pulse });
+    let a_st = (1.0 - exp(-e_st * 1.08)) * (if galaxy { 0.76 } else { 0.74 });
     let a_star = (1.0 - exp(-e_star * 0.88)) * 0.54;
 
     let wire_tint = if galaxy { mix(th.wire_rgb, th.accent.rgb, saturate(e_norm * 0.42)) } else { th.wire_rgb };
@@ -103,7 +145,6 @@ fn draw_live_drag_wire(
     ports: Rows<PortRow>,
     n_count: Int,
     port_count: Int,
-    now: Float,
     q: Vec2
 ) -> Vec4 {
     if u.drag_mode != 8 || u.wire_src_port < 0 || u.wire_src_port >= port_count { return clear(); }
@@ -115,7 +156,7 @@ fn draw_live_drag_wire(
     let nr = neb_node_screen_rect_for(canvas, u, at(poses, ps.node).pos, ns);
     let tot = if ps.is_output { max(1, ns.outputs) } else { max(1, ns.inputs) };
     let p_anchor = port_socket_screen_pos(nr, vflow, ps.is_output, ps.slot, tot, z);
-    let p_cur = pointer();
+    let p_cur = u.cut_b;
 
     let p0 = if ps.is_output { p_anchor } else { p_cur };
     let p3 = if ps.is_output { p_cur } else { p_anchor };
@@ -129,10 +170,9 @@ fn draw_live_drag_wire(
     if q.x < lo.x || q.y < lo.y || q.x > hi.x || q.y > hi.y { return clear(); }
 
     let dt = dist_cubic(p0, p1, p2, p3, q);
-    let pulse = 0.72 + 0.28 * sin(dt.y * 22.0 - now * 6.0);
     let detaching = !ps.is_output && ps.wired_from >= 0 && u.hover_port < 0 && length(p_cur - p_anchor) > 12.0;
     let wire_rgb = if detaching { vec3(1.0, 0.30, 0.38) } else { th.accent.rgb };
-    let glow = faded(vec4(wire_rgb, 0.32 * pulse), exp(-(dt.x * dt.x) / max(1.0, 9.0 * z * z)));
+    let glow = faded(vec4(wire_rgb, 0.30), exp(-(dt.x * dt.x) / max(1.0, 9.0 * z * z)));
     let core = faded(vec4(wire_rgb, 0.96), cover(dt.x - max(1.2, 1.5 * z)));
     let detach_tip = if detaching {
         let e = 4.2;
@@ -211,8 +251,9 @@ fn draw_nebula_node_capsule(
     let stack_back = if is_folded_lead {
         let s1 = Rect { lo: nr.lo + vec2(3.5 * z, 3.5 * z), hi: nr.hi + vec2(3.5 * z, 3.5 * z) };
         let s2 = Rect { lo: nr.lo + vec2(6.5 * z, 6.5 * z), hi: nr.hi + vec2(6.5 * z, 6.5 * z) };
-        let b2 = over(fill(s2, 0.0, vec4(th.card_rgb * 0.72, 0.64), q), outline(s2, 0.0, max(0.9, 1.0 * z), vec4(th.accent.rgb, 0.28), q));
-        let b1 = over(fill(s1, 0.0, vec4(th.card_rgb * 0.86, 0.80), q), outline(s1, 0.0, max(0.9, 1.0 * z), vec4(th.accent.rgb, 0.46), q));
+        let sbw = clamp(0.85 + 0.06 * z, 0.85, 1.05);
+        let b2 = over(fill(s2, 0.0, vec4(th.card_rgb * 0.72, 0.64), q), outline(s2, 0.0, sbw, vec4(th.accent.rgb, 0.28), q));
+        let b1 = over(fill(s1, 0.0, vec4(th.card_rgb * 0.86, 0.80), q), outline(s1, 0.0, sbw, vec4(th.accent.rgb, 0.46), q));
         over(b2, b1)
     } else { clear() };
 
@@ -241,11 +282,12 @@ fn draw_nebula_node_capsule(
         else if hovered { vec4(th.accent2.rgb, 0.28) }
         else { vec4(th.border_rgb, 0.14) };
 
-    let bw = if previewed || selected || dragging { max(1.2, 1.45 * z) } else { max(1.0, 1.05 * z) };
-    let glow_s = if previewed || selected || dragging { 0.18 } else if in_spotlight { 0.14 } else if hovered { 0.12 } else { 0.06 };
+    // Screen-space hairline border & accents so zooming to 2.4x stays CAD-crisp (never chunky!)
+    let bw = if previewed || selected || dragging { clamp(1.15 + 0.12 * z, 1.15, 1.45) } else { clamp(0.85 + 0.08 * z, 0.85, 1.05) };
+    let glow_s = if previewed || selected || dragging { 0.16 } else if in_spotlight { 0.12 } else if hovered { 0.10 } else { 0.05 };
     let card_box = ui_draw_sharp_box(nr, bw, vflow, bg_top, bg_bot, c0, c1, c2, glow_s, q);
 
-    let rail_w = max(1.4, 1.8 * z);
+    let rail_w = clamp(1.6 + 0.25 * z, 1.5, 2.2);
     let left_rail = if contains(nr, q) && (q.x - nr.lo.x) <= rail_w && (selected || previewed || in_spotlight || n.is_output || n.is_stateful) {
         let rv = saturate((q.y - nr.lo.y) / max(1.0, rect_size(nr).y));
         let rail_rgb = if previewed { th.accent2.rgb } else if selected || in_spotlight { th.accent.rgb } else if n.is_output { th.accent2.rgb } else { th.state_accent.rgb };
@@ -265,10 +307,26 @@ fn draw_nebula_node_capsule(
         draw_type_preview_atlas(type_atlas, n, thumbs, tr, tbd, q)
     } else { clear() };
 
-    let role_col = if n.is_output { th.accent2 } else if n.is_stateful { th.state_accent } else { vec4(th.dim.rgb, 0.78) };
-    let pip_r = 2.0 * z;
+    let role_col = if n.is_output { th.accent2 } else if n.is_stateful { th.state_accent } else { vec4(th.accent.rgb, 0.85) };
+    let pip_r = clamp(2.0 * z, 1.6, 2.8);
     let pip_c = vec2(nr.lo.x + 8.5 * z, nr.lo.y + 9.5 * z);
-    let badge_dot = fill(Rect { lo: pip_c - vec2(pip_r, pip_r), hi: pip_c + vec2(pip_r, pip_r) }, 0.0, role_col, q);
+    let pip_d = length(q - pip_c);
+    let pip_aura = if contains(nr, q) && q.y <= div_y + 2.0 * z {
+        faded(vec4(role_col.rgb, 0.22), exp(-(pip_d * pip_d) / max(1.0, 110.0 * z * z)))
+    } else { clear() };
+    let top_prism = if contains(nr, q) && (q.y - nr.lo.y) <= clamp(0.9 + 0.12 * z, 0.9, 1.2) {
+        let tu = saturate((q.x - nr.lo.x) / max(1.0, rect_size(nr).x));
+        let prgb = mix(c0.rgb, th.accent2.rgb, tu);
+        vec4(prgb, 0.38 * (1.0 - abs(tu * 2.0 - 1.0) * 0.65))
+    } else { clear() };
+    let heat_bar = if heat > 0.02 && contains(nr, q) && (nr.hi.y - q.y) <= clamp(1.3 + 0.15 * z, 1.2, 1.6) {
+        let hx = saturate((q.x - nr.lo.x) / max(1.0, rect_size(nr).x));
+        if hx <= heat {
+            let hrgb = mix(th.accent.rgb, mix(th.accent2.rgb, vec3(1.0, 0.72, 0.24), heat), hx / max(0.01, heat));
+            vec4(hrgb, 0.82)
+        } else { clear() }
+    } else { clear() };
+    let badge_dot = over(over(over(pip_aura, top_prism), heat_bar), fill(Rect { lo: pip_c - vec2(pip_r, pip_r), hi: pip_c + vec2(pip_r, pip_r) }, 0.0, role_col, q));
 
     let near_port_edge = if vflow { abs(q.y - nr.lo.y) <= 9.0 * z || abs(q.y - nr.hi.y) <= 9.0 * z } else { abs(q.x - nr.lo.x) <= 9.0 * z || abs(q.x - nr.hi.x) <= 9.0 * z };
     let wiring = u.drag_mode == 8 && u.wire_src_port >= 0 && u.wire_src_port < port_count;
@@ -308,14 +366,14 @@ fn draw_nebula_node_capsule(
                         else if p.previous { th.state_accent }
                         else if p.is_output { role_col }
                         else { vec4(th.wire_rgb, 0.85) };
-                    let sr = if is_hov || is_src { 3.8 * z } else if compat { (3.3 + 0.7 * breath) * z } else if unwired_in { 3.0 * z } else { 2.6 * z };
+                    let sr = if is_hov || is_src { clamp(3.6 * z, 3.0, 4.8) } else if compat { clamp((3.2 + 0.6 * breath) * z, 2.8, 4.4) } else if unwired_in { clamp(2.8 * z, 2.4, 3.8) } else { clamp(2.5 * z, 2.0, 3.4) };
                     let pin_r = Rect { lo: sp - vec2(sr, sr), hi: sp + vec2(sr, sr) };
                     let halo = if is_hov || compat || is_src {
-                        let hr = sr + 2.2 * z;
-                        outline(Rect { lo: sp - vec2(hr, hr), hi: sp + vec2(hr, hr) }, 0.0, 1.0 * z, vec4(scol.rgb, 0.78), q)
+                        let hr = sr + 2.0;
+                        outline(Rect { lo: sp - vec2(hr, hr), hi: sp + vec2(hr, hr) }, 0.0, clamp(0.85 + 0.10 * z, 0.85, 1.1), vec4(scol.rgb, 0.78), q)
                     } else { clear() };
                     let pin_px = if unwired_in && !is_hov && !is_src {
-                        over(fill(pin_r, 0.0, vec4(th.card_rgb, 0.94), q), outline(pin_r, 0.0, max(1.1, 1.2 * z), scol, q))
+                        over(fill(pin_r, 0.0, vec4(th.card_rgb, 0.94), q), outline(pin_r, 0.0, clamp(0.95 + 0.10 * z, 0.95, 1.15), scol, q))
                     } else {
                         fill(pin_r, 0.0, scol, q)
                     };
@@ -325,8 +383,8 @@ fn draw_nebula_node_capsule(
         }
     };
 
-    let ch_title = clamp(11.0 * z, 6.5, 22.0);
-    let ch_sub = clamp(8.8 * z, 5.5, 17.0);
+    let ch_title = clamp(13.2 * z, 8.0, 24.0);
+    let ch_sub = clamp(10.8 * z, 7.0, 19.0);
     let adv_t = ttf_advance(ch_title);
     let adv_s = ttf_advance(ch_sub);
 
@@ -337,7 +395,7 @@ fn draw_nebula_node_capsule(
         } else {
             let b_hov = u.hover_kind == 48 && u.hover_index == n.group;
             let b_bg = fill(br, 0.0, if is_folded_lead { vec4(th.accent.rgb, if b_hov { 0.42 } else { 0.24 }) } else if b_hov { vec4(th.btn_hover_rgb, 0.85) } else { vec4(th.btn_rgb, 0.42) }, q);
-            let b_bd = outline(br, 0.0, max(0.8, 0.9 * z), if is_folded_lead || b_hov { vec4(th.accent.rgb, 0.82) } else { vec4(th.border_rgb, 0.28) }, q);
+            let b_bd = outline(br, 0.0, clamp(0.8 + 0.06 * z, 0.8, 1.0), if is_folded_lead || b_hov { vec4(th.accent.rgb, 0.82) } else { vec4(th.border_rgb, 0.28) }, q);
             let chev_pt = if is_folded_lead { vec2(br.lo.x + 4.8 * z, rect_middle(br).y) } else { rect_middle(br) };
             let r_ch = 2.0 * z;
             let t_ch = max(0.85, 1.05 * z);
@@ -356,22 +414,22 @@ fn draw_nebula_node_capsule(
     // Single unified `ttf_glyph_uv` lookup across all 4 mutually-exclusive card text spans
     // (cuts 5 redundant inline font-sampler copies from `studio.view_nebula@1`!).
     let br_f = node_fold_badge_rect(nr, z);
-    let ch_b = clamp(8.4 * z, 5.5, 14.0);
+    let ch_b = clamp(10.2 * z, 6.8, 16.0);
     let adv_b = ttf_advance(ch_b);
     let b_rel = q - vec2(br_f.lo.x + 8.8 * z, rect_middle(br_f).y - ch_b * 0.5);
     let b_w = if is_grouped && is_folded_lead { digit_count(n.group_size) } else { 0 };
     let in_b = b_w > 0 && contains(br_f, q) && b_rel.x >= 0.0 && b_rel.y >= 0.0 && b_rel.y < ch_b && b_rel.x < float(b_w) * adv_b;
 
     let mw = if !is_grouped && live_ms > 0.005 { number_width(live_ms, 2) } else { 0 };
-    let m_rel = q - vec2(nr.hi.x - 6.5 * z - float(mw) * adv_s, nr.lo.y + 5.0 * z);
+    let m_rel = q - vec2(nr.hi.x - 6.0 * z - float(mw) * adv_s, nr.lo.y + 4.0 * z);
     let in_m = !in_b && mw > 0 && m_rel.x >= 0.0 && m_rel.y >= 0.0 && m_rel.y < ch_sub && m_rel.x < float(mw) * adv_s;
 
     let t_lim = if is_folded_lead { 10 } else if is_grouped { 9 } else { 12 };
-    let t_rel = q - vec2(nr.lo.x + 14.5 * z, nr.lo.y + 4.0 * z);
+    let t_rel = q - vec2(nr.lo.x + 14.0 * z, nr.lo.y + 3.0 * z);
     let in_t = !in_b && !in_m && t_rel.x >= 0.0 && t_rel.y >= 0.0 && t_rel.y < ch_title && t_rel.x < float(t_lim) * adv_t;
 
-    let s_rel = q - vec2(nr.lo.x + 8.5 * z, div_y + 3.0 * z);
-    let in_s = !in_b && !in_m && !in_t && s_rel.x >= 0.0 && s_rel.y >= 0.0 && s_rel.y < ch_sub && s_rel.x < 17.0 * adv_s;
+    let s_rel = q - vec2(nr.lo.x + 7.5 * z, div_y + 2.5 * z);
+    let in_s = !in_b && !in_m && !in_t && s_rel.x >= 0.0 && s_rel.y >= 0.0 && s_rel.y < ch_sub && s_rel.x < 16.0 * adv_s;
 
     let txt_px = if in_b || in_m || in_t || in_s {
         let ch_u = if in_b { ch_b } else if in_t { ch_title } else { ch_sub };
@@ -407,14 +465,15 @@ fn draw_nebula_canvas(
     timings: Rows<TimingRow>,
     ports: Rows<PortRow>,
     poses: Rows<NodePose>,
-    edge_acc: Grid<IVec4>,
+    edge_acc: Grid<IVec2>,
+    star_acc: Grid<IVec2>,
     node_pick: Grid<Int>,
+    origin: Vec2,
     u: UiState,
     th: ThemePalette,
     dr: Rect,
     canvas: Rect,
     s: Float,
-    now: Float,
     breath: Float,
     q: Vec2
 ) -> Vec4 {
@@ -427,11 +486,11 @@ fn draw_nebula_canvas(
 
     let raw_grid = draw_nebula_grid(canvas, u, th, poses, n_count, q);
     let grid_layer = vec4(raw_grid.rgb, raw_grid.a * edge_m);
-    let edge_layer = draw_scattered_edges(edge_acc, u, th, now, q);
+    let edge_layer = draw_scattered_edges(edge_acc, star_acc, origin, u, th, q);
 
     let psz = size(node_pick);
-    let hx = clamp(int(floor(q.x * 0.5)), 0, max(0, int(psz.x) - 1));
-    let hy = clamp(int(floor(q.y * 0.5)), 0, max(0, int(psz.y) - 1));
+    let hx = clamp(int(floor((q.x - origin.x) * 0.5)), 0, max(0, int(psz.x) - 1));
+    let hy = clamp(int(floor((q.y - origin.y) * 0.5)), 0, max(0, int(psz.y) - 1));
     let hit_key = at(node_pick, ivec2(hx, hy));
     let hit_idx = if hit_key >= 0 { hit_key % 65536 } else { -1 };
 
@@ -450,6 +509,6 @@ fn draw_nebula_canvas(
         }
     } else { clear() };
 
-    let drag_wire = draw_live_drag_wire(canvas, u, th, nodes, poses, ports, n_count, port_count, now, q);
+    let drag_wire = draw_live_drag_wire(canvas, u, th, nodes, poses, ports, n_count, port_count, q);
     return over(over(over(grid_layer, edge_layer), node_layer), drag_wire);
 }

@@ -74,7 +74,8 @@ kernel studio.command@1 {
             _ => true
         };
 
-        let op_code = if !valid_cmd || ck == 21 {
+        let is_step_op = ck == 20 && u.cmd_param == 8;
+        let op_code = if !valid_cmd || ck == 21 || is_step_op {
             -1
         } else if is_param {
             0
@@ -100,7 +101,13 @@ kernel studio.command@1 {
             else if is_np_op { np.name }
             else { z24 };
         let kernel_arr = if valid_cmd && ck == 20 && u.cmd_param == 5 && quick_n >= 0 { at(nodes, quick_n).kernel } else { z24 };
-        let raw_arr = if valid_cmd && ck == 21 { u.proto_buf } else { [0; 64] };
+        let raw_arr = if valid_cmd && ck == 21 {
+            proto_cmd_raw(u.cmd_seq, u.proto_buf).raw
+        } else if valid_cmd && is_step_op {
+            proto_cmd_pause_step(u.cmd_seq).raw
+        } else {
+            [0; 64]
+        };
 
         let need_text = valid_cmd && (ck == 8 || ck == 11 || ck == 14 || ck == 15);
         var text_arr = [0; 96];

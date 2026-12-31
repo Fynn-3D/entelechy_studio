@@ -8,6 +8,8 @@ use "types.ent";
 use "layout.ent";
 use "theme.ent";
 use "workbench.ent";
+use "emit_debug.ent";
+use "search.ent";
 use "ui_cards_ecs.ent";
 
 /// Parallel 64-thread Chrome ECS emitter using declarative `studio_workspace(win, s, u)`.
@@ -169,7 +171,7 @@ kernel studio.ui_emit@1 {
             };
         }
 
-        // 21..22: Pane A Tabs (`NEBULA` / `NODES`)
+        // 21..22: Pane A Tabs (`NEBULA` / `DEBUG`)
         let pa_vis = u.split_collapsed != 1;
         if id == 21 {
             return UiWidget {
@@ -181,27 +183,27 @@ kernel studio.ui_emit@1 {
         }
         if id == 22 {
             return UiWidget {
-                valid: true, visible: pa_vis, enabled: true, active: u.pane_a_tab == 1,
+                valid: true, visible: pa_vis, enabled: true, active: u.pane_a_tab == 1 || u.pane_a_tab == 2,
                 rect: ui_r2v(pane_tab_rect(pa, s, 1)), clip: pa4,
-                z: 50, region: 2, kind: 2, glyph: 1, action: 31, aux: 1, cursor: 1,
+                z: 50, region: 2, kind: 2, glyph: 5, action: 31, aux: 1, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
 
-        // 23: Nebula toolbar icon-strip toggle (`‹:` / `›`)
+        // 23: Floating Top-Left Nebula Canvas HUD toggle (`:›` / `‹`)
         let neb_tab = pa_vis && u.pane_a_tab == 0;
         if id == 23 {
             let tog_r = neb_toolbar_toggle_btn_rect(pa, s);
-            let fits = tog_r.lo.x > pane_tab_rect(pa, s, 1).hi.x + 2.0 * k;
+            let fits = rect_size(neb_canvas).x > 34.0 * k && rect_size(neb_canvas).y > 34.0 * k;
             return UiWidget {
                 valid: true, visible: neb_tab && fits, enabled: true, active: u.neb_icons_open,
-                rect: ui_r2v(tog_r), clip: pa4,
-                z: 58, region: 2, kind: 1, glyph: 1, action: 27, aux: -1, cursor: 1,
+                rect: ui_r2v(tog_r), clip: neb4,
+                z: 60, region: 2, kind: 1, glyph: 24, action: 27, aux: -1, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
 
-        // 24..33: All 10 collapsible & horizontally scrollable Nebula Toolbar tools
+        // 24..33: All 10 collapsible & horizontally scrollable Top-Left Nebula Canvas HUD tools
         if id >= 24 && id <= 33 {
             let ti = id - 24;
             let which = match ti { 0 => 9, 1 => 8, 2 => 0, 3 => 1, 4 => 2, 5 => 3, 6 => 4, 7 => 5, 8 => 6, _ => 7 };
@@ -217,27 +219,29 @@ kernel studio.ui_emit@1 {
             return UiWidget {
                 valid: true, visible: vis, enabled: true, active: is_act,
                 rect: ui_r2v(neb_tool_btn_rect_scrolled(pa, s, which, ns)), clip: n_strip4,
-                z: 52, region: 2, kind: 1, glyph: 12 + ti, action: act, aux: -1, cursor: 1,
+                z: 58, region: 2, kind: 1, glyph: 12 + ti, action: act, aux: -1, cursor: 1,
                 hint_slot: h_slot, hint_len: h_len, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
 
-        // 34..35: Pane B Tabs (`PARAMS` / `INSPECT`)
+        // 34: Pane B Tab 0 (`INSPECT` — unified Scene Params + Selected Node Inspector)
         let pb_vis = u.split_collapsed != 2;
+        let pb_scope_fits = pane_b_scope_pill_rect(pb, s, 0).lo.x > pane_tab_rect(pb, s, 1).hi.x + 6.0 * k;
         if id == 34 {
             return UiWidget {
-                valid: true, visible: pb_vis, enabled: true, active: u.pane_b_tab == 0,
+                valid: true, visible: pb_vis, enabled: true, active: u.pane_b_tab == 0 || u.pane_b_tab == 1,
                 rect: ui_r2v(pane_tab_rect(pb, s, 0)), clip: pb4,
-                z: 50, region: 3, kind: 2, glyph: 2, action: 50, aux: 0, cursor: 1,
+                z: 50, region: 3, kind: 2, glyph: 3, action: 50, aux: 0, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
+        // 35: Pane B `[SCENE]` scope toggle pill (right side of Pane B tabbar when inside INSPECT)
         if id == 35 {
             return UiWidget {
-                valid: true, visible: pb_vis, enabled: true, active: u.pane_b_tab == 1,
-                rect: ui_r2v(pane_tab_rect(pb, s, 1)), clip: pb4,
-                z: 50, region: 3, kind: 2, glyph: 3, action: 51, aux: 1, cursor: 1,
-                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+                valid: true, visible: pb_vis && u.pane_b_tab != 2 && pb_scope_fits, enabled: true, active: u.pane_b_tab == 0,
+                rect: ui_r2v(pane_b_scope_pill_rect(pb, s, 0)), clip: pb4,
+                z: 52, region: 3, kind: 2, glyph: 0, action: 50, aux: 0, cursor: 1,
+                hint_slot: 1, hint_len: 6, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
 
@@ -278,12 +282,15 @@ kernel studio.ui_emit@1 {
 
         // 41..46: All 6 Hover-Only Gradient Scrollbars (reading exact `total_h` from 64-slot `cards` in O(1))
         if id == 41 {
-            let max_s = if pa_vis && u.pane_a_tab == 1 { max(0.0, at(cards, 32).total_h - rect_size(pa_area).y) } else { 0.0 };
+            let dbg_open = u.pane_a_tab == 1 || u.pane_a_tab == 2;
+            let list_r = debug_list_rect(pa_area, s);
+            let pa_vh = rect_size(list_r).y;
+            let max_s = if pa_vis && dbg_open { max(0.0, at(cards, 40).total_h - pa_vh) } else { 0.0 };
             return UiWidget {
-                valid: true, visible: pa_vis && u.pane_a_tab == 1 && max_s > 1.0, enabled: true, active: false,
-                rect: ui_r2v(scrollbar_track_rect(pa_area, s)), clip: pa4,
+                valid: true, visible: pa_vis && dbg_open && max_s > 1.0, enabled: true, active: false,
+                rect: ui_r2v(scrollbar_track_rect(list_r, s)), clip: pa4,
                 z: 62, region: 5, kind: 7, glyph: 0, action: 60, aux: 0, cursor: 1,
-                hint_slot: -1, hint_len: 0, val0: u.pane_a_scroll, val1: max_s, val2: rect_size(pa_area).y
+                hint_slot: -1, hint_len: 0, val0: u.pane_a_scroll, val1: max_s, val2: pa_vh
             };
         }
         if id == 42 {
@@ -326,9 +333,9 @@ kernel studio.ui_emit@1 {
         if id == 46 {
             return UiWidget {
                 valid: true, visible: neb_tab && u.neb_icons_open && n_max_s > 1.0, enabled: true, active: false,
-                rect: ui_r2v(neb_hscroll_track_rect(pa, s)), clip: pa4,
-                z: 56, region: 5, kind: 6, glyph: 0, action: 60, aux: 5, cursor: 1,
-                hint_slot: -1, hint_len: 0, val0: ns, val1: n_max_s, val2: rect_size(n_strip).x
+                rect: ui_r2v(neb_hscroll_track_rect(pa, s)), clip: neb4,
+                z: 61, region: 5, kind: 6, glyph: 0, action: 60, aux: 5, cursor: 1,
+                hint_slot: -1, hint_len: 0, val0: n_max_s - ns, val1: n_max_s, val2: rect_size(n_strip).x
             };
         }
         if id == 47 {
@@ -340,37 +347,80 @@ kernel studio.ui_emit@1 {
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
-        // 48: Pane B Tab 2 (`PROTO` — Live Creation Protocol Console)
+        // 48: Pane B Tab 1 (`PROTO` — Live Creation Protocol Console, right next to `INSPECT`)
         if id == 48 {
             return UiWidget {
                 valid: true, visible: pb_vis, enabled: true, active: u.pane_b_tab == 2,
-                rect: ui_r2v(pane_tab_rect(pb, s, 2)), clip: pb4,
+                rect: ui_r2v(pane_tab_rect(pb, s, 1)), clip: pb4,
                 z: 50, region: 3, kind: 2, glyph: 4, action: 62, aux: 2, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
         // 49: `PROTO` RX JSON viewer vertical gradient scrollbar (aux = 6)
         if id == 49 {
-            let rx_r = proto_rx_rect(pb_area, s);
-            let rx_vh = max(16.0 * k, rect_size(rx_r).y - 20.0 * k);
+            let rx_r = proto_rx_rect(pb_area, s, u.proto_split);
+            let rx_vh = max(16.0 * k, rect_size(rx_r).y - 10.0 * k);
             let max_s = if pb_vis && u.pane_b_tab == 2 { max(0.0, at(cards, 0).total_h - rx_vh) } else { 0.0 };
             return UiWidget {
                 valid: true, visible: pb_vis && u.pane_b_tab == 2 && max_s > 1.0, enabled: true, active: false,
-                rect: ui_r2v(proto_rx_scrollbar_rect(pb_area, s)), clip: pb4,
+                rect: ui_r2v(proto_rx_scrollbar_rect(pb_area, s, u.proto_split)), clip: pb4,
                 z: 62, region: 5, kind: 7, glyph: 0, action: 60, aux: 6, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: u.proto_scroll, val1: max_s, val2: rx_vh
             };
         }
         // 50: `PROTO` live event timeline vertical gradient scrollbar (aux = 7)
         if id == 50 {
-            let log_r = proto_log_rect(pb_area, s);
+            let log_r = proto_log_rect(pb_area, s, u.proto_split);
             let log_vh = max(16.0 * k, rect_size(log_r).y);
             let max_s = if pb_vis && u.pane_b_tab == 2 { max(0.0, at(cards, 11).total_h - log_vh) } else { 0.0 };
             return UiWidget {
                 valid: true, visible: pb_vis && u.pane_b_tab == 2 && max_s > 1.0, enabled: true, active: false,
-                rect: ui_r2v(proto_log_scrollbar_rect(pb_area, s)), clip: pb4,
+                rect: ui_r2v(proto_log_scrollbar_rect(pb_area, s, u.proto_split)), clip: pb4,
                 z: 62, region: 5, kind: 7, glyph: 0, action: 60, aux: 7, cursor: 1,
                 hint_slot: -1, hint_len: 0, val0: u.proto_log_scroll, val1: max_s, val2: log_vh
+            };
+        }
+
+        // 51: Pane B `[NODE]` scope toggle pill (right side of Pane B tabbar when inside INSPECT)
+        if id == 51 {
+            let has_sel = u.selected_node >= 0 && u.selected_node < n_count;
+            return UiWidget {
+                valid: true, visible: pb_vis && u.pane_b_tab != 2 && pb_scope_fits, enabled: has_sel, active: u.pane_b_tab == 1,
+                rect: ui_r2v(pane_b_scope_pill_rect(pb, s, 1)), clip: pb4,
+                z: 52, region: 3, kind: 2, glyph: 0, action: 51, aux: 1, cursor: if has_sel { 1 } else { 0 },
+                hint_slot: 26, hint_len: 7, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 52: Floating Top-Left Nebula Canvas HUD pill backdrop click-swallow (`z = 54`, below buttons/toggle)
+        if id == 52 {
+            let fits = rect_size(neb_canvas).x > 34.0 * k && rect_size(neb_canvas).y > 34.0 * k;
+            return UiWidget {
+                valid: true, visible: neb_tab && fits, enabled: true, active: false,
+                rect: ui_r2v(neb_hud_pill_rect(pa, s, u.neb_icons_open, g_count > 0)), clip: neb4,
+                z: 54, region: 2, kind: 8, glyph: 0, action: 46, aux: -1, cursor: 0,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 53: Header always-visible Global Search (`Ctrl+K`) icon button (`[⌕]`)
+        if id == 53 {
+            let sr = hdr_search_btn_rect(dr, s);
+            return UiWidget {
+                valid: true, visible: sr.lo.x > dr.lo.x + 28.0 * k, enabled: true, active: u.search_open,
+                rect: ui_r2v(sr), clip: hdr4,
+                z: 62, region: 1, kind: 1, glyph: 25, action: 75, aux: -1, cursor: 1,
+                hint_slot: 47, hint_len: 6, val0: 0.0, val1: 0.0, val2: 0.0
+            };
+        }
+
+        // 54: Global Search Command Palette modal surface (`z = 92` when open)
+        if id == 54 {
+            return UiWidget {
+                valid: true, visible: u.search_open, enabled: true, active: u.search_open,
+                rect: ui_r2v(search_modal_rect(win, dr, s)), clip: win4,
+                z: 92, region: 6, kind: 8, glyph: 0, action: 76, aux: -1, cursor: 0,
+                hint_slot: -1, hint_len: 0, val0: 0.0, val1: 0.0, val2: 0.0
             };
         }
 
