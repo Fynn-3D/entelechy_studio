@@ -507,7 +507,6 @@ kernel studio.view@1 {
                     UiPrimBody.IconBtn { r, ink, bg: bbg, bd, p: pp, strip, slot, badge } => eval_icon_btn(icon_atlas, ui_v2r(r), ink, bbg, bd, pp, strip, slot, badge, q),
                     UiPrimBody.TabItem { r, ink, bg: bbg, accent, p: pp, glyph, active } => eval_tab_item(icon_atlas, ui_v2r(r), ink, bbg, accent, pp.x, glyph, active, th, now, q),
                     UiPrimBody.TextInline { col: tc2, p: pp, t0, t1, slot, len } => eval_text_inline(font_atlas, labels, slot, len, pp.xy, pp.z, t0, t1, tc2, q),
-                    UiPrimBody.Preview { bd, out_kind, thumb_slot } => draw_type_preview_kind(type_atlas, out_kind, thumb_slot, thumbs, ui_v2r(p.rect), bd, q),
                     UiPrimBody.Sash { span, p: pp, state, flags } => ui_draw_feathered_sash(ui_v2r(span), pp.x, (flags % 2) != 0, (flags / 2) != 0, th.sash_base, th.sash_inner, th.accent.rgb, th.accent2.rgb, th.ink.rgb, breath, (state % 2) != 0, (state / 2) != 0, pp.z, q),
                     UiPrimBody.Scrollbar { track, p: pp, state, horiz } => {
                         let hov = (state % 2) != 0;
@@ -529,6 +528,7 @@ kernel studio.view@1 {
                         5 => eval_pie(vec4(pp.x, pp.y, pp.z, breath), a0, a1, u, th, q),
                         6 => eval_probe(world, ui_v2r(p.rect), ui_v2r(v0), pp, th, q),
                         7 => eval_debug_scope(perf_hist, ui_v2r(p.rect), pp, th, now, q),
+                        8 => draw_type_preview_kind(type_atlas, a0, a1, thumbs, ui_v2r(p.rect), v0, q),
                         9 => pen_eval_swatch(world, ui_v2r(p.rect), v0, a0, a1, q),
                         _ => clear()
                     }

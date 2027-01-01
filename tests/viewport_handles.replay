@@ -1,0 +1,103 @@
+# Deterministic verification of Studio viewport interaction, typed command emission,
+# semantic Pixel Atom Pen, IR Lens discovery, and step/RGB fixes.
+scene ./viewport_handles.esn
+window 64 64 1
+
+# Frame 0: sync 3D lens + 2D handle, verify RGB unpack, step snap, 9-hop IR Lens, Semantic Pen, & `PLAY` typed ProtoCmd
+param cmd_case 1
+param step3d_id 0
+param step2d_id 0
+frame 0.000
+expect probe.result[0] > 0.89
+expect probe.result[1] > 0.39
+expect probe.result[1] < 0.41
+expect probe.result[2] < 0.11
+expect probe.result[3] = 0.5
+expect probe.result[4] = 0.0
+expect probe.result[5] = 0.0
+expect probe.result[6] = 2.0
+expect probe.result[7] = 1.0
+expect probe.result[8] = 123.0
+expect probe.result[9] = 42.0
+expect probe.result[10] = 3.25
+expect probe.result[11] = 1.0
+expect probe.result[12] = 4.0
+expect probe.result[17] = 5.0
+# `PLAY` (`cmd_case = 1`): row 0 typed `snapshot`, row 1 typed `pause { paused: false }`, row 2 typed `write { override: false }`, zero raw JSON!
+expect cmd.result[0].op.0 = 115
+expect cmd.result[0].slot.0 = 95
+expect cmd.result[0].raw.0 = 0
+expect cmd.result[1].op.0 = 112
+expect cmd.result[1].pause_mode = 1
+expect cmd.result[1].raw.0 = 0
+expect cmd.result[2].op.0 = 119
+expect cmd.result[2].clear = true
+expect cmd.result[2].raw.0 = 0
+
+# Frame 1: second sync frame completes 3D lens sync (`synced_now = true`, projects `aux_pt`) + verify `STOP` (`cmd_case = 2`) typed `restore` + `pause { paused: true, time: 3.5 }`
+param cmd_case 2
+param step3d_id 0
+param step2d_id 1
+frame 0.016
+expect cmd.result[0].op.0 = 114
+expect cmd.result[0].laws.0 = 99
+expect cmd.result[0].structure.0 = 99
+expect cmd.result[0].raw.0 = 0
+expect cmd.result[1].op.0 = 112
+expect cmd.result[1].pause_mode = 2
+expect cmd.result[1].time = 3.5
+expect cmd.result[1].raw.0 = 0
+
+# Frame 2: click directly on `@handle(dir3d)` tip + drag `@handle(point2d)` -> center (0.5, 0.5) + verify Free-Cam (`cmd_case = 4`) typed `write { override: true, val_count: 13 }`
+param cmd_case 4
+param step3d_id 1
+param step2d_id 2
+frame 0.032
+expect probe.result[18] = 2.0
+expect probe.result[19] > 0.49
+expect probe.result[19] < 0.51
+expect probe.result[20] > 0.49
+expect probe.result[20] < 0.51
+expect probe.result[21] = 50.0
+expect cmd.result[2].op.0 = 119
+expect cmd.result[2].node.0 = 101
+expect cmd.result[2].override = true
+expect cmd.result[2].val_count = 13
+expect cmd.result[2].raw.0 = 0
+
+# Frame 3: drag `@handle(dir3d)` (+90, +30) & Esc cancels `@handle(point2d)` (-> (0.25, 0.25))
+param step3d_id 2
+param step2d_id 3
+frame 0.048
+expect probe.result[13] = 2.0
+expect probe.result[14] > 0.99
+expect probe.result[14] < 1.01
+expect probe.result[15] > 0.05
+expect probe.result[19] > 0.24
+expect probe.result[19] < 0.26
+
+# Frame 4: Esc cancels `@handle(dir3d)` (-> (0, 1, 0))
+param step3d_id 3
+frame 0.064
+expect probe.result[13] = 2.0
+expect probe.result[16] > 0.99
+
+# Frame 5: click `PLAY` pill -> `vp_cmd_mode = 1`, `edit_time = 3.5`
+param step3d_id 4
+frame 0.080
+expect probe.result[22] = 1.0
+expect probe.result[23] = 3.5
+
+# Frame 6: click `STOP` pill while playing (`time = 5.25`) -> `vp_cmd_mode = 2`, keeps `edit_time = 3.5`
+param step3d_id 5
+frame 0.096
+expect probe.result[22] = 2.0
+expect probe.result[23] = 3.5
+
+# Frame 7 & 8: Free-Cam orbit drag in `EDIT` mode -> `free_cam = true`, `vp_cmd_mode = 4`
+param step3d_id 6
+frame 0.112
+param step3d_id 7
+frame 0.128
+expect probe.result[24] = 1.0
+expect probe.result[22] = 4.0

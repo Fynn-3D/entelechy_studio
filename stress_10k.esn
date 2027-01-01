@@ -86,8 +86,6 @@ node empty_pick_key: Rows<Int> { domain = 1; value = -1; }
 node empty_proto: Rows<Int> { domain = 1; value = 0; }
 node empty_debug_rank: Rows<Int> { domain = 16; value = -1; }
 node empty_search_hits: studio.empty_search_hits@1 { domain = 16; }
-node empty_param_handles: studio.empty_param_handles@1 { domain = 1; }
-node empty_world_time: studio.empty_world_time@1 { domain = 1; }
 node perf_hist_init: studio.perf_hist_init@1 { domain = 64; }
 
 node ui_cards_pre: studio.ui_cards_emit@1 {
@@ -115,9 +113,7 @@ node ui_state: studio.state_step@1 {
     widgets <- ui_widgets_pre.result;
     cards <- ui_cards_pre.result;
     status <- status.result;
-    world_time <- empty_world_time.result;
     params <- params;
-    param_handles <- empty_param_handles.result;
     nodes <- nodes.result;
     edges <- edges.result;
     ports <- ports;

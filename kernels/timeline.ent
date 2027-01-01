@@ -12,53 +12,6 @@ use "theme.ent";
 use "font.ent";
 use "workbench.ent";
 
-/// Extended StatusRow reading the Host's canonical `Time` primitive (`time: Float`).
-struct TlStatusRow {
-    loaded: Bool;
-    editable: Bool;
-    paused: Bool;
-    dirty: Bool;
-    thumbs_enabled: Bool;
-    can_undo: Bool;
-    can_redo: Bool;
-    preview_node: Int;
-    frame: Int;
-    time: Float;
-    fps: Float;
-    frame_ms: Float;
-    cpu_ms: Float;
-    gpu_ms: Float;
-    wait_ms: Float;
-    present_ms: Float;
-    node_count: Int;
-    edge_count: Int;
-    param_count: Int;
-    port_count: Int;
-    kernel_count: Int;
-    node_param_count: Int;
-    swatch_count: Int;
-    proto_log_count: Int;
-    world_w: Int;
-    world_h: Int;
-    scene: [Int; 24];
-    backend: [Int; 8];
-    status: [Int; 40];
-}
-
-fn tl_status_to_base(s: TlStatusRow) -> StatusRow {
-    return StatusRow {
-        loaded: s.loaded, editable: s.editable, paused: s.paused, dirty: s.dirty,
-        thumbs_enabled: s.thumbs_enabled, can_undo: s.can_undo, can_redo: s.can_redo,
-        preview_node: s.preview_node, frame: s.frame, fps: s.fps, frame_ms: s.frame_ms,
-        cpu_ms: s.cpu_ms, gpu_ms: s.gpu_ms, wait_ms: s.wait_ms, present_ms: s.present_ms,
-        node_count: s.node_count, edge_count: s.edge_count, param_count: s.param_count,
-        port_count: s.port_count, kernel_count: s.kernel_count, node_param_count: s.node_param_count,
-        swatch_count: s.swatch_count, proto_log_count: s.proto_log_count,
-        world_w: s.world_w, world_h: s.world_h,
-        scene: s.scene, backend: s.backend, status: s.status
-    };
-}
-
 /// Persistent state of the 4-Track × 8-Keyframe pure-`.ent` Timeline & F-Curve Sequencer.
 struct TimelineState {
     inited: Bool;
@@ -323,45 +276,11 @@ fn tl_autobind_tracks(params: Rows<ParamRow>, p_count: Int) -> [Int; 4] {
     return tp;
 }
 
-/// Builds `{"op":"pause","time":<sec>}` or `{"op":"pause","paused":<b >}` into 128-byte `raw`.
-fn tl_pause_raw(tr_cmd: Int, paused: Bool, seek_t: Float) -> [Int; 128] {
-    var raw = [0; 128];
-    if tr_cmd == 1 {
-        let t_str = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 112, 97, 117, 115, 101, 100, 34, 58, 116, 114, 117, 101, 125];
-        let f_str = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 112, 97, 117, 115, 101, 100, 34, 58, 102, 97, 108, 115, 101, 125];
-        if paused { loop 28 { let i = index(); raw[i] = t_str[i]; } }
-        else { loop 29 { let i = index(); raw[i] = f_str[i]; } }
-        return raw;
-    }
-    if tr_cmd == 3 {
-        let s_m = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 115, 116, 101, 112, 34, 58, 45, 49, 125];
-        loop 24 { let i = index(); raw[i] = s_m[i]; }
-        return raw;
-    }
-    if tr_cmd == 4 {
-        let s_p = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 115, 116, 101, 112, 34, 58, 49, 125];
-        loop 23 { let i = index(); raw[i] = s_p[i]; }
-        return raw;
-    }
-    if tr_cmd == 2 {
-        // `{"op":"pause","time":<val>}`
-        let pre = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 116, 105, 109, 101, 34, 58]; // 21
-        loop 21 { let i = index(); raw[i] = pre[i]; }
-        let nw = min(12, number_width(max(0.0, seek_t), 2));
-        loop 12 {
-            let i = index();
-            if i < nw { raw[21 + i] = number_code(max(0.0, seek_t), 2, i); }
-        }
-        raw[21 + nw] = 125; // '}'
-    }
-    return raw;
-}
-
 /// Steps one frame of the pure-`.ent` Timeline & F-Curve engine.
 fn timeline_step(
     prev: TimelineState,
     area: Rect,
-    st: TlStatusRow,
+    st: StatusRow,
     params: Rows<ParamRow>,
     drawer_open: Bool,
     blocked: Bool,

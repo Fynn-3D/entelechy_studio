@@ -12,6 +12,7 @@ fn st_tag_deck() -> Int { return 4; }
 fn st_tag_pie_ring() -> Int { return 5; }
 fn st_tag_probe_loupe() -> Int { return 6; }
 fn st_tag_debug_scope() -> Int { return 7; }
+fn st_tag_preview() -> Int { return 8; }
 
 fn st_theme_orb(r: Rect, clip: Vec4, k: Float, hovered: Bool, accent: Vec4, accent2: Vec4, bg: Vec4, bd: Vec4, fade_l: Bool, fade_r: Bool, strip_lo_x: Float, strip_hi_x: Float) -> UiPrim {
     return up_custom(
@@ -128,5 +129,19 @@ fn st_debug_scope(box_r: Rect, clip: Vec4, y_max: Float, cur_ms: Float, k: Float
         ivec4(0, 0, 0, 0),
         0,
         0
+    );
+}
+
+fn st_preview(r: Rect, clip: Vec4, out_kind: Int, thumb_slot: Int, bd_col: Vec4) -> UiPrim {
+    let z = vec4(0.0, 0.0, 0.0, 0.0);
+    return up_custom(
+        vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+        clip,
+        st_tag_preview(),
+        bd_col, z, z, z, z,
+        z,
+        ivec4(0, 0, 0, 0),
+        out_kind,
+        thumb_slot
     );
 }

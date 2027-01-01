@@ -182,39 +182,21 @@ fn tl_eval_canvas(
 
 // ---------------------------------------------------------------- standalone `timeline.esn` emitters & compositor
 
-kernel tchassis.blur_h@1 {
-    requires { field.read; field.write; input.read; }
-    input world: Image;
-    input workspace: Rows<UiWorkspace>;
-    input ui: Rows<TlChassisState>;
-    output result: Grid<Vec4 as unorm8>;
-    compute { return dock_blur_h_px(world, at(workspace, 0), at(ui, 0).drawer_collapsed, max(window(), vec2(320.0, 180.0)), scale(), coord()); }
-}
-
-kernel tchassis.blur_v@1 {
-    requires { field.read; field.write; input.read; }
-    input blur_h: Grid<Vec4 as unorm8>;
-    input workspace: Rows<UiWorkspace>;
-    input ui: Rows<TlChassisState>;
-    output result: Grid<Vec4 as unorm8>;
-    compute { return dock_blur_v_px(blur_h, at(workspace, 0), at(ui, 0).drawer_collapsed, max(window(), vec2(320.0, 180.0)), scale(), coord()); }
-}
-
 kernel tchassis.emit_chrome@1 {
     requires { field.read; field.write; input.read; }
     input ui: Rows<TlChassisState>;
     input workspace: Rows<UiWorkspace>;
-    input status: Rows<TlStatusRow>;
+    input status: Rows<StatusRow>;
     input widgets: Rows<UiWidget>;
     output result: Rows<UiPrim>;
-    compute { return dock_chassis_chrome_slot(element(), tc_to_dock(at(ui, 0)), at(workspace, 0), tl_status_to_base(at(status, 0)), widgets, max(window(), vec2(320.0, 180.0)), scale(), pointer(), true); }
+    compute { return dock_chassis_chrome_slot(element(), tc_to_dock(at(ui, 0)), at(workspace, 0), at(status, 0), widgets, max(window(), vec2(320.0, 180.0)), scale(), pointer(), true); }
 }
 
 kernel tchassis.emit_panel@1 {
     requires { field.read; field.write; input.read; }
     input ui: Rows<TlChassisState>;
     input workspace: Rows<UiWorkspace>;
-    input status: Rows<TlStatusRow>;
+    input status: Rows<StatusRow>;
     input params: Rows<ParamRow>;
     output result: Rows<UiPrim>;
     compute {

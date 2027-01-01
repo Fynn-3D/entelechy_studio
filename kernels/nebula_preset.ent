@@ -12,7 +12,8 @@ kernel nebula_preset.empty_params@1 {
             index: -1, valid: false, node: -1, scene_param: -1,
             name: [0; 24], kind: 0, widget: 0,
             value: 0.0, x: 0.0, y: 0.0, z: 0.0, w: 0.0,
-            default_value: 0.0, min: 0.0, max: 0.0, step: 0.0, overridden: false
+            default_value: 0.0, min: 0.0, max: 0.0, step: 0.0, overridden: false,
+            handle: [0; 12], handle_anchor: -1
         };
     }
 }

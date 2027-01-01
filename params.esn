@@ -89,17 +89,22 @@ node cards: params_chassis.cards@1 {
     domain = 32;
 }
 
-// 64px-aligned 1/4-res optical-quartz frosted backdrop blur (drawer-scissored early-out).
-node blur_h: params_chassis.blur_h@1 {
+node need_glass: params_chassis.need_glass@1 {
+    ui <- ui_state.result;
+    domain = 1;
+}
+
+// 64px-aligned 1/4-res optical-quartz frosted backdrop blur (`awake`-gated `0.00 ms` when collapsed!).
+node blur_h: studio.blur_h@1 {
+    awake = value(need_glass.result);
     world <- world;
     workspace <- workspace.result;
-    ui <- ui_state.result;
     domain = max(vec2(64, 64), floor(window() / vec2(256, 4)) * vec2(64, 1));
 }
-node blur_v: params_chassis.blur_v@1 {
+node blur_v: studio.blur_v@1 {
+    awake = value(need_glass.result);
     blur_h <- blur_h.result;
     workspace <- workspace.result;
-    ui <- ui_state.result;
     domain = size(blur_h);
 }
 

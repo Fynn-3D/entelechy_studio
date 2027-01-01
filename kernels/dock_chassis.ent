@@ -290,36 +290,7 @@ fn dock_chassis_header_cmd(dc: DockChassis) -> ProtoCmd {
     return proto_cmd_simple(dc.cmd_seq, code);
 }
 
-// ---------------------------------------------------------------- shared blur, chrome & compositor primitives
-
-fn dock_blur_h_px(world: Image, ws: UiWorkspace, collapsed: Bool, win: Vec2, s: Float, c_coord: Vec2) -> Vec4 {
-    if collapsed { return vec4(0.0, 0.0, 0.0, 1.0); }
-    let dst_sz = max(vec2(64.0, 64.0), floor(win / vec2(256.0, 4.0)) * vec2(64.0, 1.0));
-    let q = ((c_coord + 0.5) / dst_sz) * win;
-    if !near_rect(ws.drawer, q, 48.0 * ui_scale(s)) { return vec4(0.0, 0.0, 0.0, 1.0); }
-    let vp = ws.world_viewport;
-    let step = 2.6 * (win.x / dst_sz.x);
-    let o1 = step * 1.3846154;
-    let o2 = step * 3.2307692;
-    let c0 = sample_world_blur(world, vp, q) * 0.2270270;
-    let c1 = (sample_world_blur(world, vp, q + vec2(o1, 0.0)) + sample_world_blur(world, vp, q - vec2(o1, 0.0))) * 0.3162162;
-    let c2 = (sample_world_blur(world, vp, q + vec2(o2, 0.0)) + sample_world_blur(world, vp, q - vec2(o2, 0.0))) * 0.0702703;
-    return vec4(c0 + c1 + c2, 1.0);
-}
-
-fn dock_blur_v_px(blur_h: Grid<Vec4 as unorm8>, ws: UiWorkspace, collapsed: Bool, win: Vec2, s: Float, c_coord: Vec2) -> Vec4 {
-    if collapsed { return vec4(0.0, 0.0, 0.0, 1.0); }
-    let sz = vec2(float(max(1, size(blur_h).x)), float(max(1, size(blur_h).y)));
-    let uv = (c_coord + 0.5) / sz;
-    if !near_rect(ws.drawer, uv * win, 44.0 * ui_scale(s)) { return vec4(0.0, 0.0, 0.0, 1.0); }
-    let dy = 2.6 / sz.y;
-    let o1 = dy * 1.3846154;
-    let o2 = dy * 3.2307692;
-    let c0 = sample_blur_v(blur_h, uv, 0.0) * 0.2270270;
-    let c1 = (sample_blur_v(blur_h, uv, o1) + sample_blur_v(blur_h, uv, -o1)) * 0.3162162;
-    let c2 = (sample_blur_v(blur_h, uv, o2) + sample_blur_v(blur_h, uv, -o2)) * 0.0702703;
-    return vec4(c0 + c1 + c2, 1.0);
-}
+// ---------------------------------------------------------------- shared chrome & compositor primitives
 
 /// Optional live 11x11 Pixel Probe Magnifier Loupe (`slots 22..27` in `emit_chrome`).
 fn dock_chassis_probe_slot(id: Int, probe_enabled: Bool, cap_ptr: Bool, ws: UiWorkspace, win: Vec2, s: Float, th: ThemePalette, ptr: Vec2) -> UiPrim {
@@ -471,7 +442,7 @@ fn dock_chassis_chrome_slot(
 }
 
 fn dc_unpack_rgb(p: Int) -> Vec3 {
-    return vec3(float((p / 65536) % 256) / 255.0, float((p / 256) % 256) / 255.0, float(p % 256) / 255.0);
+    return vec3(float(p % 256) / 255.0, float((p / 256) % 256) / 255.0, float((p / 65536) % 256) / 255.0);
 }
 
 fn dc_strip_fade(p_lo: Float, p_hi: Float, fade_l: Bool, fade_r: Bool, k: Float, qx: Float) -> Float {

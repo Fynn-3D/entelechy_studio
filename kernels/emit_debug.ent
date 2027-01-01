@@ -505,7 +505,7 @@ fn emit_debug_slot(
         if sub == 1 {
             let tr = node_list_thumb_rect(rr, s);
             let tbd = if previewed { vec4(th.accent2.rgb, 0.85) } else if selected { vec4(th.accent.rgb, 0.65) } else { vec4(th.border_rgb, 0.32) };
-            return up_preview(tr, r4, n.out_kind, n.thumb_slot, tbd);
+            return st_preview(tr, r4, n.out_kind, n.thumb_slot, tbd);
         }
         let ch1 = 13.0 * k;
         let ch2 = 11.4 * k;

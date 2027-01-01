@@ -1,7 +1,7 @@
 # Pluggable Timeline & Optical GPU F-Curve Cartridge (`timeline.esn`) End-to-End Replay:
-# Verifies bottom-docked sequencer, `TlStatusRow.time` ingestion, 4-track auto-binding,
+# Verifies bottom-docked sequencer, `StatusRow.time` ingestion, 4-track auto-binding,
 # `I` / `+KEY` keyframe insertion, 1-click `DEMO` breathing curve, `DOPE <-> CURVE` toggle,
-# ruler scrubbing emitting BOTH `pause { time }` (row 0) AND live F-Curve `param` (row 1)!
+# ruler scrubbing emitting BOTH typed `pause { time }` (row 0) AND live F-Curve `param` (row 1)!
 scene ../timeline.esn
 window 1280 720 1
 
@@ -16,13 +16,14 @@ expect ui_state.result[0].tl.t_param.2 = 2
 expect ui_state.result[0].tl.playhead = 7.0
 expect ui_state.result[0].tl.curve_mode = false
 
-# 1. Click `|<` Rewind (18, 538) -> playhead snaps to 0.0s & emits `{"op":"pause","time":0.00}` on row 0
+# 1. Click `|<` Rewind (18, 538) -> playhead snaps to 0.0s & emits typed `pause { time: 0.0 }` on row 0
 pointer 18 538 down
 frame 0.016
 expect ui_state.result[0].tl.playhead = 0.0
 expect ui_state.result[0].tl.tr_cmd = 2
-expect cmd.result[0].raw.0 = 123
-expect cmd.result[0].raw.7 = 112
+expect cmd.result[0].op.0 = 112
+expect cmd.result[0].time = 0.0
+expect cmd.result[0].raw.0 = 0
 pointer 18 538 up
 frame 0.032
 

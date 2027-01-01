@@ -85,8 +85,9 @@ frame 0.272
 pointer 1214 42 down
 frame 0.288
 expect ui_state.result[0].cmd_kind = 7
-expect cmd.result[0].raw.0 = 123
-expect cmd.result[0].raw.21 = 49
+expect cmd.result[0].op.0 = 112
+expect cmd.result[0].step = 1
+expect cmd.result[0].raw.0 = 0
 pointer 1214 42 up
 frame 0.304
 pointer 1231 42 down

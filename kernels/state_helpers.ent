@@ -14,6 +14,10 @@ use "emit_debug.ent";
 fn snap_param_value(p: ParamRow, t: Float) -> Float {
     let rng = param_ui_range(p);
     let raw = mix(rng.x, rng.y, saturate(t));
+    if p.step > 0.0 {
+        let snapped = clamp(rng.x + round((raw - rng.x) / p.step) * p.step, rng.x, rng.y);
+        return if p.kind == 1 { round(snapped) } else { round(snapped * 10000.0) * 0.0001 };
+    }
     return if p.kind == 1 { round(raw) } else { round(raw * 1000.0) * 0.001 };
 }
 

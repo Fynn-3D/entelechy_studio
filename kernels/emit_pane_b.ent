@@ -3,15 +3,17 @@ use "text.entpkg";
 use "ui.entpkg";
 use "ui_ecs.entpkg";
 use "proto.entpkg";
+use "proto_panel.ent";
 use "types.ent";
 use "layout.ent";
 use "theme.ent";
 use "font.ent";
+use "studio_prims.ent";
 use "workbench.ent";
 use "emit_chrome.ent";
 use "emit_cards.ent";
 
-/// Maps Full Studio's `UiState` protocol fields into `proto.entpkg`'s `ProtoPanelState`.
+/// Maps Full Studio's `UiState` protocol fields into Studio's `ProtoPanelState`.
 fn studio_proto_state(u: UiState) -> ProtoPanelState {
     let hk = if u.hover_wid == 50 { 7 }
         else if u.hover_wid == 49 { 8 }
@@ -194,7 +196,7 @@ kernel studio.emit_pane_b@1 {
             let iw = min(rect_size(pv_card).x - 16.0 * k, 104.0 * k);
             let ih = iw * 0.75;
             let pc = rect_middle(pv_card);
-            return up_preview(Rect { lo: pc - vec2(iw * 0.5, ih * 0.5), hi: pc + vec2(iw * 0.5, ih * 0.5) }, body_clip, n.out_kind, n.thumb_slot, vec4(role_col.rgb, 0.70));
+            return st_preview(Rect { lo: pc - vec2(iw * 0.5, ih * 0.5), hi: pc + vec2(iw * 0.5, ih * 0.5) }, body_clip, n.out_kind, n.thumb_slot, vec4(role_col.rgb, 0.70));
         }
 
         // Slots 130..189: Up to 12 Input Ports (`cards[20..31]` x 5: card, dot, name, type_name, unwire X)

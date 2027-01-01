@@ -94,17 +94,17 @@ node debug_rank: debug_chassis.rank@1 {
     domain = 16;
 }
 
-// 64px-aligned 1/4-res optical-quartz frosted backdrop blur (drawer-scissored early-out).
-node blur_h: debug_chassis.blur_h@1 {
+// 64px-aligned 1/4-res optical-quartz frosted backdrop blur (`awake`-gated `0.00 ms` when collapsed!).
+node blur_h: studio.blur_h@1 {
+    awake = value(need_debug.result);
     world <- world;
     workspace <- workspace.result;
-    ui <- ui_state.result;
     domain = max(vec2(64, 64), floor(window() / vec2(256, 4)) * vec2(64, 1));
 }
-node blur_v: debug_chassis.blur_v@1 {
+node blur_v: studio.blur_v@1 {
+    awake = value(need_debug.result);
     blur_h <- blur_h.result;
     workspace <- workspace.result;
-    ui <- ui_state.result;
     domain = size(blur_h);
 }
 

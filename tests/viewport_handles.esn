@@ -1,0 +1,462 @@
+//! Deterministic End-to-End Verification Scene for Studio Viewport Handles, Free-Cam,
+//! `EDIT <-> PLAY` Typed Rollback, Semantic Pixel Atom Pen, IR Lens Discovery, and Bug Fixes:
+//!   - `dc_unpack_rgb` RGB channel order (`dock_chassis.ent`)
+//!   - `snap_param_value` declared `step` quantization (`state_helpers.ent`)
+//!   - `vp_discover_view_lens` exact IR `is_lens` & 10-hop DAG reachability (`viewport_cam.ent`)
+//!   - `pen_discover_surface_node` / `pen_sem_json_ch` / `pen_parse_semantic_reply` (`pixel_pen_sem.ent`)
+//!   - `@handle(dir3d)` & `@handle(point2d)` dragging + Esc rollback + `vec2` `.esn` formatting (`node_handle3d.ent`)
+//!   - Free-Cam orbit & `EDIT <-> PLAY` typed `ProtoCmd` (`snapshot` / `restore` / `pause` / `write`) (`command.ent`)
+use "geometry.entpkg";
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "proto.entpkg";
+use "../kernels/proto_panel.ent";
+use "../kernels/types.ent";
+use "../kernels/layout.ent";
+use "../kernels/graph_meta.ent";
+use "../kernels/theme.ent";
+use "../kernels/font.ent";
+use "../kernels/icon_atlas.ent";
+use "../kernels/color_wheel.ent";
+use "../kernels/workbench.ent";
+use "../kernels/glass.ent";
+use "../kernels/studio_prims.ent";
+use "../kernels/emit_chrome.ent";
+use "../kernels/dock_chassis.ent";
+use "../kernels/json_scan.ent";
+use "../kernels/pixel_pen_sem.ent";
+use "../kernels/pixel_pen.ent";
+use "../kernels/viewport_cam.ent";
+use "../kernels/node_handle3d.ent";
+use "../kernels/pie_menu.ent";
+use "../kernels/search.ent";
+use "../kernels/emit_debug.ent";
+use "../kernels/state_helpers.ent";
+use "../kernels/command.ent";
+
+param cmd_case: Int = 0;
+
+input lens_reply: Rows<Int> = text "{\"ok\":true,\"fields\":[\"eye.x\",\"eye.y\",\"eye.z\",\"ahead.x\",\"ahead.y\",\"ahead.z\",\"right.x\",\"right.y\",\"right.z\",\"up.x\",\"up.y\",\"up.z\",\"focal\"],\"values\":[0.0,1.5,5.0,0.0,-0.2,-0.9798,1.0,0.0,0.0,0.0,0.9798,-0.2,1.5]}";
+input sem_reply: Rows<Int> = text "{\"ok\":true,\"probe\":{\"nodes\":{\"main_gbuf.surface\":{\"value\":{\"id\":42,\"depth\":3.25,\"normal.x\":0.0,\"normal.y\":1.0,\"normal.z\":0.0}}}}}";
+
+kernel vh.nodes_3d@1 {
+    requires { field.write; }
+    output result: Rows<NodeRow>;
+    compute {
+        let i = element();
+        // 10-node chain (9 hops > old 6-hop cap): node 0 is `"eye_rig"` (no `"lens"` substring!) with `is_lens = true`.
+        let id0 = [101, 121, 101, 95, 114, 105, 103, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];       // "eye_rig"
+        let id1 = [115, 104, 97, 100, 111, 119, 95, 109, 97, 112, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];   // "shadow_map"
+        let id2 = [109, 97, 105, 110, 95, 103, 98, 117, 102, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];     // "main_gbuf"
+        let idn = [112, 97, 115, 115, 95, 48 + i, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];       // "pass_<i>"
+        let k_rast = [110, 97, 116, 105, 118, 101, 46, 114, 97, 115, 116, 101, 114, 105, 122, 101, 0, 0, 0, 0, 0, 0, 0, 0];
+        let k_cam = [99, 97, 109, 46, 114, 105, 103, 64, 49, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        return NodeRow {
+            index: i,
+            valid: true,
+            id: if i == 0 { id0 } else if i == 1 { id1 } else if i == 2 { id2 } else { idn },
+            kernel: if i == 1 || i == 2 { k_rast } else { k_cam },
+            inputs: if i == 0 { 0 } else { 1 },
+            outputs: 1,
+            first_port: 0,
+            port_span: 1,
+            group: -1, group_lead: -1, group_size: 0, group_name: [0; 16], group_count: 0,
+            out_kind: if i == 9 { 0 } else { 5 },
+            is_lens: i == 0,
+            is_stateful: false,
+            is_output: i == 9,
+            thumb_slot: -1,
+            ms: 0.1
+        };
+    }
+}
+
+kernel vh.raw_nodes_3d@1 {
+    requires { field.write; }
+    output result: Rows<RawNodeRow>;
+    compute {
+        let i = element();
+        let id0 = [101, 121, 101, 95, 114, 105, 103, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let idn = [112, 97, 115, 115, 95, 48 + i, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        return RawNodeRow {
+            index: i, valid: true,
+            id: if i == 0 { id0 } else { idn },
+            kernel: [99, 97, 109, 46, 114, 105, 103, 64, 49, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            inputs: if i == 0 { 0 } else { 1 }, outputs: 1, first_port: 0, port_span: 1,
+            out_type: if i == 0 { [82, 111, 119, 115, 60, 76, 101, 110, 115, 62, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } else { [73, 109, 97, 103, 101, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+            is_stateful: false, is_output: i == 9, thumb_slot: -1
+        };
+    }
+}
+
+kernel vh.edges_3d@1 {
+    requires { field.write; }
+    output result: Rows<EdgeRow>;
+    compute {
+        let i = element();
+        return EdgeRow {
+            index: i, valid: true, from: i, to: i + 1, previous: false,
+            from_port: [0; 16], to_port: [0; 16]
+        };
+    }
+}
+
+kernel vh.nodes_2d@1 {
+    requires { field.write; }
+    output result: Rows<NodeRow>;
+    compute {
+        return NodeRow {
+            index: 0, valid: true,
+            id: [100, 114, 97, 119, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            kernel: [117, 105, 46, 112, 97, 115, 115, 64, 49, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            inputs: 0, outputs: 1, first_port: 0, port_span: 1,
+            group: -1, group_lead: -1, group_size: 0, group_name: [0; 16], group_count: 0,
+            out_kind: 0, is_lens: false, is_stateful: false, is_output: true, thumb_slot: -1, ms: 0.1
+        };
+    }
+}
+
+kernel vh.params@1 {
+    requires { field.write; }
+    output result: Rows<ParamRow>;
+    compute {
+        let i = element();
+        // 0: scene scalar with declared step = 0.25
+        if i == 0 {
+            return ParamRow {
+                index: 0, valid: true, node: -1, scene_param: 0,
+                name: [115, 116, 101, 112, 112, 101, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                kind: 0, widget: 0, value: 0.25, x: 0.25, y: 0.0, z: 0.0, w: 0.0,
+                default_value: 0.25, min: 0.0, max: 1.0, step: 0.25, overridden: false,
+                handle: [0; 12], handle_anchor: -1
+            };
+        }
+        // 1: node 2 primary `@handle(point3d)` at (0.0, 0.5, 0.0)
+        if i == 1 {
+            return ParamRow {
+                index: 1, valid: true, node: 2, scene_param: -1,
+                name: [112, 111, 115, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                kind: 4, widget: 0, value: 0.0, x: 0.0, y: 0.5, z: 0.0, w: 0.0,
+                default_value: 0.0, min: 0.0, max: 0.0, step: 0.0, overridden: false,
+                handle: [112, 111, 105, 110, 116, 51, 100, 0, 0, 0, 0, 0], handle_anchor: -1
+            };
+        }
+        // 2: node 2 secondary `@handle(dir3d)` anchored to param 1, initial (0, 1, 0)
+        if i == 2 {
+            return ParamRow {
+                index: 2, valid: true, node: 2, scene_param: -1,
+                name: [100, 105, 114, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                kind: 4, widget: 0, value: 0.0, x: 0.0, y: 1.0, z: 0.0, w: 0.0,
+                default_value: 0.0, min: 0.0, max: 0.0, step: 0.0, overridden: false,
+                handle: [100, 105, 114, 51, 100, 0, 0, 0, 0, 0, 0, 0], handle_anchor: 1
+            };
+        }
+        // 3: node 0 `@handle(point2d)` Vec2 (kind=3) at (0.25, 0.25)
+        return ParamRow {
+            index: 3, valid: true, node: 0, scene_param: -1,
+            name: [117, 118, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            kind: 3, widget: 0, value: 0.25, x: 0.25, y: 0.25, z: 0.0, w: 0.0,
+            default_value: 0.25, min: 0.0, max: 1.0, step: 0.0, overridden: false,
+            handle: [112, 111, 105, 110, 116, 50, 100, 0, 0, 0, 0, 0], handle_anchor: -1
+        };
+    }
+}
+
+kernel vh.empty_ports@1 {
+    requires { field.write; }
+    output result: Rows<PortRow>;
+    compute {
+        return PortRow { index: 0, valid: false, node: -1, slot: 0, is_output: false, previous: false, wired_from: -1, name: [0; 16], type_name: [0; 24] };
+    }
+}
+
+kernel vh.empty_kernels@1 {
+    requires { field.write; }
+    output result: Rows<KernelRow>;
+    compute {
+        return KernelRow { index: 0, valid: false, id: [0; 24], category: [0; 12], domain_expr: [0; 32], inputs: 0, outputs: 0, out_type: [0; 24] };
+    }
+}
+
+kernel vh.ui_for_cmd@1 {
+    requires { field.write; }
+    param mode: Int = 0;
+    output result: Rows<UiState>;
+    compute {
+        let base_q = [0; 12];
+        let base_g = [0; 32];
+        let h_base = h3d_init();
+        let l_id = [101, 121, 101, 95, 114, 105, 103, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let h = NodeHandle3D {
+            ..h_base,
+            has_3d: true,
+            view_mode: 1,
+            lens_node_idx: 0,
+            lens_node_id: l_id,
+            lens_synced: true,
+            edit_time: 3.5,
+            vp_cmd_mode: mode
+        };
+        return UiState {
+            dock_edge: 0, drawer_extent: 0.0, drawer_collapsed: false, split_viewport: false,
+            hdr_icons_open: false, neb_icons_open: false, insp_icons_open: false,
+            hdr_icon_scroll: 0.0, neb_icon_scroll: 0.0,
+            theme_id: 0, glass_opacity: 0.62,
+            split_ratio: 0.56, split_collapsed: 0, pane_a_tab: 0, pane_b_tab: 0,
+            pane_a_scroll: 0.0, pane_b_scroll: 0.0, inspect_scroll: 0.0,
+            proto_scroll: 0.0, proto_log_scroll: 0.0, proto_split: 0.42, proto_filter: 0, proto_sel_seq: 0,
+            proto_focus: false, proto_buf: [0; 64], proto_len: 0, pen: pixel_pen_init(), h3d: h,
+            layout_mode: 1, layout_epoch: 0, nebula_ticks: 0,
+            cam_pos: vec2(0.0, 0.0), cam_zoom: 0.78, snap_enabled: true,
+            thumbs_enabled: false, prev_st_thumbs: false, groups_inited: false, group_folded: base_g,
+            focus_group: -1, focus_last_group: -1, focus_fade: 0.0, selected_node: 2,
+            add_menu_open: false, add_scroll: 0.0, add_cat: 0, add_query: base_q, add_qlen: 0,
+            wire_src_port: -1, hover_port: -1,
+            pie_open: false, pie_pos: vec2(640.0, 360.0), pie_hover: -1, pie_from_tab: false,
+            rmb_down: false, rmb_start: vec2(0.0, 0.0), rmb_dragged: false, probe_enabled: false,
+            last_click_t: -10.0, last_frame_t: -10.0, prev_scene_sig: 0, last_click_hk: 0, last_click_hi: -1,
+            num_edit_kind: 0, num_edit_idx: -1, num_edit_buf: base_q, num_edit_len: 0,
+            color_open_kind: 0, color_open_idx: -1, color_sliders_mode: false,
+            color_hsv_owner: -1, color_hsv: vec3(0.0, 0.0, 1.0),
+            sel_op: 0, sel_target: -1,
+            sel_box_lo: vec2(0.0, 0.0), sel_box_hi: vec2(0.0, 0.0),
+            box_lo: vec2(0.0, 0.0), box_hi: vec2(0.0, 0.0),
+            cut_a: vec2(0.0, 0.0), cut_b: vec2(0.0, 0.0), drag_world_delta: vec2(0.0, 0.0),
+            search_open: false, search_query: [0; 16], search_qlen: 0, search_sel: 0,
+            prev_down: false, prev_pan_down: false,
+            prev_key_a: false, prev_key_s: false, prev_key_z: false, prev_key_y: false,
+            prev_key_f: false, prev_key_g: false, prev_key_t: false, prev_key_p: false,
+            prev_key_tab: false, prev_key_enter: false, prev_key_del: false, prev_key_bs: false, prev_key_esc: false,
+            prev_key_k: false, prev_key_up: false, prev_key_down: false,
+            drag_mode: 0, drag_moved: false, drag_index: -1, drag_chan: 0,
+            drag_value: 0.0, drag_rgba: vec4(0.0, 0.0, 0.0, 1.0),
+            drag_anchor: vec2(0.0, 0.0), drag_orig: vec2(0.0, 0.0), drag_preview_edge: -1,
+            hover_kind: 0, hover_index: -1, hover_wid: -1,
+            cmd_seq: 10, cmd_kind: 0, cmd_param: -1, cmd_aux: -1,
+            cmd_value: 0.0, cmd_rgba: vec4(0.0, 0.0, 0.0, 1.0),
+            capture_ptr: false, capture_kbd: false, cursor_id: 0
+        };
+    }
+}
+
+kernel vh.h3d_init@1 {
+    requires { field.write; }
+    output result: Rows<NodeHandle3D>;
+    compute { return h3d_init(); }
+}
+
+/// Steps 3D `h3d_step` across frames (`step_id`: 0=sync, 1=click dir3d, 2=drag dir3d, 3=esc cancel,
+/// 4=click PLAY, 5=click STOP, 6=free-cam orbit start, 7=free-cam orbit drag).
+kernel vh.step_3d@1 {
+    requires { field.read; field.write; }
+    param step_id: Int = 0;
+    input prev_h: Rows<NodeHandle3D>;
+    input nodes3d: Rows<NodeRow>;
+    input edges3d: Rows<EdgeRow>;
+    input params: Rows<ParamRow>;
+    input l_rep: Rows<Int>;
+    output result: Rows<NodeHandle3D>;
+    compute {
+        let p = at(prev_h, 0);
+        let ws = ui_solve_workspace(vec2(1280.0, 720.0), 1.0, UiDockSpec {
+            dock_edge: 0, drawer_extent: 0.0, drawer_collapsed: true,
+            split_viewport: false, split_ratio: 0.5, split_collapsed: 0,
+            header_h: 30.0, tabbar_h: 28.0, pad_x: 10.0, pad_y: 6.0
+        });
+        let vis = pen_visible_world_rect(ws, 0, true);
+        let pill = vp_pill_rect(vis, true, 1.0);
+        let play_pt = rect_middle(vp_btn_rect(pill, 2, 1.0));
+        let stop_pt = rect_middle(vp_btn_rect(pill, 1, 1.0));
+        let st = StatusRow {
+            loaded: true, editable: true, paused: step_id != 5, dirty: false, thumbs_enabled: false,
+            can_undo: false, can_redo: false, preview_node: -1, frame: 10, time: if step_id == 5 { 5.25 } else { 3.5 },
+            fps: 60.0, frame_ms: 1.0, cpu_ms: 0.5, gpu_ms: 0.5, wait_ms: 0.0, present_ms: 0.0,
+            node_count: 10, edge_count: 9, param_count: 1, port_count: 1, kernel_count: 1,
+            node_param_count: 3, swatch_count: 0, proto_log_count: 0,
+            world_w: 1280, world_h: 720, scene: [0; 24], backend: [0; 8], status: [0; 40]
+        };
+        let q = match step_id {
+            1 => p.aux_pt,
+            2 => p.aux_pt + vec2(90.0, 30.0),
+            3 => p.aux_pt + vec2(90.0, 30.0),
+            4 => play_pt,
+            5 => stop_pt,
+            6 => vec2(200.0, 500.0),
+            7 => vec2(320.0, 480.0),
+            _ => vec2(640.0, 360.0)
+        };
+        let down = step_id == 1 || step_id == 2 || step_id == 3 || step_id == 4 || step_id == 5 || step_id == 6 || step_id == 7;
+        let clicked = step_id == 1 || step_id == 4 || step_id == 5 || step_id == 6;
+        let k_esc = step_id == 3;
+        return h3d_step(
+            p, ws, 0, true, st, params, nodes3d, edges3d, l_rep, 2,
+            false, false, q, down, clicked, false, false, false, false, false, 0.0,
+            false, false, false, false, false, k_esc, 1.0
+        );
+    }
+}
+
+/// Steps 2D `@handle(point2d)` across frames (`step_id`: 0=sync, 1=click point2d, 2=drag to center, 3=esc cancel).
+kernel vh.step_2d@1 {
+    requires { field.read; field.write; }
+    param step_id: Int = 0;
+    input prev_h: Rows<NodeHandle3D>;
+    input nodes2d: Rows<NodeRow>;
+    input edges3d: Rows<EdgeRow>;
+    input params: Rows<ParamRow>;
+    input l_rep: Rows<Int>;
+    output result: Rows<NodeHandle3D>;
+    compute {
+        let p = at(prev_h, 0);
+        let ws = ui_solve_workspace(vec2(1280.0, 720.0), 1.0, UiDockSpec {
+            dock_edge: 0, drawer_extent: 0.0, drawer_collapsed: true,
+            split_viewport: false, split_ratio: 0.5, split_collapsed: 0,
+            header_h: 30.0, tabbar_h: 28.0, pad_x: 10.0, pad_y: 6.0
+        });
+        let st = StatusRow {
+            loaded: true, editable: true, paused: true, dirty: false, thumbs_enabled: false,
+            can_undo: false, can_redo: false, preview_node: -1, frame: 10, time: 3.5,
+            fps: 60.0, frame_ms: 1.0, cpu_ms: 0.5, gpu_ms: 0.5, wait_ms: 0.0, present_ms: 0.0,
+            node_count: 1, edge_count: 0, param_count: 1, port_count: 1, kernel_count: 1,
+            node_param_count: 3, swatch_count: 0, proto_log_count: 0,
+            world_w: 1280, world_h: 720, scene: [0; 24], backend: [0; 8], status: [0; 40]
+        };
+        let q = match step_id {
+            1 => p.aux_pt,
+            2 => vec2(640.0, 360.0),
+            3 => vec2(640.0, 360.0),
+            _ => vec2(10.0, 10.0)
+        };
+        let down = step_id == 1 || step_id == 2 || step_id == 3;
+        let clicked = step_id == 1;
+        let k_esc = step_id == 3;
+        return h3d_step(
+            p, ws, 0, true, st, params, nodes2d, edges3d, l_rep, 0,
+            false, false, q, down, clicked, false, false, false, false, false, 0.0,
+            false, false, false, false, false, k_esc, 1.0
+        );
+    }
+}
+
+kernel vh.probe@1 {
+    requires { field.read; field.write; }
+    input nodes3d: Rows<NodeRow>;
+    input edges3d: Rows<EdgeRow>;
+    input params: Rows<ParamRow>;
+    input s_rep: Rows<Int>;
+    input h3d: Rows<NodeHandle3D>;
+    input h2d: Rows<NodeHandle3D>;
+    output result: Rows<Float>;
+    compute {
+        let packed = 230 + 102 * 256 + 26 * 65536;
+        let rgb = dc_unpack_rgb(packed);
+        let p0 = at(params, 0);
+        let snap_hi = snap_param_value(p0, 0.38);
+        let snap_lo = snap_param_value(p0, 0.12);
+        let l_idx = vp_discover_view_lens(nodes3d, edges3d, 10, 9, -1);
+        let surf = pen_discover_surface_node(nodes3d, 10);
+        let pen0 = PixelPenState {
+            ..pixel_pen_init(),
+            pin_count: 1, last_px: 320, last_py: 180, cmd_kind: 1,
+            sem_node_idx: surf.x,
+            sem_node_id: at(nodes3d, clamp(surf.x, 0, 9)).id,
+            sem_port_surface: surf.y != 0
+        };
+        let pen_ch0 = pen_sem_json_ch(pen0, 0);
+        let pen_parsed = pen_parse_semantic_reply(pen0, s_rep);
+        let h3 = at(h3d, 0);
+        let h2 = at(h2d, 0);
+        let p2d_ch8 = proto_node_param_esn_ch(at(params, 3), 0.0, vec4(h2.cmd_val.x, h2.cmd_val.y, 0.0, 1.0), true, 8);
+
+        let i = element();
+        return match i {
+            0 => rgb.r,
+            1 => rgb.g,
+            2 => rgb.b,
+            3 => snap_hi,
+            4 => snap_lo,
+            5 => float(l_idx),
+            6 => float(surf.x),
+            7 => float(surf.y),
+            8 => float(pen_ch0),
+            9 => float(pen_parsed.sem_prim_id),
+            10 => pen_parsed.sem_depth,
+            11 => pen_parsed.sem_normal.y,
+            12 => float(h3.aux_kind),
+            13 => float(h3.cmd_kind),
+            14 => length(h3.cmd_val),
+            15 => abs(h3.cmd_val.x),
+            16 => h3.cmd_val.y,
+            17 => float(h2.aux_kind),
+            18 => float(h2.cmd_kind),
+            19 => h2.cmd_val.x,
+            20 => h2.cmd_val.y,
+            21 => float(p2d_ch8),
+            22 => float(h3.vp_cmd_mode),
+            23 => h3.edit_time,
+            _ => if h3.free_cam { 1.0 } else { 0.0 }
+        };
+    }
+}
+
+kernel vh.view@1 {
+    requires { field.write; }
+    output result: Image;
+    compute { return vec4(0.04, 0.05, 0.08, 1.0); }
+}
+
+param step3d_id: Int = 0;
+param step2d_id: Int = 0;
+
+node nodes3d: vh.nodes_3d@1 { domain = 10; }
+node raw_nodes3d: vh.raw_nodes_3d@1 { domain = 10; }
+node edges3d: vh.edges_3d@1 { domain = 9; }
+node nodes2d: vh.nodes_2d@1 { domain = 1; }
+node params: vh.params@1 { domain = 4; }
+node ports: vh.empty_ports@1 { domain = 1; }
+node kernels: vh.empty_kernels@1 { domain = 1; }
+node ui_cmd: vh.ui_for_cmd@1 { mode = cmd_case; domain = 1; }
+node h3d_init: vh.h3d_init@1 { domain = 1; }
+
+node h3d_3d: vh.step_3d@1 {
+    step_id = step3d_id;
+    prev_h <~ h3d_3d.result from h3d_init.result;
+    nodes3d <- nodes3d.result;
+    edges3d <- edges3d.result;
+    params <- params.result;
+    l_rep <- lens_reply;
+    domain = 1;
+}
+
+node h3d_2d: vh.step_2d@1 {
+    step_id = step2d_id;
+    prev_h <~ h3d_2d.result from h3d_init.result;
+    nodes2d <- nodes2d.result;
+    edges3d <- edges3d.result;
+    params <- params.result;
+    l_rep <- lens_reply;
+    domain = 1;
+}
+
+node cmd: studio.command@1 {
+    ui <- ui_cmd.result;
+    params <- params.result;
+    nodes <- raw_nodes3d.result;
+    ports <- ports.result;
+    kernels <- kernels.result;
+    domain = 3;
+}
+
+node probe: vh.probe@1 {
+    nodes3d <- nodes3d.result;
+    edges3d <- edges3d.result;
+    params <- params.result;
+    s_rep <- sem_reply;
+    h3d <- h3d_3d.result;
+    h2d <- h3d_2d.result;
+    domain = 25;
+}
+
+node view: vh.view@1 { domain = window(); }
+output result <- view.result;

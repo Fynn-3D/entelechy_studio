@@ -4,6 +4,7 @@ use "text.entpkg";
 use "ui.entpkg";
 use "ui_ecs.entpkg";
 use "proto.entpkg";
+use "proto_panel.ent";
 use "types.ent";
 use "layout.ent";
 use "theme.ent";
@@ -167,6 +168,13 @@ kernel chassis.cmd@1 {
         if c.pen.cmd_kind != 0 { return pixel_pen_cmd(c.pen, c.cmd_seq); }
         return proto_panel_cmd(c.proto, c.cmd_seq);
     }
+}
+
+kernel chassis.need_glass@1 {
+    requires { field.read; field.write; }
+    input ui: Rows<ChassisState>;
+    output result: Rows<Int>;
+    compute { return if at(ui, 0).drawer_collapsed { 0 } else { 1 }; }
 }
 
 kernel chassis.route@1 {

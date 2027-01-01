@@ -80,9 +80,16 @@ kernel tchassis.workspace@1 {
 kernel tchassis.widgets@1 {
     requires { field.read; field.write; input.read; }
     input ui: Rows<TlChassisState>;
-    input status: Rows<TlStatusRow>;
+    input status: Rows<StatusRow>;
     output result: Rows<UiWidget>;
-    compute { return dock_chassis_widget_slot(element(), tc_to_dock(at(ui, 0)), tl_status_to_base(at(status, 0)), max(window(), vec2(320.0, 180.0)), scale()); }
+    compute { return dock_chassis_widget_slot(element(), tc_to_dock(at(ui, 0)), at(status, 0), max(window(), vec2(320.0, 180.0)), scale()); }
+}
+
+kernel tchassis.need_glass@1 {
+    requires { field.read; field.write; }
+    input ui: Rows<TlChassisState>;
+    output result: Rows<Int>;
+    compute { return if at(ui, 0).drawer_collapsed { 0 } else { 1 }; }
 }
 
 kernel tchassis.state_init@1 {
@@ -99,13 +106,12 @@ kernel tchassis.state_step@1 {
     requires { field.read; field.write; input.read; time.read; }
     input previous: Rows<TlChassisState>;
     input widgets: Rows<UiWidget>;
-    input status: Rows<TlStatusRow>;
+    input status: Rows<StatusRow>;
     input params: Rows<ParamRow>;
     output result: Rows<TlChassisState>;
     compute {
         let prev = at(previous, 0);
         let st = at(status, 0);
-        let base_st = tl_status_to_base(st);
         let win = max(window(), vec2(320.0, 180.0));
         let s = scale();
         let q = pointer();
@@ -122,7 +128,7 @@ kernel tchassis.state_step@1 {
 
         let dc0 = tc_to_dock(prev);
         let ws = dock_chassis_workspace(win, s, dc0);
-        let dc1 = dock_chassis_step(dc0, widgets, base_st, win, s, q, down, clicked, released, wy, k_z, k_y, k_s, press_z, press_y, press_s);
+        let dc1 = dock_chassis_step(dc0, widgets, st, win, s, q, down, clicked, released, wy, k_z, k_y, k_s, press_z, press_y, press_s);
 
         let area = dock_chassis_plugin_area(ws.body, s);
         let blocked = prev.drag_mode != 0 || dc1.drag_mode != 0 || dc1.hover_wid >= 0;
@@ -143,52 +149,33 @@ kernel tchassis.state_step@1 {
 }
 
 /// Multi-row Creation Protocol emitter (`domain = 5`):
-///   row 0    = Header / Transport / Seek (`pause`)
+///   row 0    = Header / Transport / Seek (typed `pause`)
 ///   rows 1..4 = Up to 4 simultaneous animated `param` tracks!
 kernel tchassis.cmd@1 {
     requires { field.read; field.write; }
     input ui: Rows<TlChassisState>;
     input params: Rows<ParamRow>;
-    output result: Rows<StudioProtoCmd>;
+    output result: Rows<ProtoCmd>;
     compute {
         let slot = element();
         let c = at(ui, 0);
-        let z20 = [0; 20]; let z24 = [0; 24]; let z96 = [0; 96]; let z224 = [0; 224];
-        let empty = StudioProtoCmd {
-            id: 0, op: [0; 16], name: z24, node: z20, member: z24, kernel: z24, text: z96, raw: z224,
-            value_kind: 0, value: 0.0, vec: vec4(0.0, 0.0, 0.0, 1.0), enabled: false, clear: false, list: false
-        };
         if slot == 0 {
-            if c.cmd_kind != 0 {
-                let hc = dock_chassis_header_cmd(tc_to_dock(c));
-                return StudioProtoCmd {
-                    id: hc.id, op: hc.op, name: hc.name, node: hc.node, member: hc.member,
-                    kernel: hc.kernel, text: hc.text, raw: widen_raw64_224(hc.raw),
-                    value_kind: hc.value_kind, value: hc.value, vec: hc.vec,
-                    enabled: hc.enabled, clear: hc.clear, list: hc.list
-                };
-            }
-            if c.tl.tr_cmd != 0 {
-                return StudioProtoCmd { ..empty, id: c.cmd_seq, raw: widen_raw128_224(tl_pause_raw(c.tl.tr_cmd, c.tl.tr_paused, c.tl.tr_seek)) };
-            }
-            return empty;
+            if c.cmd_kind != 0 { return dock_chassis_header_cmd(tc_to_dock(c)); }
+            if c.tl.tr_cmd == 1 { return proto_cmd_pause_set(c.cmd_seq, c.tl.tr_paused); }
+            if c.tl.tr_cmd == 2 { return proto_cmd_seek_time(c.cmd_seq, c.tl.tr_seek); }
+            if c.tl.tr_cmd == 3 { return proto_cmd_pause_step_n(c.cmd_seq, -1); }
+            if c.tl.tr_cmd == 4 { return proto_cmd_pause_step_n(c.cmd_seq, 1); }
+            return proto_cmd_empty();
         }
         let tr = slot - 1;
         if tr >= 0 && tr < 4 && c.tl.emit_mask[tr] != 0 {
             let pi = c.tl.t_param[tr];
             if pi >= 0 && pi < size(params) {
                 let p = at(params, pi);
-                return StudioProtoCmd {
-                    ..empty,
-                    id: c.cmd_seq * 8 + slot,
-                    op: proto_op_name(0),
-                    name: p.name,
-                    value_kind: if p.kind == 1 { 1 } else { 0 },
-                    value: c.tl.emit_val[tr]
-                };
+                return proto_cmd_param_scalar(c.cmd_seq * 8 + slot, p.name, p.kind == 1, c.tl.emit_val[tr]);
             }
         }
-        return empty;
+        return proto_cmd_empty();
     }
 }
 

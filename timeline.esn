@@ -32,7 +32,7 @@ use "kernels/timeline_chassis.ent";
 use "kernels/timeline_view.ent";
 
 input world: Image = stage;
-input status: Rows<TlStatusRow> = "__world__/status.json";
+input status: Rows<StatusRow> = "__world__/status.json";
 input params: Rows<ParamRow> = "__world__/params.json";
 
 node ascii: studio.ascii_codes@1 { domain = 95; }
@@ -67,17 +67,21 @@ node widgets: tchassis.widgets@1 {
     status <- status;
     domain = 24;
 }
+node need_glass: tchassis.need_glass@1 {
+    ui <- ui_state.result;
+    domain = 1;
+}
 
-node blur_h: tchassis.blur_h@1 {
+node blur_h: studio.blur_h@1 {
+    awake = value(need_glass.result);
     world <- world;
     workspace <- workspace.result;
-    ui <- ui_state.result;
     domain = max(vec2(64, 64), floor(window() / vec2(256, 4)) * vec2(64, 1));
 }
-node blur_v: tchassis.blur_v@1 {
+node blur_v: studio.blur_v@1 {
+    awake = value(need_glass.result);
     blur_h <- blur_h.result;
     workspace <- workspace.result;
-    ui <- ui_state.result;
     domain = size(blur_h);
 }
 

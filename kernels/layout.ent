@@ -5,6 +5,7 @@
 use "ui.entpkg";
 use "ui_ecs.entpkg";
 use "proto.entpkg";
+use "proto_panel.ent";
 use "types.ent";
 
 // ---------------------------------------------------------------- declarative workspace bridge (`ui_ecs.entpkg`)

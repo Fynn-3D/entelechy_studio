@@ -13,6 +13,7 @@ use "text.entpkg";
 use "ui.entpkg";
 use "ui_ecs.entpkg";
 use "proto.entpkg";
+use "kernels/proto_panel.ent";
 use "kernels/types.ent";
 use "kernels/layout.ent";
 use "kernels/theme.ent";
@@ -47,7 +48,7 @@ node font_atlas: studio.font_bake@1 {
 }
 node icon_atlas: studio.icon_bake@1 { domain = vec2(512, 128); }
 
-// Pluggable Studio Docking Chassis state + mounted `proto.entpkg` panel plugin.
+// Pluggable Studio Docking Chassis state + mounted Studio `PROTO` panel plugin.
 node ui_init: chassis.state_init@1 { domain = 1; }
 node widgets_pre: chassis.widgets@1 {
     ui <~ ui_state.result from ui_init.result;
@@ -71,18 +72,22 @@ node widgets: chassis.widgets@1 {
     status <- status;
     domain = 24;
 }
+node need_glass: chassis.need_glass@1 {
+    ui <- ui_state.result;
+    domain = 1;
+}
 
-// 64px-aligned 1/4-res frosted glass backdrop blur (drawer-scissored early-out).
-node blur_h: chassis.blur_h@1 {
+// 64px-aligned 1/4-res frosted glass backdrop blur (`awake`-gated `0.00 ms` when collapsed!).
+node blur_h: studio.blur_h@1 {
+    awake = value(need_glass.result);
     world <- world;
     workspace <- workspace.result;
-    ui <- ui_state.result;
     domain = max(vec2(64, 64), floor(window() / vec2(256, 4)) * vec2(64, 1));
 }
-node blur_v: chassis.blur_v@1 {
+node blur_v: studio.blur_v@1 {
+    awake = value(need_glass.result);
     blur_h <- blur_h.result;
     workspace <- workspace.result;
-    ui <- ui_state.result;
     domain = size(blur_h);
 }
 

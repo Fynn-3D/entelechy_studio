@@ -252,6 +252,12 @@ kernel studio.node_cross_out@1 {
 
 /// Pass 3 (cached `0.00 ms` steady-state): produces Studio's enriched `NodeRow` with canonical groups,
 /// natural output/cross-group lead nodes, and pure-`.ent` data-type classifications!
+/// True when a node's raw IR output type is `Lens` or `Rows<Lens>`.
+fn gm_is_lens_type(ty: [Int; 24]) -> Bool {
+    return gm_eq24(ty, [76, 101, 110, 115, 0, 0, 0, 0, 0, 0, 0, 0], 4)
+        || gm_eq24(ty, [82, 111, 119, 115, 60, 76, 101, 110, 115, 62, 0, 0], 10);
+}
+
 kernel studio.enrich_nodes@1 {
     requires { field.read; field.write; }
     input raw: Rows<RawNodeRow>;
@@ -264,6 +270,7 @@ kernel studio.enrich_nodes@1 {
         let rn = at(raw, i);
         let empty_gn = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         let okind = if rn.valid { gm_classify_out_kind(rn.kernel, rn.out_type) } else { 0 };
+        let lens_out = rn.valid && gm_is_lens_type(rn.out_type);
 
         if !rn.valid || n > 512 || n < 2 {
             return NodeRow {
@@ -281,6 +288,7 @@ kernel studio.enrich_nodes@1 {
                 group_name: empty_gn,
                 group_count: 0,
                 out_kind: okind,
+                is_lens: lens_out,
                 is_stateful: rn.is_stateful,
                 is_output: rn.is_output,
                 thumb_slot: rn.thumb_slot,
@@ -330,6 +338,7 @@ kernel studio.enrich_nodes@1 {
             group_name: if gid >= 0 { mk.key } else { empty_gn },
             group_count: info.x,
             out_kind: okind,
+            is_lens: lens_out,
             is_stateful: rn.is_stateful,
             is_output: rn.is_output,
             thumb_slot: rn.thumb_slot,

@@ -9,6 +9,7 @@ use "text.entpkg";
 use "ui.entpkg";
 use "ui_ecs.entpkg";
 use "proto.entpkg";
+use "proto_panel.ent";
 use "types.ent";
 use "layout.ent";
 use "theme.ent";
@@ -227,13 +228,10 @@ fn pixel_pen_step(
     };
 }
 
-/// Emits 64-byte `ProtoCmd` for standalone `proto.esn` Pixel Atom Pen actions.
+/// Emits 128-byte `ProtoCmd` for standalone `proto.esn` Pixel Atom Pen actions.
 fn pixel_pen_cmd(pen: PixelPenState, seq_id: Int) -> ProtoCmd {
     if pen.cmd_kind == 0 { return proto_cmd_empty(); }
-    let r128 = pixel_pen_sem_raw(pen);
-    var raw = [0; 64];
-    loop 64 { let k = index(); raw[k] = r128[k]; }
-    return ProtoCmd { ..proto_cmd_empty(), id: seq_id, raw: raw };
+    return proto_cmd_raw128(seq_id, pixel_pen_sem_raw(pen));
 }
 
 // ---------------------------------------------------------------- bus-bar `UiPrim` slots (`28..35` in `emit_chrome`)

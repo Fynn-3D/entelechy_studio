@@ -23,18 +23,6 @@ use "pixel_pen.ent";
 use "viewport_cam.ent";
 use "node_handle3d.ent";
 
-kernel studio.empty_param_handles@1 {
-    requires { field.write; }
-    output result: Rows<ParamHandleRow>;
-    compute { return ParamHandleRow { index: -1, handle: [0; 12], handle_anchor: -1 }; }
-}
-
-kernel studio.empty_world_time@1 {
-    requires { field.write; }
-    output result: Rows<StudioTimeRow>;
-    compute { return StudioTimeRow { time: 0.0 }; }
-}
-
 kernel studio.state_init@1 {
     requires { field.write; }
     param split_collapsed_init: Int = 0;
@@ -90,9 +78,7 @@ kernel studio.state_step@1 {
     input widgets: Rows<UiWidget>;
     input cards: Rows<UiCard>;
     input status: Rows<StatusRow>;
-    input world_time: Rows<StudioTimeRow>;
     input params: Rows<ParamRow>;
-    input param_handles: Rows<ParamHandleRow>;
     input nodes: Rows<NodeRow>;
     input edges: Rows<EdgeRow>;
     input ports: Rows<PortRow>;
@@ -221,11 +207,10 @@ kernel studio.state_step@1 {
         // DAG-Reflected Viewport Interaction, Studio Free-Cam & `EDIT <-> PLAY` (`node_handle3d.ent`)
         let h3d_blocked = pen_blocked || next_pen.active || pen_took_bus || in_studio_ui(q, win, s, prev_u);
         let h3d_keys_ok = !typing_busy && !mod_ctrl && !prev_u.pie_open;
-        let w_time = if size(world_time) > 0 { at(world_time, 0).time } else { 0.0 };
         let h3d_proto_open = !prev_u.drawer_collapsed && prev_u.split_collapsed != 2 && prev_u.split_collapsed != 3 && prev_u.pane_b_tab == 2;
         let next_h3d = h3d_step(
-            prev_u.h3d, ws, prev_u.dock_edge, prev_u.drawer_collapsed, st, w_time,
-            params, param_handles, nodes, edges, reply,
+            prev_u.h3d, ws, prev_u.dock_edge, prev_u.drawer_collapsed, st,
+            params, nodes, edges, reply,
             if prev_u.selected_node < n_count { prev_u.selected_node } else { -1 },
             h3d_blocked, h3d_proto_open, q, down, clicked, released, rmb_down, mmb_down, k_shift, k_alt, wheel().y,
             h3d_keys_ok && k_g, h3d_keys_ok && key(88), h3d_keys_ok && k_y, h3d_keys_ok && k_z, k_enter, k_esc, s

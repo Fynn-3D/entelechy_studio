@@ -491,6 +491,13 @@ kernel params_chassis.cmd@1 {
     }
 }
 
+kernel params_chassis.need_glass@1 {
+    requires { field.read; field.write; }
+    input ui: Rows<ParamsChassisState>;
+    output result: Rows<Int>;
+    compute { return if at(ui, 0).drawer_collapsed { 0 } else { 1 }; }
+}
+
 kernel params_chassis.route@1 {
     requires { field.read; field.write; input.read; }
     input ui: Rows<ParamsChassisState>;

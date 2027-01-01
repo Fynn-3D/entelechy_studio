@@ -1,9 +1,10 @@
 // Curated 4-Theme Palette System + Glass Transparency Helpers:
-//   0 = SOUL    (Soul Amethyst Obsidian / 灵魂紫黑)
-//   1 = NOIR    (Dark Anime Crimson-Rose Cyber-Noir / 黑化二次元)
+//   0 = SOUL    (Soul Amethyst Obsidian)
+//   1 = NOIR    (Dark Anime Crimson-Rose Cyber-Noir)
 //   2 = BLENDER (Blender 4.x Pro Slate & Orange)
-//   3 = MONO    (Minimalist Pure Obsidian Monochrome / 极简黑)
+//   3 = MONO    (Minimalist Pure Obsidian Monochrome)
 use "proto.entpkg";
+use "proto_panel.ent";
 
 struct ThemePalette {
     glass_tint: Vec3;
@@ -105,7 +106,7 @@ fn get_theme(theme_id: Int) -> ThemePalette {
             sheen: vec3(0.028, 0.028, 0.030)
         };
     }
-    // 0 (Default): SOUL — Soul Amethyst Obsidian (灵魂紫黑)
+    // 0 (Default): SOUL — Soul Amethyst Obsidian
     return ThemePalette {
         glass_tint: vec3(0.050, 0.034, 0.080),
         hdr_rgb: vec3(0.056, 0.036, 0.092),

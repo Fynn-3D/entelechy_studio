@@ -5,6 +5,7 @@ use "text.entpkg";
 use "ui.entpkg";
 use "ui_ecs.entpkg";
 use "proto.entpkg";
+use "proto_panel.ent";
 use "types.ent";
 use "layout.ent";
 use "theme.ent";
@@ -16,24 +17,6 @@ use "json_scan.ent";
 use "pixel_pen_sem.ent";
 use "pixel_pen.ent";
 use "chassis.ent";
-
-kernel chassis.blur_h@1 {
-    requires { field.read; field.write; input.read; }
-    input world: Image;
-    input workspace: Rows<UiWorkspace>;
-    input ui: Rows<ChassisState>;
-    output result: Grid<Vec4 as unorm8>;
-    compute { return dock_blur_h_px(world, at(workspace, 0), at(ui, 0).drawer_collapsed, max(window(), vec2(320.0, 180.0)), scale(), coord()); }
-}
-
-kernel chassis.blur_v@1 {
-    requires { field.read; field.write; input.read; }
-    input blur_h: Grid<Vec4 as unorm8>;
-    input workspace: Rows<UiWorkspace>;
-    input ui: Rows<ChassisState>;
-    output result: Grid<Vec4 as unorm8>;
-    compute { return dock_blur_v_px(blur_h, at(workspace, 0), at(ui, 0).drawer_collapsed, max(window(), vec2(320.0, 180.0)), scale(), coord()); }
-}
 
 kernel chassis.emit_chrome@1 {
     requires { field.read; field.write; input.read; }

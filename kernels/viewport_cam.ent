@@ -14,8 +14,9 @@ use "json_scan.ent";
 use "pixel_pen_sem.ent";
 use "pixel_pen.ent";
 
-/// Walks `edges` backward from `preview_node` (if pinned) or primary `output` node (up to 6 hops)
-/// to find the exact upstream `Lens` producer driving the currently viewed picture (`-1` for 2D views!).
+/// Walks `edges` backward from `preview_node` (if pinned) or primary `output` node (up to 16 hops,
+/// 256 nodes, 1024 edges) to find the exact upstream `Lens` producer driving the currently viewed
+/// picture (`-1` for 2D views!). Prefers exact IR `out_type == "Lens" | "Rows<Lens>"` (`n.is_lens`).
 fn vp_discover_view_lens(
     nodes: Rows<NodeRow>,
     edges: Rows<EdgeRow>,
@@ -23,7 +24,7 @@ fn vp_discover_view_lens(
     e_count: Int,
     preview_node: Int
 ) -> Int {
-    let lim = min(max(0, min(n_count, size(nodes))), 64);
+    let lim = min(max(0, min(n_count, size(nodes))), 256);
     if lim <= 0 { return -1; }
     var root = if preview_node >= 0 && preview_node < lim { preview_node } else { -1 };
     if root < 0 {
@@ -34,16 +35,19 @@ fn vp_discover_view_lens(
     }
     if root < 0 { return -1; }
 
-    var reach = [0; 64];
-    reach[root] = 1;
-    let elim = min(max(0, min(e_count, size(edges))), 256);
-    loop 6 {
+    // 256-bit reachability mask (`8 x 32` bits).
+    var reach = [0; 8];
+    reach[root / 32] = reach[root / 32] | (1 << (root % 32));
+    let elim = min(max(0, min(e_count, size(edges))), 1024);
+    loop 16 {
         var added = 0;
         loop elim {
             let e = at(edges, index());
             if e.valid && e.from >= 0 && e.from < lim && e.to >= 0 && e.to < lim {
-                if reach[e.to] != 0 && reach[e.from] == 0 {
-                    reach[e.from] = 1;
+                let to_hit = (reach[e.to / 32] & (1 << (e.to % 32))) != 0;
+                let from_hit = (reach[e.from / 32] & (1 << (e.from % 32))) != 0;
+                if to_hit && !from_hit {
+                    reach[e.from / 32] = reach[e.from / 32] | (1 << (e.from % 32));
                     added += 1;
                 }
             }
@@ -58,10 +62,11 @@ fn vp_discover_view_lens(
     var best_sc = 0;
     loop lim {
         let i = index();
-        if reach[i] != 0 {
+        if (reach[i / 32] & (1 << (i % 32))) != 0 {
             let n = at(nodes, i);
-            if n.valid && (str20_contains(n.id, pat_lens, 4) || str24_contains(n.kernel, pat_lens, 4)) {
-                var sc = 100;
+            let name_hint = str20_contains(n.id, pat_lens, 4) || str24_contains(n.kernel, pat_lens, 4);
+            if n.valid && (n.is_lens || name_hint) {
+                var sc = if n.is_lens { 200 } else { 100 };
                 if str20_len(n.id) == 4 && str20_contains(n.id, pat_lens, 4) { sc += 60; }
                 if str20_contains(n.id, pat_init, 4) { sc -= 50; }
                 if str20_contains(n.id, pat_zero, 1) { sc -= 45; }
@@ -93,59 +98,23 @@ fn vp_cam_init_from_lens(l: Lens, pivot_hint: Vec3) -> Vec4 {
     return vec4(yaw, pitch, dist, max(0.25, l.focal));
 }
 
-// ---------------------------------------------------------------- Char-at-Index JSON Builders (0 array-branch words!)
-
-fn vp_write_lens_ch(node_id: [Int; 20], l: Lens, k: Int) -> Int {
-    let nlen = str20_len(node_id);
-    if nlen <= 0 { return 0; }
-    let pre = [123, 34, 111, 112, 34, 58, 34, 119, 114, 105, 116, 101, 34, 44, 34, 110, 111, 100, 101, 34, 58, 34];
-    if k < 22 { return pre[k]; }
-    if k < 22 + nlen { return node_id[k - 22]; }
-    let mid = [34, 44, 34, 111, 118, 101, 114, 114, 105, 100, 101, 34, 58, 116, 114, 117, 101, 44, 34, 118, 97, 108, 117, 101, 115, 34, 58, 91];
-    let km = k - (22 + nlen);
-    if km < 28 { return mid[km]; }
-    var rem = km - 28;
-    let vals = [
+/// Packs a `Lens` into the 13-float payload array expected by typed `proto_cmd_write_override`.
+fn vp_lens_to_values16(l: Lens) -> [Float; 16] {
+    return [
         l.eye.x, l.eye.y, l.eye.z,
         l.ahead.x, l.ahead.y, l.ahead.z,
         l.right.x, l.right.y, l.right.z,
         l.up.x, l.up.y, l.up.z,
-        l.focal
+        l.focal, 0.0, 0.0, 0.0
     ];
-    var out = 0;
-    var done = false;
-    loop 13 {
-        if done { break; }
-        let vi = index();
-        if vi > 0 {
-            if rem == 0 { out = 44; done = true; break; }
-            rem -= 1;
-        }
-        let w = number_width(vals[vi], 3);
-        if rem < w {
-            out = number_code(vals[vi], 3, rem);
-            done = true;
-            break;
-        }
-        rem -= w;
-    }
-    if done { return out; }
-    if rem == 0 { return 93; }  // ']'
-    if rem == 1 { return 125; } // '}'
-    return 0;
 }
 
-fn vp_clear_lens_ch(node_id: [Int; 20], k: Int) -> Int {
-    let nlen = str20_len(node_id);
-    if nlen <= 0 { return 0; }
-    let pre = [123, 34, 111, 112, 34, 58, 34, 119, 114, 105, 116, 101, 34, 44, 34, 110, 111, 100, 101, 34, 58, 34];
-    if k < 22 { return pre[k]; }
-    if k < 22 + nlen { return node_id[k - 22]; }
-    let suf = [34, 44, 34, 111, 118, 101, 114, 114, 105, 100, 101, 34, 58, 102, 97, 108, 115, 101, 125];
-    let ks = k - (22 + nlen);
-    return if ks < 19 { suf[ks] } else { 0 };
+/// Canonical Studio edit snapshot slot name `"__edit__"` (`[Int; 24]`).
+fn vp_edit_slot_name() -> [Int; 24] {
+    return [95, 95, 101, 100, 105, 116, 95, 95, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 }
 
+/// Char-at-index builder for `{"op":"read","node":"<id>","from":0,"count":1}` (<= 62 bytes).
 fn vp_read_lens_ch(node_id: [Int; 20], k: Int) -> Int {
     let nlen = str20_len(node_id);
     if nlen <= 0 { return 0; }
@@ -155,33 +124,6 @@ fn vp_read_lens_ch(node_id: [Int; 20], k: Int) -> Int {
     let suf = [34, 44, 34, 102, 114, 111, 109, 34, 58, 48, 44, 34, 99, 111, 117, 110, 116, 34, 58, 49, 125];
     let ks = k - (21 + nlen);
     return if ks < 21 { suf[ks] } else { 0 };
-}
-
-fn vp_slot_op_ch(is_restore: Bool, k: Int) -> Int {
-    if !is_restore {
-        let txt = [123, 34, 111, 112, 34, 58, 34, 115, 110, 97, 112, 115, 104, 111, 116, 34, 44, 34, 115, 108, 111, 116, 34, 58, 34, 95, 95, 101, 100, 105, 116, 95, 95, 34, 125];
-        return if k < 35 { txt[k] } else { 0 };
-    }
-    let txt = [123, 34, 111, 112, 34, 58, 34, 114, 101, 115, 116, 111, 114, 101, 34, 44, 34, 115, 108, 111, 116, 34, 58, 34, 95, 95, 101, 100, 105, 116, 95, 95, 34, 44, 34, 108, 97, 119, 115, 34, 58, 34, 99, 117, 114, 114, 101, 110, 116, 34, 44, 34, 115, 116, 114, 117, 99, 116, 117, 114, 101, 34, 58, 34, 99, 117, 114, 114, 101, 110, 116, 34, 125];
-    return if k < 73 { txt[k] } else { 0 };
-}
-
-fn vp_pause_op_ch(paused: Bool, with_time: Bool, t_sec: Float, k: Int) -> Int {
-    if !paused {
-        let txt = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 112, 97, 117, 115, 101, 100, 34, 58, 102, 97, 108, 115, 101, 125];
-        return if k < 29 { txt[k] } else { 0 };
-    }
-    if !with_time {
-        let txt = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 112, 97, 117, 115, 101, 100, 34, 58, 116, 114, 117, 101, 125];
-        return if k < 28 { txt[k] } else { 0 };
-    }
-    let pre = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 112, 97, 117, 115, 101, 100, 34, 58, 116, 114, 117, 101, 44, 34, 116, 105, 109, 101, 34, 58];
-    if k < 35 { return pre[k]; }
-    let tv = max(0.0, t_sec);
-    let w = number_width(tv, 3);
-    let kr = k - 35;
-    if kr < w { return number_code(tv, 3, kr); }
-    return if kr == w { 125 } else { 0 };
 }
 
 // ---------------------------------------------------------------- Top-Left Floating Viewport Mode Pill (`EDIT | PLAY | FREE`)
