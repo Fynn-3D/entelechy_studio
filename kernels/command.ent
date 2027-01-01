@@ -1,5 +1,8 @@
-// Studio Creation Protocol Command Mapper (`domain = 1`, built directly on `proto.entpkg`!).
-// Translates Studio's `UiState.cmd_kind` into canonical `Rows<ProtoCmd>` emitted `to protocol`.
+// Studio Multi-Row Creation Protocol Command Mapper (`domain = 3`, built on `proto.entpkg`!):
+//   row 0 = Primary Studio command (compose / param / undo / pen / read lens / snapshot / restore)
+//   row 1 = Atomic `EDIT <-> PLAY` transport companion (`pause { paused, time }`)
+//   row 2 = Transient Studio Free-Cam `Lens` port override (`write { node, override, values }`)
+// Uses char-at-index formatting into ONE `[Int; 224]` buffer (keeps DXIL IR well under 2,500 words!).
 use "geometry.entpkg";
 use "proto.entpkg";
 use "types.ent";
@@ -7,6 +10,7 @@ use "color_wheel.ent";
 use "json_scan.ent";
 use "pixel_pen_sem.ent";
 use "pixel_pen.ent";
+use "viewport_cam.ent";
 use "node_handle3d.ent";
 
 fn studio_compose_esn_ch(
@@ -35,7 +39,32 @@ fn studio_compose_esn_ch(
     return 0;
 }
 
-/// Emits one typed `ProtoCmd` row (`domain = 1`) directly to `to protocol` with a single flat return.
+/// Pure char-at-index raw JSON selector for `raw_mode`:
+///   1=snapshot slot, 2=restore slot, 3=pause(true), 4=pause(false), 5=pause(true, edit_time),
+///   6=write lens override, 7=clear lens override, 8=read lens, 9=pen pin, 10=pen clear, 11=proto buf, 12=pause step
+fn studio_raw_json_ch(u: UiState, mode: Int, fl: Lens, k: Int) -> Int {
+    if mode == 1 { return vp_slot_op_ch(false, k); }
+    if mode == 2 { return vp_slot_op_ch(true, k); }
+    if mode == 3 { return vp_pause_op_ch(true, false, 0.0, k); }
+    if mode == 4 { return vp_pause_op_ch(false, false, 0.0, k); }
+    if mode == 5 { return vp_pause_op_ch(true, true, u.h3d.edit_time, k); }
+    if mode == 6 { return vp_write_lens_ch(u.h3d.lens_node_id, fl, k); }
+    if mode == 7 { return vp_clear_lens_ch(u.h3d.lens_node_id, k); }
+    if mode == 8 { return vp_read_lens_ch(u.h3d.lens_node_id, k); }
+    if mode == 9 { return pen_sem_json_ch(u.pen, k); }
+    if mode == 10 {
+        let clr = [123, 34, 111, 112, 34, 58, 34, 97, 116, 116, 101, 110, 116, 105, 111, 110, 34, 44, 34, 109, 97, 114, 107, 34, 58, 110, 117, 108, 108, 125];
+        return if k < 30 { clr[k] } else { 0 };
+    }
+    if mode == 11 { return if k < 64 { u.proto_buf[k] } else { 0 }; }
+    if mode == 12 {
+        let stp = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 115, 116, 101, 112, 34, 58, 49, 125];
+        return if k < 23 { stp[k] } else { 0 };
+    }
+    return 0;
+}
+
+/// Emits up to 3 atomic typed `StudioProtoCmd` rows (`domain = 3`) directly to `to protocol` with a single flat return.
 kernel studio.command@1 {
     requires { field.read; field.write; }
     input ui: Rows<UiState>;
@@ -45,10 +74,11 @@ kernel studio.command@1 {
     input kernels: Rows<KernelRow>;
     output result: Rows<StudioProtoCmd>;
     compute {
+        let slot = element();
         let u = at(ui, 0);
+        let vm = u.h3d.vp_cmd_mode;
         let ck = u.cmd_kind;
-        let z20 = [0; 20];
-        let z24 = [0; 24];
+        let z20 = [0; 20]; let z24 = [0; 24];
 
         let p_ok = u.cmd_param >= 0 && u.cmd_param < size(params);
         let n_ok = u.cmd_param >= 0 && u.cmd_param < size(nodes);
@@ -61,13 +91,12 @@ kernel studio.command@1 {
         let is_port_op = ck == 8 || ck == 9;
         let is_np_op = ck == 14 || ck == 15;
         let is_quick_node = ck == 20 && (u.cmd_param == 5 || u.cmd_param == 6);
-
         let pin = if is_port_op && pt_ok { at(ports, u.cmd_param) } else { at(ports, 0) };
         let pout_ok = ck == 8 && u.cmd_aux >= 0 && u.cmd_aux < size(ports) && at(ports, u.cmd_aux).node >= 0 && at(ports, u.cmd_aux).node < size(nodes);
         let np = if is_np_op && p_ok { at(params, u.cmd_param) } else { at(params, 0) };
         let kr = if ck == 11 && k_ok { at(kernels, u.cmd_param) } else { at(kernels, 0) };
 
-        let valid_cmd = match ck {
+        let valid_row0 = slot == 0 && vm != 1 && vm != 2 && vm != 3 && match ck {
             0 => false,
             1 => p_ok, 2 => p_ok, 3 => p_ok, 19 => p_ok,
             6 => n_ok, 7 => n_ok, 10 => n_ok,
@@ -81,47 +110,37 @@ kernel studio.command@1 {
         };
 
         let is_step_op = ck == 20 && u.cmd_param == 8;
-        let is_pen_op = ck == 22 || ck == 23;
-        let is_h3d_read = ck == 24;
-        let op_code = if !valid_cmd || ck == 21 || is_step_op || is_pen_op || is_h3d_read {
-            -1
-        } else if is_param {
-            0
-        } else if ck == 20 {
-            match u.cmd_param { 0 => 10, 1 => 11, 2 => 12, 3 => 13, 4 => 14, 5 => 15, 6 => 16, _ => 17 }
-        } else {
-            match ck {
-                4 => 1, 5 => 2, 6 => 2, 7 => 3, 8 => 3, 9 => 3, 10 => 4,
-                11 => 3, 12 => 5, 13 => 6, 14 => 3, 15 => 3, 16 => 7, 17 => 8, 18 => 9, _ => -1
+        let raw_mode = if slot == 1 {
+            if vm == 1 { 4 } else if vm == 2 { 5 } else { 0 }
+        } else if slot == 2 {
+            if vm == 4 && u.h3d.has_3d { 6 } else if (vm == 1 || vm == 5) && u.h3d.has_3d { 7 } else { 0 }
+        } else if vm == 1 { 1 } else if vm == 2 { 2 } else if vm == 3 { 3 }
+        else if !valid_row0 { 0 }
+        else if ck == 21 { 11 }
+        else if ck == 22 { 9 }
+        else if ck == 23 { 10 }
+        else if ck == 24 { 8 }
+        else if is_step_op { 12 }
+        else { 0 };
+
+        let op_code = if !valid_row0 || raw_mode != 0 { -1 }
+            else if is_param { 0 }
+            else if ck == 20 { match u.cmd_param { 0 => 10, 1 => 11, 2 => 12, 3 => 13, 4 => 14, 5 => 15, 6 => 16, _ => 17 } }
+            else { match ck { 4 => 1, 5 => 2, 6 => 2, 7 => 3, 8 => 3, 9 => 3, 10 => 4, 11 => 3, 12 => 5, 13 => 6, 14 => 3, 15 => 3, 16 => 7, 17 => 8, 18 => 9, _ => -1 } };
+
+        let active_id = if raw_mode != 0 || valid_row0 { u.cmd_seq * 4 + slot } else { 0 };
+        let fl = vp_cam_to_lens(u.h3d.cam_target, u.h3d.cam_yaw, u.h3d.cam_pitch, u.h3d.cam_dist, u.h3d.cam_focal);
+        var raw_arr = [0; 224];
+        if raw_mode != 0 {
+            loop 224 {
+                let k = index();
+                let ch = studio_raw_json_ch(u, raw_mode, fl, k);
+                if ch == 0 { break; }
+                raw_arr[k] = ch;
             }
-        };
+        }
 
-        let target_node_idx = if !valid_cmd { -1 }
-            else if is_node_op { u.cmd_param }
-            else if is_port_op { pin.node }
-            else if is_np_op { np.node }
-            else if ck == 20 && u.cmd_param == 6 { quick_n }
-            else { -1 };
-        let node_id = if target_node_idx >= 0 && target_node_idx < size(nodes) { at(nodes, target_node_idx).id } else { z20 };
-        let name_arr = if valid_cmd && is_param { at(params, u.cmd_param).name } else { z24 };
-        let member_arr = if !valid_cmd { z24 }
-            else if is_port_op { proto_widen16_24(pin.name) }
-            else if is_np_op { np.name }
-            else { z24 };
-        let kernel_arr = if valid_cmd && ck == 20 && u.cmd_param == 5 && quick_n >= 0 { at(nodes, quick_n).kernel } else { z24 };
-        let raw_arr = if valid_cmd && ck == 21 {
-            widen_raw64_128(proto_cmd_raw(u.cmd_seq, u.proto_buf).raw)
-        } else if valid_cmd && is_pen_op {
-            pixel_pen_sem_raw(u.pen)
-        } else if valid_cmd && is_h3d_read {
-            h3d_read_lens_raw(u.h3d.lens_node_id)
-        } else if valid_cmd && is_step_op {
-            widen_raw64_128(proto_cmd_pause_step(u.cmd_seq).raw)
-        } else {
-            [0; 128]
-        };
-
-        let need_text = valid_cmd && (ck == 8 || ck == 11 || ck == 14 || ck == 15);
+        let need_text = valid_row0 && (ck == 8 || ck == 11 || ck == 14 || ck == 15);
         var text_arr = [0; 96];
         if need_text {
             loop 96 {
@@ -132,27 +151,29 @@ kernel studio.command@1 {
             }
         }
 
-        let p_row = if valid_cmd && is_param { at(params, u.cmd_param) } else { at(params, 0) };
-        let v_kind = if ck == 19 { if p_row.kind == 5 { 5 } else { 4 } }
-            else if ck == 3 { 2 }
-            else if ck == 2 { 1 }
-            else { 0 };
+        let target_node_idx = if !valid_row0 { -1 }
+            else if is_node_op { u.cmd_param } else if is_port_op { pin.node } else if is_np_op { np.node }
+            else if ck == 20 && u.cmd_param == 6 { quick_n } else { -1 };
+        let node_id = if target_node_idx >= 0 && target_node_idx < size(nodes) { at(nodes, target_node_idx).id } else { z20 };
+        let p_row = if valid_row0 && is_param { at(params, u.cmd_param) } else { at(params, 0) };
+        let v_kind = if valid_row0 && ck == 19 { if p_row.kind == 5 { 5 } else { 4 } }
+            else if valid_row0 && ck == 3 { 2 } else if valid_row0 && ck == 2 { 1 } else { 0 };
 
         return StudioProtoCmd {
-            id: if valid_cmd { u.cmd_seq } else { 0 },
+            id: active_id,
             op: proto_op_name(op_code),
-            name: name_arr,
+            name: if valid_row0 && is_param { p_row.name } else { z24 },
             node: node_id,
-            member: member_arr,
-            kernel: kernel_arr,
+            member: if !valid_row0 { z24 } else if is_port_op { proto_widen16_24(pin.name) } else if is_np_op { np.name } else { z24 },
+            kernel: if valid_row0 && ck == 20 && u.cmd_param == 5 && quick_n >= 0 { at(nodes, quick_n).kernel } else { z24 },
             text: text_arr,
             raw: raw_arr,
             value_kind: v_kind,
-            value: if valid_cmd && (ck == 1 || ck == 2) { u.cmd_value } else { 0.0 },
-            vec: if valid_cmd && ck == 19 { u.cmd_rgba } else { vec4(0.0, 0.0, 0.0, 1.0) },
-            enabled: valid_cmd && (ck == 3 || ck == 16) && u.cmd_value > 0.5,
-            clear: valid_cmd && (ck == 7 || ck == 9),
-            list: valid_cmd && ck == 20 && u.cmd_param == 3
+            value: if valid_row0 && (ck == 1 || ck == 2) { u.cmd_value } else { 0.0 },
+            vec: if valid_row0 && ck == 19 { u.cmd_rgba } else { vec4(0.0, 0.0, 0.0, 1.0) },
+            enabled: valid_row0 && (ck == 3 || ck == 16) && u.cmd_value > 0.5,
+            clear: valid_row0 && (ck == 7 || ck == 9),
+            list: valid_row0 && ck == 20 && u.cmd_param == 3
         };
     }
 }

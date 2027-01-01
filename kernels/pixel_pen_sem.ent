@@ -130,10 +130,30 @@ fn pen_sem_json_ch(pen: PixelPenState, k: Int) -> Int {
     return if k7 >= 0 && k7 < 3 { end3[clamp(k7, 0, 2)] } else { 0 };
 }
 
-/// Converts a 64-byte `ProtoCmd.raw` into a 128-byte `StudioProtoCmd.raw`.
+/// Converts a 64-byte `ProtoCmd.raw` into a 128-byte buffer.
 fn widen_raw64_128(r: [Int; 64]) -> [Int; 128] {
     var out = [0; 128];
     loop 64 {
+        let i = index();
+        out[i] = r[i];
+    }
+    return out;
+}
+
+/// Converts a 64-byte `ProtoCmd.raw` into a 224-byte `StudioProtoCmd.raw`.
+fn widen_raw64_224(r: [Int; 64]) -> [Int; 224] {
+    var out = [0; 224];
+    loop 64 {
+        let i = index();
+        out[i] = r[i];
+    }
+    return out;
+}
+
+/// Converts a 128-byte raw buffer into a 224-byte `StudioProtoCmd.raw`.
+fn widen_raw128_224(r: [Int; 128]) -> [Int; 224] {
+    var out = [0; 224];
+    loop 128 {
         let i = index();
         out[i] = r[i];
     }

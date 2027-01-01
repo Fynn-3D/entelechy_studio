@@ -30,7 +30,9 @@ use "kernels/glass.ent";
 use "kernels/json_scan.ent";
 use "kernels/pixel_pen_sem.ent";
 use "kernels/pixel_pen.ent";
+use "kernels/viewport_cam.ent";
 use "kernels/node_handle3d.ent";
+use "kernels/viewport_view.ent";
 use "kernels/nebula_layout.ent";
 use "kernels/nebula_raster.ent";
 use "kernels/pie_menu.ent";
@@ -57,7 +59,9 @@ input reply: Rows<Int> = protocol;
 // Host-projected virtual world tables (mock fixtures on disk for standalone
 // check/replay; overlaid live in memory by `ShellBridge` when mounted).
 input status: Rows<StatusRow> = "__world__/status.json";
+input world_time: Rows<StudioTimeRow> = "__world__/status.json";
 input params: Rows<ParamRow> = "__world__/params.json";
+input param_handles: Rows<ParamHandleRow> = "__world__/params.json";
 input raw_nodes: Rows<RawNodeRow> = "__world__/nodes.json";
 input timings: Rows<TimingRow> = "__world__/timings.json";
 input edges: Rows<EdgeRow> = "__world__/edges.json";
@@ -134,7 +138,9 @@ node ui_state: studio.state_step@1 {
     widgets <- ui_widgets_pre.result;
     cards <- ui_cards_pre.result;
     status <- status;
+    world_time <- world_time;
     params <- params;
+    param_handles <- param_handles;
     nodes <- nodes.result;
     edges <- edges;
     ports <- ports;
@@ -336,7 +342,7 @@ node cmd: studio.command@1 {
     nodes <- raw_nodes;
     ports <- ports;
     kernels <- kernels;
-    domain = 1;
+    domain = 3;
 }
 
 node ui_cards: studio.ui_cards_emit@1 {

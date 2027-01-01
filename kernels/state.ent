@@ -20,7 +20,20 @@ use "state_helpers.ent";
 use "json_scan.ent";
 use "pixel_pen_sem.ent";
 use "pixel_pen.ent";
+use "viewport_cam.ent";
 use "node_handle3d.ent";
+
+kernel studio.empty_param_handles@1 {
+    requires { field.write; }
+    output result: Rows<ParamHandleRow>;
+    compute { return ParamHandleRow { index: -1, handle: [0; 12], handle_anchor: -1 }; }
+}
+
+kernel studio.empty_world_time@1 {
+    requires { field.write; }
+    output result: Rows<StudioTimeRow>;
+    compute { return StudioTimeRow { time: 0.0 }; }
+}
 
 kernel studio.state_init@1 {
     requires { field.write; }
@@ -77,7 +90,9 @@ kernel studio.state_step@1 {
     input widgets: Rows<UiWidget>;
     input cards: Rows<UiCard>;
     input status: Rows<StatusRow>;
+    input world_time: Rows<StudioTimeRow>;
     input params: Rows<ParamRow>;
+    input param_handles: Rows<ParamHandleRow>;
     input nodes: Rows<NodeRow>;
     input edges: Rows<EdgeRow>;
     input ports: Rows<PortRow>;
@@ -203,13 +218,16 @@ kernel studio.state_step@1 {
         let pen_took_bus = next_pen.hover_kind == 1 || next_pen.hover_kind == 2 || next_pen.hover_kind == 4;
         let pen_jump_ok = next_pen.jump_node >= 0 && next_pen.jump_node < n_count;
 
-        // Houdini DAG Selected-Node 3D Viewport Handle (auto-appears when selected node has local spatial `Vec3`!)
+        // DAG-Reflected Viewport Interaction, Studio Free-Cam & `EDIT <-> PLAY` (`node_handle3d.ent`)
         let h3d_blocked = pen_blocked || next_pen.active || pen_took_bus || in_studio_ui(q, win, s, prev_u);
         let h3d_keys_ok = !typing_busy && !mod_ctrl && !prev_u.pie_open;
+        let w_time = if size(world_time) > 0 { at(world_time, 0).time } else { 0.0 };
+        let h3d_proto_open = !prev_u.drawer_collapsed && prev_u.split_collapsed != 2 && prev_u.split_collapsed != 3 && prev_u.pane_b_tab == 2;
         let next_h3d = h3d_step(
-            prev_u.h3d, ws, prev_u.dock_edge, prev_u.drawer_collapsed, st, params, nodes, reply,
+            prev_u.h3d, ws, prev_u.dock_edge, prev_u.drawer_collapsed, st, w_time,
+            params, param_handles, nodes, edges, reply,
             if prev_u.selected_node < n_count { prev_u.selected_node } else { -1 },
-            h3d_blocked, q, down, clicked, released, rmb_down, k_shift,
+            h3d_blocked, h3d_proto_open, q, down, clicked, released, rmb_down, mmb_down, k_shift, k_alt, wheel().y,
             h3d_keys_ok && k_g, h3d_keys_ok && key(88), h3d_keys_ok && k_y, h3d_keys_ok && k_z, k_enter, k_esc, s
         );
         let h3d_pick_ok = next_h3d.pick_node >= 0 && next_h3d.pick_node < n_count;
@@ -217,7 +235,7 @@ kernel studio.state_step@1 {
         // Radial Pie Menu arbitration
         let cur_pie_c = clamp_pie_center(prev_u.pie_pos, win, s);
         let cur_pie_sec = if prev_u.pie_open { pie_hit_sector(cur_pie_c, s, q) } else { -1 };
-        let open_pie_rmb = rmb_tap && !prev_u.pen.active && !prev_u.search_open && !prev_u.add_menu_open && prev_u.num_edit_kind == 0 && (raw_hk == 43 || raw_hk == 44 || raw_hk == 0);
+        let open_pie_rmb = rmb_tap && !prev_u.pen.active && !prev_u.search_open && !prev_u.add_menu_open && prev_u.num_edit_kind == 0 && (raw_hk == 43 || raw_hk == 44 || (raw_hk == 0 && !st.paused && !prev_u.h3d.free_cam));
         let open_pie_tab = press_tab_key && !prev_u.pie_open && !prev_u.search_open && !prev_u.proto_focus;
         let pie_exec_click = prev_u.pie_open && clicked && cur_pie_sec >= 0;
         let pie_exec_flick = prev_u.pie_open && prev_u.pie_from_tab && release_tab_key && cur_pie_sec >= 0;
@@ -657,13 +675,16 @@ kernel studio.state_step@1 {
         let ne_np_uses_scene_param = ne.commit_np && ne_np_row.valid && ne_np_row.scene_param >= 0 && ne_np_row.scene_param < p_count;
 
         let h3d_write = next_h3d.cmd_kind == 2 && next_h3d.cmd_param >= p_count && next_h3d.cmd_param < np_end;
-        let h3d_row = if h3d_write { at(params, next_h3d.cmd_param) } else { at(params, 0) };
+        let h3d_aux_write = next_h3d.cmd_kind == 3 && next_h3d.cmd_param >= p_count && next_h3d.cmd_param < np_end;
+        let h3d_row = if h3d_write || h3d_aux_write { at(params, next_h3d.cmd_param) } else { at(params, 0) };
         let h3d_uses_scene = h3d_write && h3d_row.valid && h3d_row.scene_param >= 0 && h3d_row.scene_param < p_count;
+        let h3d_aux_uses_scene = h3d_aux_write && h3d_row.valid && h3d_row.scene_param >= 0 && h3d_row.scene_param < p_count;
         let h3d_read = next_h3d.cmd_kind == 1;
 
         let base_cmd_kind = if click_save { 17 } else if click_revert { 18 } else if click_undo { 12 } else if click_redo { 13 }
             else if next_pen.cmd_kind == 1 { 22 } else if next_pen.cmd_kind == 2 { 23 }
             else if h3d_uses_scene { 19 } else if h3d_write { 15 }
+            else if h3d_aux_uses_scene { if h3d_row.kind == 1 { 2 } else { 1 } } else if h3d_aux_write { 14 }
             else if dbg_proto_op { 20 } else if pi.fire { 21 }
             else if toggle_thumbs { 16 } else if (ui_clicked && hk == 10) || dbg_pause { 4 } else if click_reset_all { 5 }
             else if click_reset_node { 6 } else if click_delete_node { 7 } else if wire_completed { 8 }
@@ -683,7 +704,7 @@ kernel studio.state_step@1 {
             else if slider_moved { if dp.kind == 1 { 2 } else { 1 } }
             else { 0 };
         let cmd_kind = if base_cmd_kind != 0 { base_cmd_kind } else if h3d_read { 24 } else { 0 };
-        let cmd_param = if h3d_uses_scene { h3d_row.scene_param } else if h3d_write { next_h3d.cmd_param }
+        let cmd_param = if h3d_uses_scene || h3d_aux_uses_scene { h3d_row.scene_param } else if h3d_write || h3d_aux_write { next_h3d.cmd_param }
             else if dbg_proto_op { dbg_proto_id } else if pi.fire { 0 }
             else if click_reset_node { reset_node_target } else if click_preview_node { preview_target }
             else if click_unwire_port { unwire_target } else if pick_kernel { hi } else if click_delete_node { del_target }
@@ -694,7 +715,8 @@ kernel studio.state_step@1 {
             else if p_edit_color { pc_idx } else if np_color_uses_scene_param || np_uses_scene_param { np_trow.scene_param }
             else if np_edit_scalar || np_edit_rgb { np_target } else if click_deck || click_bool || click_slider { hi }
             else if slider_moved { prev_u.drag_index } else { -1 };
-        let cmd_value = if toggle_thumbs { if next_thumbs_enabled { 1.0 } else { 0.0 } }
+        let cmd_value = if h3d_aux_write { next_h3d.cmd_scalar }
+            else if toggle_thumbs { if next_thumbs_enabled { 1.0 } else { 0.0 } }
             else if reset_scene_param { rsp.default_value } else if reset_node_param { rnp.default_value }
             else if ne.commit_param { ne.p_val } else if ne.commit_np { ne.np_val }
             else if cnp_is_bool { if cnp.value > 0.5 { 0.0 } else { 1.0 } } else if np_edit_scalar { np_scalar_val }
@@ -745,15 +767,22 @@ kernel studio.state_step@1 {
             drag_rgba: if pc_idx >= 0 { pc_next_rgba } else if np_is_rgb { np_rgba_val } else { prev_u.drag_rgba },
             drag_anchor: next_drag_anchor, drag_orig: next_drag_orig, drag_preview_edge: next_preview_edge,
             hover_kind: hk, hover_index: hi, hover_wid: h_wid,
-            cmd_seq: if cmd_kind != 0 { prev_u.cmd_seq + 1 } else { prev_u.cmd_seq },
+            cmd_seq: if cmd_kind != 0 || next_h3d.vp_cmd_mode != 0 { prev_u.cmd_seq + 1 } else { prev_u.cmd_seq },
             cmd_kind: cmd_kind, cmd_param: cmd_param,
             cmd_aux: if wire_completed { wire_out_port } else if dbg_proto_op { dbg_proto_target } else { -1 },
             cmd_value: cmd_value, cmd_rgba: if h3d_write { vec4(next_h3d.cmd_val.x, next_h3d.cmd_val.y, next_h3d.cmd_val.z, 1.0) } else if p_edit_color { pc_next_rgba } else if np_edit_rgb { np_rgba_val } else { prev_u.cmd_rgba },
             capture_ptr: false, capture_kbd: false, cursor_id: 0
         };
         let base_cap_ptr = in_studio_ui(q, win, s, next_u) || next_drag_mode != 0 || pan_btn || next_add_open || next_pie_open || sr.open;
-        let pen_cap_world = next_pen.active && !base_cap_ptr && contains(studio_workspace(win, s, next_u).world_viewport, q);
-        let h3d_cap_ptr = !next_pen.active && (next_h3d.dragging || next_h3d.modal || next_h3d.hover_part >= 1 || next_h3d.hover_node >= 0);
+        let next_ws = studio_workspace(win, s, next_u);
+        let pen_cap_world = next_pen.active && !base_cap_ptr && contains(next_ws.world_viewport, q);
+        let h3d_in_vis = !base_cap_ptr && contains(pen_visible_world_rect(next_ws, next_dock_edge, next_drawer_collapsed), q);
+        let h3d_cap_ptr = !next_pen.active && (
+            next_h3d.vp_hover_btn > 0 || next_h3d.cam_drag_mode != 0
+            || next_h3d.dragging || next_h3d.modal || next_h3d.aux_dragging
+            || next_h3d.hover_part >= 1 || next_h3d.hover_node >= 0 || next_h3d.aux_hover
+            || (h3d_in_vis && next_h3d.has_3d && (st.paused || next_h3d.free_cam))
+        );
         let capture_ptr = base_cap_ptr || pen_cap_world || h3d_cap_ptr;
         let capture_kbd = next_add_open || sr.open || ne.kind != 0 || pi.focus || next_pie_open || next_h3d.modal || base_cap_ptr;
         let base_cursor = resolve_studio_cursor(
@@ -762,8 +791,8 @@ kernel studio.state_step@1 {
         );
         let cursor_id = if pen_took_bus { 1 }
             else if pen_cap_world { 7 }
-            else if next_h3d.dragging || next_h3d.modal { 3 }
-            else if next_h3d.hover_part >= 1 || next_h3d.hover_node >= 0 { 1 }
+            else if next_h3d.dragging || next_h3d.modal || next_h3d.aux_dragging || next_h3d.cam_drag_mode != 0 { 3 }
+            else if next_h3d.vp_hover_btn > 0 || next_h3d.hover_part >= 1 || next_h3d.hover_node >= 0 || next_h3d.aux_hover { 1 }
             else { base_cursor };
         return UiState { ..next_u, capture_ptr: capture_ptr, capture_kbd: capture_kbd, cursor_id: cursor_id };
     }

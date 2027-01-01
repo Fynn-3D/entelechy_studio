@@ -1,0 +1,200 @@
+// Pure-GPU Viewport Overlay Renderer (`viewport_view.ent`):
+// Renders pre-projected screen-space handles computed ONCE per frame on JIT (`node_handle3d.ent`),
+// executing `<= 16` flat iterations/pixel (`0.00 ms` outside handle bounds, zero `project()` on GPU!).
+use "geometry.entpkg";
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "proto.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+use "pixel_pen.ent";
+use "viewport_cam.ent";
+use "node_handle3d.ent";
+
+fn h3d_draw_arrow(a: Vec2, b: Vec2, col: Vec4, thick: Float, head_r: Float, q: Vec2) -> Vec4 {
+    let dir = b - a;
+    let len = length(dir);
+    if len < 3.0 { return clear(); }
+    let u = dir / len;
+    let n = vec2(-u.y, u.x);
+    let base = b - u * (head_r * 2.1);
+    let shaft = segment(a, base, thick, col, q);
+    let rel = q - b;
+    let along = dot(rel, -u);
+    let perp = abs(dot(rel, n));
+    let hlen = head_r * 2.1;
+    let head = if along >= -1.0 && along <= hlen + 1.0 {
+        faded(col, cover(max(perp - head_r * saturate(along / max(1.0, hlen)), max(-along, along - hlen))))
+    } else { clear() };
+    return over(shaft, head);
+}
+
+fn h3d_draw_orb(atlas: Grid<Float as unorm8>, l: Lens, vis: Rect, s: Float, q: Vec2) -> Vec4 {
+    let k = ui_scale(s);
+    let c = h3d_orb_center(vis, s);
+    let rad = 32.0 * k;
+    if length(q - c) > rad + 6.0 * k { return clear(); }
+    let bg = over(disc(c, rad, vec4(0.05, 0.06, 0.09, 0.62), q), ring(c, rad, 0.9 * k, vec4(0.45, 0.56, 0.72, 0.30), q));
+    let arm = 21.0 * k;
+    let vx = vec3(dot(vec3(1.0, 0.0, 0.0), l.right), -dot(vec3(1.0, 0.0, 0.0), l.up), dot(vec3(1.0, 0.0, 0.0), l.ahead));
+    let vy = vec3(dot(vec3(0.0, 1.0, 0.0), l.right), -dot(vec3(0.0, 1.0, 0.0), l.up), dot(vec3(0.0, 1.0, 0.0), l.ahead));
+    let vz = vec3(dot(vec3(0.0, 0.0, 1.0), l.right), -dot(vec3(0.0, 0.0, 1.0), l.up), dot(vec3(0.0, 0.0, 1.0), l.ahead));
+    let px = c + vx.xy * arm; let py = c + vy.xy * arm; let pz = c + vz.xy * arm;
+    let ch = 8.4 * k; let adv = ttf_advance(ch);
+    let ax = over(over(segment(c, px, 1.3 * k, h3d_col_x(), q), disc(px, 5.4 * k, h3d_col_x(), q)), pen_draw_packed_text(atlas, px - vec2(adv * 0.5, ch * 0.5), ch, 1, ivec4(up_pack4(88, 0, 0, 0), 0, 0, 0), vec4(0.04, 0.04, 0.06, 1.0), q));
+    let ay = over(over(segment(c, py, 1.3 * k, h3d_col_y(), q), disc(py, 5.4 * k, h3d_col_y(), q)), pen_draw_packed_text(atlas, py - vec2(adv * 0.5, ch * 0.5), ch, 1, ivec4(up_pack4(89, 0, 0, 0), 0, 0, 0), vec4(0.04, 0.04, 0.06, 1.0), q));
+    let az = over(over(segment(c, pz, 1.3 * k, h3d_col_z(), q), disc(pz, 5.4 * k, h3d_col_z(), q)), pen_draw_packed_text(atlas, pz - vec2(adv * 0.5, ch * 0.5), ch, 1, ivec4(up_pack4(90, 0, 0, 0), 0, 0, 0), vec4(0.04, 0.04, 0.06, 1.0), q));
+    let sorted = if vx.z >= vy.z && vx.z >= vz.z { if vy.z >= vz.z { over(over(ax, ay), az) } else { over(over(ax, az), ay) } }
+        else if vy.z >= vz.z { if vx.z >= vz.z { over(over(ay, ax), az) } else { over(over(ay, az), ax) } }
+        else { if vx.z >= vy.z { over(over(az, ax), ay) } else { over(over(az, ay), ax) } };
+    return over(bg, sorted);
+}
+
+fn h3d_draw_aux_handle(h: NodeHandle3D, k: Float, q: Vec2) -> Vec4 {
+    if !h.aux_ok { return clear(); }
+    let hl = h.aux_hover || h.aux_dragging;
+    let c = h.aux_anchor_pt;
+    let pt = h.aux_pt;
+    let rad_bound = max(48.0 * k, length(pt - c) + 28.0 * k);
+    if length(q - c) > rad_bound && length(q - pt) > 28.0 * k { return clear(); }
+    var acc = clear();
+    if h.aux_kind == 1 {
+        let col = if hl { h3d_col_gold() } else { h3d_col_cyan() };
+        loop 16 {
+            let i = index();
+            acc = over(acc, segment(h.aux_ring[i], h.aux_ring[(i + 1) % 16], (if hl { 1.9 } else { 1.35 }) * k, vec4(col.rgb, if hl { 0.96 } else { 0.72 }), q));
+        }
+        acc = over(acc, segment(c, pt, 1.1 * k, vec4(col.rgb, 0.55), q));
+        let d_dia = abs(q.x - pt.x) + abs(q.y - pt.y) - (if hl { 7.6 } else { 6.0 }) * k;
+        return over(acc, over(faded(vec4(0.04, 0.05, 0.08, 0.92), cover(d_dia)), faded(col, cover(abs(d_dia) - 1.4 * k))));
+    }
+    if h.aux_kind == 2 {
+        let col = if hl { h3d_col_gold() } else { h3d_col_amber() };
+        acc = over(acc, segment(c, pt, (if hl { 2.2 } else { 1.5 }) * k, vec4(col.rgb, 0.88), q));
+        let d_dia = abs(q.x - pt.x) + abs(q.y - pt.y) - (if hl { 8.0 } else { 6.4 }) * k;
+        return over(acc, over(faded(vec4(0.04, 0.05, 0.08, 0.92), cover(d_dia)), faded(col, cover(abs(d_dia) - 1.5 * k))));
+    }
+    if h.aux_kind == 3 {
+        let col = if hl { h3d_col_gold() } else { h3d_col_violet() };
+        acc = over(acc, segment(c, pt, (if hl { 2.0 } else { 1.4 }) * k, vec4(col.rgb, 0.82), q));
+        let sr = (if hl { 6.2 } else { 5.0 }) * k;
+        let r = Rect { lo: pt - vec2(sr, sr), hi: pt + vec2(sr, sr) };
+        return over(acc, over(fill(r, 1.5 * k, vec4(0.05, 0.04, 0.09, 0.92), q), outline(r, 1.5 * k, 1.5 * k, col, q)));
+    }
+    if h.aux_kind == 4 {
+        return h3d_draw_arrow(c, pt, if hl { h3d_col_gold() } else { h3d_col_amber() }, 1.8 * k, 5.5 * k, q);
+    }
+    if h.aux_kind == 5 {
+        let col = if hl { h3d_col_gold() } else { h3d_col_cyan() };
+        return over(ring(pt, 7.5 * k, 1.5 * k, col, q), disc(pt, 2.2 * k, col, q));
+    }
+    if h.aux_kind == 6 {
+        let col = if hl { h3d_col_gold() } else { h3d_col_cyan() };
+        return over(ring(c, max(6.0, length(pt - c)), 1.5 * k, vec4(col.rgb, 0.80), q), disc(pt, 5.0 * k, col, q));
+    }
+    return clear();
+}
+
+/// Pure-GPU Viewport Overlay (`EDIT/PLAY/FREE` pill + 3D Orientation Orb + DAG Locators + Reflected `@handle`s!).
+fn h3d_eval_viewport(
+    atlas: Grid<Float as unorm8>,
+    h: NodeHandle3D,
+    nodes: Rows<NodeRow>,
+    sel_node: Int,
+    paused: Bool,
+    ws: UiWorkspace,
+    dock_edge: Int,
+    collapsed: Bool,
+    s: Float,
+    q: Vec2
+) -> Vec4 {
+    let vis = pen_visible_world_rect(ws, dock_edge, collapsed);
+    if !contains(vis, q) { return clear(); }
+    let pill = vp_draw_pill(atlas, h, paused, vis, s, q);
+    if !paused && h.play_session { return pill; }
+    let k = ui_scale(s);
+    let aux_px = h3d_draw_aux_handle(h, k, q);
+    if !h.has_3d || !h.lens_synced { return over(aux_px, pill); }
+
+    let l = h3d_active_lens(h);
+    let orb = h3d_draw_orb(atlas, l, vis, s, q);
+
+    var pins = clear();
+    let pcnt = clamp(h.pin_count, 0, 8);
+    loop pcnt {
+        let i = index();
+        let pp = h.pin_xy[i];
+        if abs(q.x - pp.x) <= 108.0 * k && abs(q.y - pp.y) <= 18.0 * k {
+            let ni = h.pin_node[i];
+            let hov = h.hover_node == ni;
+            let col = if hov { h3d_col_gold() } else { h3d_col_cyan() };
+            let d_dia = abs(q.x - pp.x) + abs(q.y - pp.y) - (if hov { 7.2 } else { 5.4 }) * k;
+            let dia = over(faded(vec4(0.04, 0.05, 0.08, 0.84), cover(d_dia)), faded(col, cover(abs(d_dia) - 1.15 * k)));
+            let dot_c = disc(pp, 2.0 * k, col, q);
+            let nlen = clamp(h.pin_nlen[i], 1, 12);
+            let ch = 10.0 * k;
+            let pw = float(nlen) * ttf_advance(ch) + 10.0 * k;
+            let ph = 15.0 * k;
+            let tr = Rect { lo: vec2(floor(pp.x + 10.0 * k), floor(pp.y - ph * 0.5)), hi: vec2(floor(pp.x + 10.0 * k + pw), floor(pp.y + ph * 0.5)) };
+            var tag = clear();
+            if ni >= 0 && ni < size(nodes) && near_rect(tr, q, 1.5) {
+                let tbg = fill(tr, 3.0 * k, vec4(0.04, 0.05, 0.08, if hov { 0.94 } else { 0.78 }), q);
+                let tbd = outline(tr, 3.0 * k, 1.0, vec4(col.rgb, if hov { 0.95 } else { 0.54 }), q);
+                let txt = pen_draw_packed_text(atlas, vec2(tr.lo.x + 5.0 * k, rect_middle(tr).y - ch * 0.5), ch, nlen, up_pack_arr20_t0(at(nodes, ni).id), if hov { h3d_col_gold() } else { vec4(0.88, 0.95, 1.0, 0.95) }, q);
+                tag = over(over(tbg, tbd), txt);
+            }
+            pins = over(pins, over(over(dia, dot_c), tag));
+        }
+    }
+
+    var acc = over(pins, aux_px);
+    if h.sel_ok {
+        let c = h.sel_pts[0];
+        let px = h.sel_pts[1]; let py = h.sel_pts[2]; let pz = h.sel_pts[3];
+        let m = h.sel_vis_mask;
+        let max_arm = max(max(length(px - c), length(py - c)), length(pz - c));
+        let active = h.dragging || h.modal;
+        let bound = max(76.0 * k, max_arm + 32.0 * k);
+        if active && h.drag_axis >= 1 && h.drag_axis <= 3 {
+            let gcol = if h.drag_axis == 1 { h3d_col_x() } else if h.drag_axis == 2 { h3d_col_y() } else { h3d_col_z() };
+            let gtip = if h.drag_axis == 1 { px } else if h.drag_axis == 2 { py } else { pz };
+            let dir = normalize(gtip - c + vec2(0.0001, 0.0));
+            acc = over(acc, segment(c - dir * 900.0, c + dir * 900.0, 0.85 * k, vec4(gcol.rgb, 0.44), q));
+        }
+        if length(q - c) <= bound {
+            let sq = 5.0 * k;
+            if (m / 16) % 2 != 0 { let pxy = h.sel_pts[4]; let r = Rect { lo: pxy - vec2(sq, sq), hi: pxy + vec2(sq, sq) }; let hl = h.hover_part == 4 || h.drag_axis == 4; acc = over(acc, over(fill(r, 1.5 * k, vec4(h3d_col_z().rgb, if hl { 0.55 } else { 0.24 }), q), outline(r, 1.5 * k, 1.0, vec4(h3d_col_z().rgb, if hl { 1.0 } else { 0.72 }), q))); }
+            if (m / 32) % 2 != 0 { let pxz = h.sel_pts[5]; let r = Rect { lo: pxz - vec2(sq, sq), hi: pxz + vec2(sq, sq) }; let hl = h.hover_part == 5 || h.drag_axis == 5; acc = over(acc, over(fill(r, 1.5 * k, vec4(h3d_col_y().rgb, if hl { 0.55 } else { 0.24 }), q), outline(r, 1.5 * k, 1.0, vec4(h3d_col_y().rgb, if hl { 1.0 } else { 0.72 }), q))); }
+            if (m / 64) % 2 != 0 { let pyz = h.sel_pts[6]; let r = Rect { lo: pyz - vec2(sq, sq), hi: pyz + vec2(sq, sq) }; let hl = h.hover_part == 6 || h.drag_axis == 6; acc = over(acc, over(fill(r, 1.5 * k, vec4(h3d_col_x().rgb, if hl { 0.55 } else { 0.24 }), q), outline(r, 1.5 * k, 1.0, vec4(h3d_col_x().rgb, if hl { 1.0 } else { 0.72 }), q))); }
+
+            let dim_a = if active && h.drag_axis >= 1 && h.drag_axis <= 3 { 0.30 } else { 0.94 };
+            let ax_a = if h.hover_part == 1 || h.drag_axis == 1 { 1.0 } else { dim_a };
+            let ay_a = if h.hover_part == 2 || h.drag_axis == 2 { 1.0 } else { dim_a };
+            let az_a = if h.hover_part == 3 || h.drag_axis == 3 { 1.0 } else { dim_a };
+            if (m / 2) % 2 != 0 { acc = over(acc, h3d_draw_arrow(c, px, vec4(h3d_col_x().rgb, ax_a), (if ax_a > 0.98 { 2.4 } else { 1.6 }) * k, (if ax_a > 0.98 { 6.2 } else { 5.0 }) * k, q)); }
+            if (m / 4) % 2 != 0 { acc = over(acc, h3d_draw_arrow(c, py, vec4(h3d_col_y().rgb, ay_a), (if ay_a > 0.98 { 2.4 } else { 1.6 }) * k, (if ay_a > 0.98 { 6.2 } else { 5.0 }) * k, q)); }
+            if (m / 8) % 2 != 0 { acc = over(acc, h3d_draw_arrow(c, pz, vec4(h3d_col_z().rgb, az_a), (if az_a > 0.98 { 2.4 } else { 1.6 }) * k, (if az_a > 0.98 { 6.2 } else { 5.0 }) * k, q)); }
+
+            let hl_c = h.hover_part == 7 || (active && h.drag_axis == 0);
+            acc = over(acc, over(disc(c, 5.0 * k, vec4(0.04, 0.045, 0.07, 0.78), q), ring(c, 7.6 * k, (if hl_c { 2.0 } else { 1.3 }) * k, vec4(h3d_col_gold().rgb, if hl_c { 1.0 } else { 0.85 }), q)));
+
+            if sel_node >= 0 && sel_node < size(nodes) && h.sel_nlen > 0 {
+                let nlen = clamp(h.sel_nlen, 1, 12);
+                let ch = 10.2 * k;
+                let pw = float(nlen) * ttf_advance(ch) + 10.0 * k;
+                let ph = 15.0 * k;
+                let tr = Rect { lo: vec2(floor(c.x - pw * 0.5), floor(c.y + 13.0 * k)), hi: vec2(floor(c.x + pw * 0.5), floor(c.y + 13.0 * k + ph)) };
+                if near_rect(tr, q, 1.5) {
+                    let tbg = fill(tr, 3.0 * k, vec4(0.04, 0.045, 0.07, 0.92), q);
+                    let tbd = outline(tr, 3.0 * k, 1.0, vec4(h3d_col_gold().rgb, 0.88), q);
+                    let txt = pen_draw_packed_text(atlas, vec2(tr.lo.x + 5.0 * k, rect_middle(tr).y - ch * 0.5), ch, nlen, up_pack_arr20_t0(at(nodes, sel_node).id), h3d_col_gold(), q);
+                    acc = over(acc, over(over(tbg, tbd), txt));
+                }
+            }
+        }
+    }
+    return over(over(acc, orb), pill);
+}

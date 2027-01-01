@@ -1,0 +1,280 @@
+// DAG-Reflected Viewport Camera (`output`/`preview` upstream `Lens` discovery),
+// Studio-Owned Pure-`.ent` Edit Free-Cam (`write { override: true, values }`),
+// Zero-Copy Char-Indexed Protocol Builders & Floating `EDIT | PLAY | FREE` Pill (`viewport_cam.ent`).
+use "geometry.entpkg";
+use "text.entpkg";
+use "ui.entpkg";
+use "ui_ecs.entpkg";
+use "proto.entpkg";
+use "types.ent";
+use "layout.ent";
+use "theme.ent";
+use "font.ent";
+use "json_scan.ent";
+use "pixel_pen_sem.ent";
+use "pixel_pen.ent";
+
+/// Walks `edges` backward from `preview_node` (if pinned) or primary `output` node (up to 6 hops)
+/// to find the exact upstream `Lens` producer driving the currently viewed picture (`-1` for 2D views!).
+fn vp_discover_view_lens(
+    nodes: Rows<NodeRow>,
+    edges: Rows<EdgeRow>,
+    n_count: Int,
+    e_count: Int,
+    preview_node: Int
+) -> Int {
+    let lim = min(max(0, min(n_count, size(nodes))), 64);
+    if lim <= 0 { return -1; }
+    var root = if preview_node >= 0 && preview_node < lim { preview_node } else { -1 };
+    if root < 0 {
+        loop lim {
+            let i = index();
+            if at(nodes, i).valid && at(nodes, i).is_output { root = i; break; }
+        }
+    }
+    if root < 0 { return -1; }
+
+    var reach = [0; 64];
+    reach[root] = 1;
+    let elim = min(max(0, min(e_count, size(edges))), 256);
+    loop 6 {
+        var added = 0;
+        loop elim {
+            let e = at(edges, index());
+            if e.valid && e.from >= 0 && e.from < lim && e.to >= 0 && e.to < lim {
+                if reach[e.to] != 0 && reach[e.from] == 0 {
+                    reach[e.from] = 1;
+                    added += 1;
+                }
+            }
+        }
+        if added == 0 { break; }
+    }
+
+    let pat_lens: [Int; 8] = [108, 101, 110, 115, 0, 0, 0, 0]; // "lens"
+    let pat_init: [Int; 8] = [105, 110, 105, 116, 0, 0, 0, 0]; // "init"
+    let pat_zero: [Int; 8] = [48, 0, 0, 0, 0, 0, 0, 0];        // "0"
+    var best = -1;
+    var best_sc = 0;
+    loop lim {
+        let i = index();
+        if reach[i] != 0 {
+            let n = at(nodes, i);
+            if n.valid && (str20_contains(n.id, pat_lens, 4) || str24_contains(n.kernel, pat_lens, 4)) {
+                var sc = 100;
+                if str20_len(n.id) == 4 && str20_contains(n.id, pat_lens, 4) { sc += 60; }
+                if str20_contains(n.id, pat_init, 4) { sc -= 50; }
+                if str20_contains(n.id, pat_zero, 1) { sc -= 45; }
+                if sc > best_sc { best_sc = sc; best = i; }
+            }
+        }
+    }
+    return best;
+}
+
+/// Converts a spherical Studio Free-Cam pose into an exact canonical `Lens` (zero jump!).
+fn vp_cam_to_lens(target: Vec3, yaw: Float, pitch: Float, dist: Float, focal: Float) -> Lens {
+    let cp = cos(pitch);
+    let sp = sin(pitch);
+    let eye = target + vec3(sin(yaw) * cp, sp, cos(yaw) * cp) * max(0.35, dist);
+    let ahead = normalize(target - eye + vec3(0.0, 0.0, 0.000001));
+    let right = normalize(cross(ahead, vec3(0.0, 1.0, 0.0)) + vec3(0.000001, 0.0, 0.0));
+    let up = normalize(cross(right, ahead));
+    return Lens { eye: eye, ahead: ahead, right: right, up: up, focal: max(0.25, focal) };
+}
+
+/// Extracts `(yaw, pitch, dist, focal)` from an existing scene `Lens` around `pivot_hint` for zero-jump takeover.
+fn vp_cam_init_from_lens(l: Lens, pivot_hint: Vec3) -> Vec4 {
+    let d_raw = dot(pivot_hint - l.eye, l.ahead);
+    let dist = clamp(if d_raw > 0.6 { d_raw } else { 5.6 }, 0.8, 45.0);
+    let dir = normalize(-l.ahead + vec3(0.0, 0.0, 0.000001));
+    let pitch = asin(clamp(dir.y, -0.98, 0.98));
+    let yaw = atan2(dir.x, dir.z);
+    return vec4(yaw, pitch, dist, max(0.25, l.focal));
+}
+
+// ---------------------------------------------------------------- Char-at-Index JSON Builders (0 array-branch words!)
+
+fn vp_write_lens_ch(node_id: [Int; 20], l: Lens, k: Int) -> Int {
+    let nlen = str20_len(node_id);
+    if nlen <= 0 { return 0; }
+    let pre = [123, 34, 111, 112, 34, 58, 34, 119, 114, 105, 116, 101, 34, 44, 34, 110, 111, 100, 101, 34, 58, 34];
+    if k < 22 { return pre[k]; }
+    if k < 22 + nlen { return node_id[k - 22]; }
+    let mid = [34, 44, 34, 111, 118, 101, 114, 114, 105, 100, 101, 34, 58, 116, 114, 117, 101, 44, 34, 118, 97, 108, 117, 101, 115, 34, 58, 91];
+    let km = k - (22 + nlen);
+    if km < 28 { return mid[km]; }
+    var rem = km - 28;
+    let vals = [
+        l.eye.x, l.eye.y, l.eye.z,
+        l.ahead.x, l.ahead.y, l.ahead.z,
+        l.right.x, l.right.y, l.right.z,
+        l.up.x, l.up.y, l.up.z,
+        l.focal
+    ];
+    var out = 0;
+    var done = false;
+    loop 13 {
+        if done { break; }
+        let vi = index();
+        if vi > 0 {
+            if rem == 0 { out = 44; done = true; break; }
+            rem -= 1;
+        }
+        let w = number_width(vals[vi], 3);
+        if rem < w {
+            out = number_code(vals[vi], 3, rem);
+            done = true;
+            break;
+        }
+        rem -= w;
+    }
+    if done { return out; }
+    if rem == 0 { return 93; }  // ']'
+    if rem == 1 { return 125; } // '}'
+    return 0;
+}
+
+fn vp_clear_lens_ch(node_id: [Int; 20], k: Int) -> Int {
+    let nlen = str20_len(node_id);
+    if nlen <= 0 { return 0; }
+    let pre = [123, 34, 111, 112, 34, 58, 34, 119, 114, 105, 116, 101, 34, 44, 34, 110, 111, 100, 101, 34, 58, 34];
+    if k < 22 { return pre[k]; }
+    if k < 22 + nlen { return node_id[k - 22]; }
+    let suf = [34, 44, 34, 111, 118, 101, 114, 114, 105, 100, 101, 34, 58, 102, 97, 108, 115, 101, 125];
+    let ks = k - (22 + nlen);
+    return if ks < 19 { suf[ks] } else { 0 };
+}
+
+fn vp_read_lens_ch(node_id: [Int; 20], k: Int) -> Int {
+    let nlen = str20_len(node_id);
+    if nlen <= 0 { return 0; }
+    let pre = [123, 34, 111, 112, 34, 58, 34, 114, 101, 97, 100, 34, 44, 34, 110, 111, 100, 101, 34, 58, 34];
+    if k < 21 { return pre[k]; }
+    if k < 21 + nlen { return node_id[k - 21]; }
+    let suf = [34, 44, 34, 102, 114, 111, 109, 34, 58, 48, 44, 34, 99, 111, 117, 110, 116, 34, 58, 49, 125];
+    let ks = k - (21 + nlen);
+    return if ks < 21 { suf[ks] } else { 0 };
+}
+
+fn vp_slot_op_ch(is_restore: Bool, k: Int) -> Int {
+    if !is_restore {
+        let txt = [123, 34, 111, 112, 34, 58, 34, 115, 110, 97, 112, 115, 104, 111, 116, 34, 44, 34, 115, 108, 111, 116, 34, 58, 34, 95, 95, 101, 100, 105, 116, 95, 95, 34, 125];
+        return if k < 35 { txt[k] } else { 0 };
+    }
+    let txt = [123, 34, 111, 112, 34, 58, 34, 114, 101, 115, 116, 111, 114, 101, 34, 44, 34, 115, 108, 111, 116, 34, 58, 34, 95, 95, 101, 100, 105, 116, 95, 95, 34, 44, 34, 108, 97, 119, 115, 34, 58, 34, 99, 117, 114, 114, 101, 110, 116, 34, 44, 34, 115, 116, 114, 117, 99, 116, 117, 114, 101, 34, 58, 34, 99, 117, 114, 114, 101, 110, 116, 34, 125];
+    return if k < 73 { txt[k] } else { 0 };
+}
+
+fn vp_pause_op_ch(paused: Bool, with_time: Bool, t_sec: Float, k: Int) -> Int {
+    if !paused {
+        let txt = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 112, 97, 117, 115, 101, 100, 34, 58, 102, 97, 108, 115, 101, 125];
+        return if k < 29 { txt[k] } else { 0 };
+    }
+    if !with_time {
+        let txt = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 112, 97, 117, 115, 101, 100, 34, 58, 116, 114, 117, 101, 125];
+        return if k < 28 { txt[k] } else { 0 };
+    }
+    let pre = [123, 34, 111, 112, 34, 58, 34, 112, 97, 117, 115, 101, 34, 44, 34, 112, 97, 117, 115, 101, 100, 34, 58, 116, 114, 117, 101, 44, 34, 116, 105, 109, 101, 34, 58];
+    if k < 35 { return pre[k]; }
+    let tv = max(0.0, t_sec);
+    let w = number_width(tv, 3);
+    let kr = k - 35;
+    if kr < w { return number_code(tv, 3, kr); }
+    return if kr == w { 125 } else { 0 };
+}
+
+// ---------------------------------------------------------------- Top-Left Floating Viewport Mode Pill (`EDIT | PLAY | FREE`)
+
+fn vp_pill_rect(vis: Rect, has_cam: Bool, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let x0 = floor(vis.lo.x + 12.0 * k);
+    let y0 = floor(vis.lo.y + 12.0 * k);
+    let w = floor((if has_cam { 188.0 } else { 116.0 }) * k);
+    let h = floor(26.0 * k);
+    return Rect { lo: vec2(x0, y0), hi: vec2(x0 + w, y0 + h) };
+}
+
+fn vp_btn_rect(pill: Rect, slot: Int, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let pad = 3.0 * k;
+    let y0 = pill.lo.y + pad;
+    let y1 = pill.hi.y - pad;
+    if slot == 1 { return Rect { lo: vec2(pill.lo.x + pad, y0), hi: vec2(pill.lo.x + 56.0 * k, y1) }; }
+    if slot == 2 { return Rect { lo: vec2(pill.lo.x + 59.0 * k, y0), hi: vec2(pill.lo.x + 113.0 * k, y1) }; }
+    return Rect { lo: vec2(pill.lo.x + 118.0 * k, y0), hi: vec2(pill.hi.x - pad, y1) };
+}
+
+fn vp_hit_pill(vis: Rect, has_cam: Bool, s: Float, q: Vec2) -> Int {
+    let pill = vp_pill_rect(vis, has_cam, s);
+    if !contains(pill, q) { return 0; }
+    if contains(vp_btn_rect(pill, 1, s), q) { return 1; }
+    if contains(vp_btn_rect(pill, 2, s), q) { return 2; }
+    if has_cam && contains(vp_btn_rect(pill, 3, s), q) { return 3; }
+    return 0;
+}
+
+/// Pure-GPU floating top-left `EDIT | PLAY | FREE/CAM` capsule (`0.00 ms` outside the 188x26px pill!).
+fn vp_draw_pill(
+    atlas: Grid<Float as unorm8>,
+    h: NodeHandle3D,
+    paused: Bool,
+    vis: Rect,
+    s: Float,
+    q: Vec2
+) -> Vec4 {
+    let has_cam = h.view_mode == 1 && h.lens_synced;
+    let pill = vp_pill_rect(vis, has_cam, s);
+    if !near_rect(pill, q, 2.0) { return clear(); }
+    let k = ui_scale(s);
+    let r = 6.0 * k;
+    let bg = fill(pill, r, vec4(0.045, 0.052, 0.082, 0.86), q);
+    let bd = outline(pill, r, 1.0, vec4(0.42, 0.56, 0.78, 0.36), q);
+    var acc = over(bg, bd);
+
+    let ch = 10.4 * k;
+    let adv = ttf_advance(ch);
+
+    let b1 = vp_btn_rect(pill, 1, s);
+    let b1_act = paused;
+    let b1_hov = h.vp_hover_btn == 1;
+    let b1_col = if h.play_session && !paused { vec4(0.98, 0.34, 0.40, 1.0) } else { vec4(0.28, 0.88, 1.00, 1.0) };
+    let b1_bg = if b1_act { vec4(b1_col.rgb, 0.24) } else if b1_hov { vec4(b1_col.rgb, 0.16) } else { clear() };
+    let b1_bd = if b1_act || b1_hov { vec4(b1_col.rgb, 0.85) } else { clear() };
+    let b1_t0 = if h.play_session && !paused {
+        ivec4(up_pack4(83, 84, 79, 80), 0, 0, 0) // "STOP"
+    } else {
+        ivec4(up_pack4(69, 68, 73, 84), 0, 0, 0) // "EDIT"
+    };
+    let b1_ink = if b1_act || b1_hov || (h.play_session && !paused) { b1_col } else { vec4(0.68, 0.74, 0.84, 0.86) };
+    acc = over(acc, over(over(fill(b1, 4.0 * k, b1_bg, q), outline(b1, 4.0 * k, 1.0, b1_bd, q)),
+        pen_draw_packed_text(atlas, vec2(rect_middle(b1).x - 2.0 * adv, rect_middle(b1).y - ch * 0.5), ch, 4, b1_t0, b1_ink, q)));
+
+    let b2 = vp_btn_rect(pill, 2, s);
+    let b2_act = !paused;
+    let b2_hov = h.vp_hover_btn == 2;
+    let b2_col = vec4(0.26, 0.90, 0.50, 1.0);
+    let b2_bg = if b2_act { vec4(b2_col.rgb, 0.22) } else if b2_hov { vec4(b2_col.rgb, 0.14) } else { clear() };
+    let b2_bd = if b2_act || b2_hov { vec4(b2_col.rgb, 0.85) } else { clear() };
+    let b2_t0 = ivec4(up_pack4(80, 76, 65, 89), 0, 0, 0); // "PLAY"
+    let b2_ink = if b2_act || b2_hov { b2_col } else { vec4(0.68, 0.74, 0.84, 0.86) };
+    acc = over(acc, over(over(fill(b2, 4.0 * k, b2_bg, q), outline(b2, 4.0 * k, 1.0, b2_bd, q)),
+        pen_draw_packed_text(atlas, vec2(rect_middle(b2).x - 2.0 * adv, rect_middle(b2).y - ch * 0.5), ch, 4, b2_t0, b2_ink, q)));
+
+    if has_cam {
+        let b3 = vp_btn_rect(pill, 3, s);
+        let b3_hov = h.vp_hover_btn == 3;
+        let b3_col = if h.free_cam { vec4(1.0, 0.74, 0.18, 1.0) } else { vec4(0.64, 0.76, 0.96, 1.0) };
+        let b3_bg = if h.free_cam { vec4(b3_col.rgb, 0.24) } else if b3_hov { vec4(b3_col.rgb, 0.14) } else { clear() };
+        let b3_bd = if h.free_cam || b3_hov { vec4(b3_col.rgb, 0.85) } else { vec4(0.40, 0.50, 0.68, 0.30) };
+        let b3_t0 = if h.free_cam {
+            ivec4(up_pack4(70, 82, 69, 69), 0, 0, 0) // "FREE"
+        } else {
+            ivec4(up_pack4(83, 67, 69, 78), up_pack4(69, 0, 0, 0), 0, 0) // "SCENE"
+        };
+        let b3_len = if h.free_cam { 4 } else { 5 };
+        acc = over(acc, over(over(fill(b3, 4.0 * k, b3_bg, q), outline(b3, 4.0 * k, 1.0, b3_bd, q)),
+            pen_draw_packed_text(atlas, vec2(rect_middle(b3).x - float(b3_len) * 0.5 * adv, rect_middle(b3).y - ch * 0.5), ch, b3_len, b3_t0, b3_col, q)));
+    }
+    return acc;
+}

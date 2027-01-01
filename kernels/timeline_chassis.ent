@@ -153,9 +153,9 @@ kernel tchassis.cmd@1 {
     compute {
         let slot = element();
         let c = at(ui, 0);
-        let z20 = [0; 20]; let z24 = [0; 24]; let z96 = [0; 96]; let z128 = [0; 128];
+        let z20 = [0; 20]; let z24 = [0; 24]; let z96 = [0; 96]; let z224 = [0; 224];
         let empty = StudioProtoCmd {
-            id: 0, op: [0; 16], name: z24, node: z20, member: z24, kernel: z24, text: z96, raw: z128,
+            id: 0, op: [0; 16], name: z24, node: z20, member: z24, kernel: z24, text: z96, raw: z224,
             value_kind: 0, value: 0.0, vec: vec4(0.0, 0.0, 0.0, 1.0), enabled: false, clear: false, list: false
         };
         if slot == 0 {
@@ -163,13 +163,13 @@ kernel tchassis.cmd@1 {
                 let hc = dock_chassis_header_cmd(tc_to_dock(c));
                 return StudioProtoCmd {
                     id: hc.id, op: hc.op, name: hc.name, node: hc.node, member: hc.member,
-                    kernel: hc.kernel, text: hc.text, raw: widen_raw64_128(hc.raw),
+                    kernel: hc.kernel, text: hc.text, raw: widen_raw64_224(hc.raw),
                     value_kind: hc.value_kind, value: hc.value, vec: hc.vec,
                     enabled: hc.enabled, clear: hc.clear, list: hc.list
                 };
             }
             if c.tl.tr_cmd != 0 {
-                return StudioProtoCmd { ..empty, id: c.cmd_seq, raw: tl_pause_raw(c.tl.tr_cmd, c.tl.tr_paused, c.tl.tr_seek) };
+                return StudioProtoCmd { ..empty, id: c.cmd_seq, raw: widen_raw128_224(tl_pause_raw(c.tl.tr_cmd, c.tl.tr_paused, c.tl.tr_seek)) };
             }
             return empty;
         }

@@ -23,7 +23,9 @@ use "workbench.ent";
 use "card_eval.ent";
 use "pie_menu.ent";
 use "studio_prims.ent";
+use "viewport_cam.ent";
 use "node_handle3d.ent";
+use "viewport_view.ent";
 
 fn vt_unpack_rgb(packed: Int) -> Vec3 {
     let r = float(packed % 256) / 255.0;
@@ -440,9 +442,10 @@ kernel studio.view@1 {
         let ptr = pointer();
         let pen_vis = u.pen.active || u.pen.pin_count > 0;
         let pen_px = if pen_vis { pixel_pen_eval_viewport(world, font_atlas, u.pen, ws, u.dock_edge, u.drawer_collapsed, s, ptr, now, th, q) } else { clear() };
-        let h3d_vis = u.h3d.has_3d && u.h3d.lens_synced && !u.pen.active;
+        let st = at(status, 0);
+        let h3d_vis = !u.pen.active;
         let h3d_px = if h3d_vis {
-            h3d_eval_viewport(font_atlas, u.h3d, nodes, u.selected_node, ws, u.dock_edge, u.drawer_collapsed, s, q)
+            h3d_eval_viewport(font_atlas, u.h3d, nodes, u.selected_node, st.paused, ws, u.dock_edge, u.drawer_collapsed, s, q)
         } else { clear() };
         let world_rgb = onto(onto(bg, h3d_px), pen_px);
 

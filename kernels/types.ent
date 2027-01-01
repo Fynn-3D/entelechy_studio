@@ -73,7 +73,7 @@ struct NodePose {
     initialized: Bool;
 }
 
-/// Studio-extended Creation Protocol command row (`raw` widened to 128 bytes for semantic multi-node ops).
+/// Studio-extended Creation Protocol command row (`raw` widened to 224 bytes for semantic & port-override ops).
 struct StudioProtoCmd {
     id: Int;
     op: [Int; 16];
@@ -82,13 +82,25 @@ struct StudioProtoCmd {
     member: [Int; 24];
     kernel: [Int; 24];
     text: [Int; 96];
-    raw: [Int; 128];
+    raw: [Int; 224];
     value_kind: Int;
     value: Float;
     vec: Vec4;
     enabled: Bool;
     clear: Bool;
     list: Bool;
+}
+
+/// Pure-reflection viewport interaction metadata projected from `@handle(...)` in `__world__/params.json`.
+struct ParamHandleRow {
+    index: Int;
+    handle: [Int; 12];
+    handle_anchor: Int;
+}
+
+/// Minimal live simulation clock view from `__world__/status.json` for `EDIT <-> PLAY` exact seek restore.
+struct StudioTimeRow {
+    time: Float;
 }
 
 /// Persistent state of the self-hosted GPU Semantic Pixel Atom Pen (up to 8 live numbered pins).
@@ -140,9 +152,10 @@ fn pixel_pen_init() -> PixelPenState {
     };
 }
 
-/// Persistent Houdini-style DAG Selected-Node 3D Viewport Handle (zero Host 3D/Lens code!).
+/// Persistent DAG-Reflected Viewport Interaction, Studio Free-Cam & `EDIT <-> PLAY` State (zero Host 3D!).
 struct NodeHandle3D {
     has_3d: Bool;
+    view_mode: Int;          // 0=2D / non-Lens view, 1=3D bound to upstream Lens of `output` or `preview`
     lens_node_idx: Int;
     lens_node_id: [Int; 20];
     lens_synced: Bool;
@@ -153,7 +166,27 @@ struct NodeHandle3D {
     lens_focal: Float;
     poll_tick: Int;
 
-    param_idx: Int;          // selected node's spatial `Vec3` param index in `params`, or `-1`
+    // Studio-owned Edit Free-Cam (pure `.ent` orbit/pan/zoom via transient `write { override: true }`)
+    free_cam: Bool;
+    cam_target: Vec3;
+    cam_yaw: Float;
+    cam_pitch: Float;
+    cam_dist: Float;
+    cam_focal: Float;
+    cam_drag_mode: Int;      // 0=none, 1=orbit, 2=pan
+    cam_drag_anchor: Vec2;
+    cam_start_yaw: Float;
+    cam_start_pitch: Float;
+    cam_start_target: Vec3;
+
+    // `EDIT (0Hz reactive)` <-> `PLAY (snapshot rollback)` lifecycle
+    play_session: Bool;
+    edit_time: Float;
+    vp_hover_btn: Int;       // 0=none, 1=EDIT/STOP, 2=PLAY, 3=FREE/SCENE cam
+    vp_cmd_mode: Int;        // 0=none, 1=enter PLAY, 2=stop PLAY, 3=enter EDIT pause, 4=override lens, 5=clear lens override
+
+    // Primary `@handle(point3d)` manipulator on `selected_node`
+    param_idx: Int;          // selected node's `point3d` param index in `params`, or `-1`
     dragging: Bool;
     modal: Bool;
     drag_axis: Int;          // 0=screen/free, 1=X, 2=Y, 3=Z, 4=XY, 5=XZ, 6=YZ
@@ -165,6 +198,21 @@ struct NodeHandle3D {
     hover_node: Int;         // hovered unselected 3D DAG node index in viewport, or `-1`
     pick_node: Int;          // one-shot clicked 3D DAG node index -> selects in NEBULA & INSPECT!
 
+    // Reflected secondary `@handle(...)` manipulator (`radius` / `height` / `scale` / `dir3d` / `point2d` / `radius2d`)
+    aux_kind: Int;           // 0=none, 1=radius, 2=height, 3=scale, 4=dir3d, 5=point2d, 6=radius2d
+    aux_param: Int;
+    aux_anchor: Int;
+    aux_val: Float;
+    aux_vec: Vec3;
+    aux_start_val: Float;
+    aux_start_t: Float;
+    aux_dragging: Bool;
+    aux_hover: Bool;
+    aux_ok: Bool;
+    aux_pt: Vec2;
+    aux_anchor_pt: Vec2;
+    aux_ring: [Vec2; 16];
+
     prev_g: Bool;
     prev_x: Bool;
     prev_y: Bool;
@@ -173,12 +221,13 @@ struct NodeHandle3D {
     prev_esc: Bool;
     prev_rmb: Bool;
 
-    cmd_kind: Int;           // 0=none, 1=read lens, 2=write node/scene vec3 param
+    cmd_kind: Int;           // 0=none, 1=read lens, 2=write vec3 param, 3=write scalar param
     cmd_param: Int;
     cmd_val: Vec3;
+    cmd_scalar: Float;
 
     // Pre-projected screen-space cache computed ONCE per frame on JIT (`domain = 1`)
-    // so GPU `studio.view@1` executes `<= 8` flat iterations/pixel (zero `params` scan or `project()` per pixel!).
+    // so GPU `studio.view@1` executes `<= 16` flat iterations/pixel (zero `params` scan or `project()` per pixel!).
     pin_count: Int;
     pin_xy: [Vec2; 8];
     pin_node: [Int; 8];
@@ -192,6 +241,7 @@ struct NodeHandle3D {
 fn h3d_init() -> NodeHandle3D {
     return NodeHandle3D {
         has_3d: false,
+        view_mode: 0,
         lens_node_idx: -1,
         lens_node_id: [0; 20],
         lens_synced: false,
@@ -201,6 +251,21 @@ fn h3d_init() -> NodeHandle3D {
         lens_up: vec3(-0.19, 0.94, -0.29),
         lens_focal: 1.45,
         poll_tick: 0,
+        free_cam: false,
+        cam_target: vec3(0.0, 0.9, 0.0),
+        cam_yaw: 0.52,
+        cam_pitch: 0.34,
+        cam_dist: 5.6,
+        cam_focal: 1.55,
+        cam_drag_mode: 0,
+        cam_drag_anchor: vec2(0.0, 0.0),
+        cam_start_yaw: 0.52,
+        cam_start_pitch: 0.34,
+        cam_start_target: vec3(0.0, 0.9, 0.0),
+        play_session: false,
+        edit_time: 0.0,
+        vp_hover_btn: 0,
+        vp_cmd_mode: 0,
         param_idx: -1,
         dragging: false,
         modal: false,
@@ -212,9 +277,22 @@ fn h3d_init() -> NodeHandle3D {
         hover_part: 0,
         hover_node: -1,
         pick_node: -1,
+        aux_kind: 0,
+        aux_param: -1,
+        aux_anchor: -1,
+        aux_val: 0.0,
+        aux_vec: vec3(0.0, 1.0, 0.0),
+        aux_start_val: 0.0,
+        aux_start_t: 0.0,
+        aux_dragging: false,
+        aux_hover: false,
+        aux_ok: false,
+        aux_pt: vec2(0.0, 0.0),
+        aux_anchor_pt: vec2(0.0, 0.0),
+        aux_ring: [vec2(0.0, 0.0); 16],
         prev_g: false, prev_x: false, prev_y: false, prev_z: false,
         prev_enter: false, prev_esc: false, prev_rmb: false,
-        cmd_kind: 0, cmd_param: -1, cmd_val: vec3(0.0, 0.0, 0.0),
+        cmd_kind: 0, cmd_param: -1, cmd_val: vec3(0.0, 0.0, 0.0), cmd_scalar: 0.0,
         pin_count: 0,
         pin_xy: [vec2(0.0, 0.0); 8],
         pin_node: [-1; 8],

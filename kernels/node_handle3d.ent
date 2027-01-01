@@ -1,14 +1,8 @@
-// Houdini / Pixel Composer DAG-Native 3D Viewport Handle (`node_handle3d.ent`):
-// Zero separate Object List, zero 3D/Lens code in Host Rust!
-//   - Follows `NEBULA`'s `selected_node` 1:1: selecting any node with a local spatial `Vec3`
-//     parameter automatically summons a pure-GPU 3D `X/Y/Z` Handle in the 3D viewport.
-//   - Unselected DAG nodes that expose spatial `Vec3` local params display subtle clickable
-//     cyan 3D node locators (`crystal`, `beacon_light`, `pillar_left`, ...); clicking one in 3D
-//     selects that exact node in `NEBULA` & opens it in `INSPECT (NODE)`!
-//   - Auto-discovers `Rows<Lens>` purely from `nodes` and reads live camera pose via standard
-//     `{"op":"read","node":"<lens>","from":0,"count":1}` (zero Host 3D logic!).
-//   - Supports direct 3D arrow/plane drag & modal `G / R / S + X / Y / Z + Shift + Esc/RMB`,
-//     emitting `compose` (`pos = vec3(...)`) or `param` with coalesced atomic `Ctrl+Z` Undo.
+// DAG-Reflected Viewport Interaction Engine (`node_handle3d.ent`, JIT `domain = 1`):
+//   - Reflects `@handle(...)` + `at = "<anchor>"` from `__world__/params.json` (`ParamHandleRow`)
+//   - Binds to the exact upstream `Lens` of `output` or `preview` (`vp_discover_view_lens`)
+//   - Drives Studio's pure-`.ent` Edit Free-Cam via `write { override: true, values }` (orbit on LMB-empty / RMB / Alt+LMB!)
+//   - Pre-projects ALL screen coordinates ONCE per frame on JIT so `viewport_view.ent` runs `<= 16` flat checks/pixel.
 use "geometry.entpkg";
 use "text.entpkg";
 use "ui.entpkg";
@@ -21,132 +15,109 @@ use "font.ent";
 use "color_wheel.ent";
 use "json_scan.ent";
 use "pixel_pen.ent";
+use "viewport_cam.ent";
 
 fn h3d_col_x() -> Vec4 { return vec4(0.98, 0.28, 0.34, 1.0); }
 fn h3d_col_y() -> Vec4 { return vec4(0.24, 0.88, 0.46, 1.0); }
 fn h3d_col_z() -> Vec4 { return vec4(0.26, 0.58, 1.00, 1.0); }
 fn h3d_col_gold() -> Vec4 { return vec4(1.0, 0.72, 0.14, 1.0); }
 fn h3d_col_cyan() -> Vec4 { return vec4(0.28, 0.88, 1.00, 1.0); }
+fn h3d_col_amber() -> Vec4 { return vec4(1.0, 0.66, 0.18, 1.0); }
+fn h3d_col_violet() -> Vec4 { return vec4(0.74, 0.44, 1.00, 1.0); }
 
-fn h3d_is_spatial_vec3(p: ParamRow) -> Bool {
-    return p.valid && p.kind == 4 && !is_color_param_row(p);
+/// Pure-`.ent` classification of reflected `@handle(<name>)` strings (Host is 100% policy-free!):
+///   0=none, 1=point3d, 2=radius, 3=height, 4=scale, 5=dir3d, 6=point2d, 7=radius2d
+fn h3d_classify_handle(h: [Int; 12]) -> Int {
+    let c0 = jsc_lower(h[0]);
+    if c0 == 0 { return 0; }
+    let c1 = jsc_lower(h[1]);
+    let c5 = jsc_lower(h[5]);
+    let c6 = jsc_lower(h[6]);
+    if c0 == 112 && c1 == 111 { return if c5 == 50 { 6 } else { 1 }; } // point2d / point3d
+    if c0 == 114 && c1 == 97 { return if c6 == 50 { 7 } else { 2 }; }  // radius2d / radius
+    if c0 == 104 && c1 == 101 { return 3; }                             // height
+    if c0 == 115 && c1 == 99 { return 4; }                              // scale
+    if c0 == 100 && c1 == 105 { return 5; }                             // dir3d
+    return 0;
+}
+
+fn h3d_param_handle_kind(p: ParamRow, ph: Rows<ParamHandleRow>, idx: Int) -> Int {
+    if !p.valid { return 0; }
+    if idx >= 0 && idx < size(ph) {
+        let k = h3d_classify_handle(at(ph, idx).handle);
+        if k > 0 { return k; }
+    }
+    if p.kind == 4 && !is_color_param_row(p) { return 1; }
+    return 0;
+}
+
+fn h3d_param_anchor(ph: Rows<ParamHandleRow>, idx: Int) -> Int {
+    return if idx >= 0 && idx < size(ph) { at(ph, idx).handle_anchor } else { -1 };
 }
 
 fn h3d_is_init_node(n: NodeRow) -> Bool {
-    let pat_start: [Int; 8] = [46, 115, 116, 97, 114, 116, 0, 0]; // ".start"
+    let pat_start: [Int; 8] = [46, 115, 116, 97, 114, 116, 0, 0];
     return str24_contains(n.kernel, pat_start, 6);
 }
 
-fn h3d_state_lens(h: NodeHandle3D) -> Lens {
+fn h3d_active_lens(h: NodeHandle3D) -> Lens {
+    if h.free_cam {
+        return vp_cam_to_lens(h.cam_target, h.cam_yaw, h.cam_pitch, h.cam_dist, h.cam_focal);
+    }
     return Lens {
-        eye: h.lens_eye,
-        ahead: h.lens_ahead,
-        right: h.lens_right,
-        up: h.lens_up,
+        eye: h.lens_eye, ahead: h.lens_ahead, right: h.lens_right, up: h.lens_up,
         focal: max(0.25, h.lens_focal)
     };
 }
 
-/// Auto-discovers the primary `Rows<Lens>` node purely from `nodes` (by `out_kind`/name/ports, zero Host 3D magic).
-fn h3d_discover_lens_node(nodes: Rows<NodeRow>, n_count: Int) -> Int {
-    let lim = min(max(0, min(n_count, size(nodes))), 512);
-    if lim <= 0 { return -1; }
-    let pat_lens: [Int; 8] = [108, 101, 110, 115, 0, 0, 0, 0]; // "lens"
-    let pat_init: [Int; 8] = [105, 110, 105, 116, 0, 0, 0, 0]; // "init"
-    let pat_zero: [Int; 8] = [48, 0, 0, 0, 0, 0, 0, 0];        // "0"
-    var best = -1;
-    var best_sc = 0;
-    loop lim {
-        let i = index();
-        let n = at(nodes, i);
-        if n.valid && (str20_contains(n.id, pat_lens, 4) || str24_contains(n.kernel, pat_lens, 4)) {
-            var sc = 100;
-            if str20_len(n.id) == 4 && str20_contains(n.id, pat_lens, 4) { sc += 60; }
-            if str20_contains(n.id, pat_init, 4) { sc -= 50; }
-            if str20_contains(n.id, pat_zero, 1) { sc -= 45; }
-            if sc > best_sc { best_sc = sc; best = i; }
-        }
-    }
-    return best;
-}
-
-/// Parses `{"ok":{"fields":["eye.x",...,"focal"],"values":[[13 floats]]}}` directly from `reply`.
-fn h3d_parse_lens_reply(prev: NodeHandle3D, reply: Rows<Int>) -> NodeHandle3D {
-    if size(reply) < 48 { return prev; }
-    let k_fields: [Int; 16] = [102, 105, 101, 108, 100, 115, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // "fields"
-    let k_vals:   [Int; 16] = [118, 97, 108, 117, 101, 115, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // "values"
+/// Parses 13-float `Lens` from `reply` into `[Float; 16]` (`arr[15] >= 12.5` when valid; tiny 16-word branch cost!).
+fn h3d_parse_lens_arr(reply: Rows<Int>) -> [Float; 16] {
+    var empty = [0.0; 16];
+    if size(reply) < 48 { return empty; }
+    let k_fields: [Int; 16] = [102, 105, 101, 108, 100, 115, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let k_vals:   [Int; 16] = [118, 97, 108, 117, 101, 115, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let pf = json_find_key(reply, k_fields, 6, 0);
-    if pf < 0 { return prev; }
+    if pf < 0 { return empty; }
     let lim = min(size(reply), pf + 120);
     var has_eye = false;
     loop 96 {
         let i = pf + index();
         if i + 4 >= lim { break; }
         if at(reply, i) == 101 && at(reply, i + 1) == 121 && at(reply, i + 2) == 101 && at(reply, i + 3) == 46 && at(reply, i + 4) == 120 {
-            has_eye = true;
-            break;
+            has_eye = true; break;
         }
     }
-    if !has_eye { return prev; }
+    if !has_eye { return empty; }
     let pv = json_find_key(reply, k_vals, 6, pf);
-    if pv < 0 { return prev; }
-    let arr = json_parse_farray15(reply, pv);
-    if arr[15] < 12.5 { return prev; }
-    return NodeHandle3D {
-        ..prev,
-        lens_synced: true,
-        lens_eye: vec3(arr[0], arr[1], arr[2]),
-        lens_ahead: normalize(vec3(arr[3], arr[4], arr[5]) + vec3(0.0, 0.0, 0.000001)),
-        lens_right: normalize(vec3(arr[6], arr[7], arr[8]) + vec3(0.000001, 0.0, 0.0)),
-        lens_up: normalize(vec3(arr[9], arr[10], arr[11]) + vec3(0.0, 0.000001, 0.0)),
-        lens_focal: clamp(arr[12], 0.25, 10.0)
-    };
+    return if pv >= 0 { json_parse_farray15(reply, pv) } else { empty };
 }
 
-/// Builds `{"op":"read","node":"<id>","from":0,"count":1}` into 128-byte `raw`.
-fn h3d_read_lens_raw(node_id: [Int; 20]) -> [Int; 128] {
-    var raw = [0; 128];
-    let nlen = str20_len(node_id);
-    if nlen <= 0 { return raw; }
-    let pre = [123, 34, 111, 112, 34, 58, 34, 114, 101, 97, 100, 34, 44, 34, 110, 111, 100, 101, 34, 58, 34];
-    let suf = [34, 44, 34, 102, 114, 111, 109, 34, 58, 48, 44, 34, 99, 111, 117, 110, 116, 34, 58, 49, 125];
-    loop 21 { let i = index(); raw[i] = pre[i]; }
-    loop 20 { let i = index(); if i < nlen { raw[21 + i] = node_id[i]; } }
-    loop 21 { let i = index(); raw[21 + nlen + i] = suf[i]; }
-    return raw;
-}
-
-/// Finds first spatial `Vec3` local param owned by `node_idx` inside `params[p_count .. p_end]`.
-fn h3d_node_spatial_param(params: Rows<ParamRow>, p_count: Int, p_end: Int, node_idx: Int) -> Int {
-    if node_idx < 0 || p_end <= p_count { return -1; }
+fn h3d_find_node_handles(params: Rows<ParamRow>, ph: Rows<ParamHandleRow>, p_count: Int, p_end: Int, node_idx: Int, is_3d: Bool) -> IVec4 {
+    if node_idx < 0 || p_end <= p_count { return ivec4(-1, -1, 0, -1); }
     let span = min(max(0, p_end - p_count), 128);
-    var found = -1;
+    var p3d = -1;
+    var aux_p = -1;
+    var aux_k = 0;
+    var aux_a = -1;
     loop span {
         let idx = p_count + index();
         if idx < size(params) {
             let p = at(params, idx);
-            if p.node == node_idx && h3d_is_spatial_vec3(p) { found = idx; break; }
+            if p.node == node_idx && p.valid {
+                let hk = h3d_param_handle_kind(p, ph, idx);
+                if is_3d && hk == 1 && p3d < 0 {
+                    p3d = idx;
+                } else if aux_p < 0 && ((is_3d && hk >= 2 && hk <= 5) || (!is_3d && (hk == 6 || hk == 7))) {
+                    aux_p = idx;
+                    aux_k = hk - 1;
+                    aux_a = h3d_param_anchor(ph, idx);
+                }
+            }
         }
     }
-    return found;
+    if aux_p >= 0 && aux_a < 0 && p3d >= 0 { aux_a = p3d; }
+    return ivec4(p3d, aux_p, aux_k, aux_a);
 }
-
-/// True when at least one node in the DAG exposes a spatial `Vec3` local parameter.
-fn h3d_any_spatial_node(params: Rows<ParamRow>, p_count: Int, p_end: Int) -> Bool {
-    if p_end <= p_count { return false; }
-    let span = min(max(0, p_end - p_count), 128);
-    var any = false;
-    loop span {
-        let idx = p_count + index();
-        if idx < size(params) {
-            let p = at(params, idx);
-            if p.node >= 0 && h3d_is_spatial_vec3(p) { any = true; break; }
-        }
-    }
-    return any;
-}
-
-// ---------------------------------------------------------------- exact 3D projection & ray-axis math
 
 fn h3d_project_vp(l: Lens, p: Vec3, vp: Rect, src_sz: Vec2) -> Vec3 {
     let dr = pen_world_draw_rect(vp, src_sz);
@@ -172,8 +143,7 @@ fn h3d_ray_axis_t(ro: Vec3, rd: Vec3, origin: Vec3, axis: Vec3) -> Float {
     let d = dot(axis, w0);
     let e = dot(rd, w0);
     let denom = 1.0 - b * b;
-    if abs(denom) < 0.0005 { return 0.0; }
-    return (b * e - d) / denom;
+    return if abs(denom) < 0.0005 { 0.0 } else { (b * e - d) / denom };
 }
 
 fn h3d_ray_plane(ro: Vec3, rd: Vec3, origin: Vec3, normal: Vec3) -> Vec3 {
@@ -184,16 +154,11 @@ fn h3d_ray_plane(ro: Vec3, rd: Vec3, origin: Vec3, normal: Vec3) -> Vec3 {
 }
 
 fn h3d_axis_vec(axis: Int) -> Vec3 {
-    return if axis == 1 { vec3(1.0, 0.0, 0.0) }
-        else if axis == 2 { vec3(0.0, 1.0, 0.0) }
-        else { vec3(0.0, 0.0, 1.0) };
+    return if axis == 1 { vec3(1.0, 0.0, 0.0) } else if axis == 2 { vec3(0.0, 1.0, 0.0) } else { vec3(0.0, 0.0, 1.0) };
 }
 
 fn h3d_plane_normal(l: Lens, axis: Int) -> Vec3 {
-    return if axis == 4 { vec3(0.0, 0.0, 1.0) }
-        else if axis == 5 { vec3(0.0, 1.0, 0.0) }
-        else if axis == 6 { vec3(1.0, 0.0, 0.0) }
-        else { -l.ahead };
+    return if axis == 4 { vec3(0.0, 0.0, 1.0) } else if axis == 5 { vec3(0.0, 1.0, 0.0) } else if axis == 6 { vec3(1.0, 0.0, 0.0) } else { -l.ahead };
 }
 
 fn h3d_seg_dist(a: Vec2, b: Vec2, p: Vec2) -> Float {
@@ -207,19 +172,14 @@ fn h3d_orb_center(vis: Rect, s: Float) -> Vec2 {
     return vec2(vis.hi.x - 46.0 * k, vis.lo.y + 46.0 * k);
 }
 
-/// Hit-tests unselected spatial DAG node 3D locator diamonds in the viewport (`-1` if none).
+fn h3d_clamp_param(p: ParamRow, v: Float) -> Float {
+    let rng = param_ui_range(p);
+    return clamp(v, rng.x, rng.y);
+}
+
 fn h3d_pick_node_locator(
-    l: Lens,
-    nodes: Rows<NodeRow>,
-    params: Rows<ParamRow>,
-    p_count: Int,
-    p_end: Int,
-    sel_node: Int,
-    vp: Rect,
-    vis: Rect,
-    src_sz: Vec2,
-    q: Vec2,
-    s: Float
+    l: Lens, nodes: Rows<NodeRow>, params: Rows<ParamRow>, ph: Rows<ParamHandleRow>,
+    p_count: Int, p_end: Int, sel_node: Int, vp: Rect, vis: Rect, src_sz: Vec2, q: Vec2, s: Float
 ) -> Int {
     if !contains(vis, q) || p_end <= p_count { return -1; }
     let k = ui_scale(s);
@@ -230,7 +190,7 @@ fn h3d_pick_node_locator(
         let idx = p_count + index();
         if idx < size(params) {
             let p = at(params, idx);
-            if p.node >= 0 && p.node != sel_node && p.node < size(nodes) && h3d_is_spatial_vec3(p) && !h3d_is_init_node(at(nodes, p.node)) {
+            if p.node >= 0 && p.node != sel_node && p.node < size(nodes) && h3d_param_handle_kind(p, ph, idx) == 1 && !h3d_is_init_node(at(nodes, p.node)) {
                 let pr = h3d_project_vp(l, vec3(p.x, p.y, p.z), vp, src_sz);
                 if pr.z > 0.02 {
                     let d = length(q - pr.xy);
@@ -242,7 +202,6 @@ fn h3d_pick_node_locator(
     return best_node;
 }
 
-/// Hit-tests the selected node's 3D `X/Y/Z` arrows, planar squares, and center ring (`0..7`).
 fn h3d_hit_handle(l: Lens, origin: Vec3, vp: Rect, vis: Rect, src_sz: Vec2, q: Vec2, s: Float) -> Int {
     if !contains(vis, q) { return 0; }
     let k = ui_scale(s);
@@ -250,7 +209,6 @@ fn h3d_hit_handle(l: Lens, origin: Vec3, vp: Rect, vis: Rect, src_sz: Vec2, q: V
     if p0.z <= 0.02 { return 0; }
     let c = p0.xy;
     if length(q - c) <= 13.0 * k { return 7; }
-
     let alen = h3d_axis_len(l, origin);
     let px = h3d_project_vp(l, origin + vec3(alen, 0.0, 0.0), vp, src_sz);
     let py = h3d_project_vp(l, origin + vec3(0.0, alen, 0.0), vp, src_sz);
@@ -274,24 +232,31 @@ fn h3d_hit_handle(l: Lens, origin: Vec3, vp: Rect, vis: Rect, src_sz: Vec2, q: V
     return 0;
 }
 
-/// Steps one frame of the Houdini-style DAG Selected-Node 3D Viewport Handle inside Full Studio!
+/// Steps 1 frame of DAG-Reflected Viewport Interaction, Free-Cam & `EDIT <-> PLAY` (`domain = 1` JIT!).
 fn h3d_step(
     prev: NodeHandle3D,
     ws: UiWorkspace,
     dock_edge: Int,
     drawer_collapsed: Bool,
     st: StatusRow,
+    world_time: Float,
     params: Rows<ParamRow>,
+    ph: Rows<ParamHandleRow>,
     nodes: Rows<NodeRow>,
+    edges: Rows<EdgeRow>,
     reply: Rows<Int>,
     selected_node: Int,
     blocked: Bool,
+    proto_open: Bool,
     q: Vec2,
     down: Bool,
     clicked: Bool,
     released: Bool,
     rmb_down: Bool,
+    mmb_down: Bool,
     shift: Bool,
+    alt: Bool,
+    wy: Float,
     k_g: Bool, k_x: Bool, k_y: Bool, k_z: Bool, k_enter: Bool, k_esc: Bool,
     s: Float
 ) -> NodeHandle3D {
@@ -299,28 +264,7 @@ fn h3d_step(
     let np_count = max(0, min(st.node_param_count, max(0, size(params) - p_count)));
     let p_end = min(size(params), p_count + np_count);
     let n_count = max(0, min(st.node_count, size(nodes)));
-
-    let l_idx = h3d_discover_lens_node(nodes, n_count);
-    let any_sp = h3d_any_spatial_node(params, p_count, p_end);
-    let has_3d = l_idx >= 0 && any_sp;
-    if !has_3d {
-        return NodeHandle3D {
-            ..prev,
-            has_3d: false,
-            param_idx: -1,
-            dragging: false,
-            modal: false,
-            hover_part: 0,
-            hover_node: -1,
-            pick_node: -1,
-            cmd_kind: 0,
-            cmd_param: -1
-        };
-    }
-
-    let parsed = h3d_parse_lens_reply(prev, reply);
-    let l_id = if l_idx < n_count { at(nodes, l_idx).id } else { [0; 20] };
-    let l = h3d_state_lens(parsed);
+    let e_count = max(0, min(st.edge_count, size(edges)));
     let vis = pen_visible_world_rect(ws, dock_edge, drawer_collapsed);
     let src_sz = if st.world_w > 0 && st.world_h > 0 {
         vec2(float(st.world_w), float(st.world_h))
@@ -328,119 +272,217 @@ fn h3d_step(
         max(rect_size(ws.world_viewport), vec2(1.0, 1.0))
     };
 
-    let in_world = contains(vis, q) && !blocked;
-    let p_idx = h3d_node_spatial_param(params, p_count, p_end, selected_node);
-    let has_sel_handle = p_idx >= 0 && p_idx < p_end;
+    // 1. Upstream DAG Lens reflection from `preview_node` (or primary `output`)
+    let l_idx = vp_discover_view_lens(nodes, edges, n_count, e_count, st.preview_node);
+    let is_3d = l_idx >= 0;
+    let larr = if is_3d { h3d_parse_lens_arr(reply) } else { [0.0; 16] };
+    let got_lens = is_3d && larr[15] >= 12.5;
+    let cur_eye = if got_lens { vec3(larr[0], larr[1], larr[2]) } else { prev.lens_eye };
+    let cur_ahead = if got_lens { normalize(vec3(larr[3], larr[4], larr[5]) + vec3(0.0, 0.0, 0.000001)) } else { prev.lens_ahead };
+    let cur_right = if got_lens { normalize(vec3(larr[6], larr[7], larr[8]) + vec3(0.000001, 0.0, 0.0)) } else { prev.lens_right };
+    let cur_up = if got_lens { normalize(vec3(larr[9], larr[10], larr[11]) + vec3(0.0, 0.000001, 0.0)) } else { prev.lens_up };
+    let cur_focal = if got_lens { clamp(larr[12], 0.25, 10.0) } else { prev.lens_focal };
+    let l_id = if is_3d && l_idx < n_count { at(nodes, l_idx).id } else { [0; 20] };
+    let node_changed = l_idx != prev.lens_node_idx;
+    let synced_now = if !is_3d || node_changed { false } else { prev.lens_synced || got_lens };
+
+    // 2. Floating top-left `EDIT | PLAY | FREE/SCENE` Pill
+    let has_cam = is_3d && synced_now;
+    let pill_btn = if !blocked { vp_hit_pill(vis, has_cam, s, q) } else { 0 };
+    let click_edit_btn = clicked && pill_btn == 1;
+    let click_play_btn = clicked && pill_btn == 2;
+    let click_cam_btn = clicked && pill_btn == 3;
+
+    let entering_play = click_play_btn && st.paused;
+    let stopping_play = click_edit_btn && !st.paused && prev.play_session;
+    let entering_edit_pause = click_edit_btn && !st.paused && !prev.play_session;
+    let next_play_session = if entering_play { true } else if stopping_play || st.paused { false } else { prev.play_session };
+    let next_edit_time = if entering_play { world_time } else { prev.edit_time };
+
+    // 3. Pre-hit-test handles & locators with current active lens so empty-space LMB orbits cleanly in EDIT mode!
+    let in_world = contains(vis, q) && !blocked && pill_btn == 0;
+    let hide_handles = !st.paused && next_play_session;
+    let scene_lens = Lens { eye: cur_eye, ahead: cur_ahead, right: cur_right, up: cur_up, focal: max(0.25, cur_focal) };
+    let pre_lens = if prev.free_cam { vp_cam_to_lens(prev.cam_target, prev.cam_yaw, prev.cam_pitch, prev.cam_dist, prev.cam_focal) } else { scene_lens };
+
+    let cur_hnd = h3d_find_node_handles(params, ph, p_count, p_end, selected_node, is_3d);
+    let p_idx = cur_hnd.x; let aux_p = cur_hnd.y; let aux_k = cur_hnd.z; let aux_a = cur_hnd.w;
+    let has_sel_handle = !hide_handles && is_3d && p_idx >= 0 && p_idx < p_end;
     let p_row = if has_sel_handle { at(params, p_idx) } else { at(params, 0) };
-    let live_v = if has_sel_handle { vec3(p_row.x, p_row.y, p_row.z) } else { vec3(0.0, 0.0, 0.0) };
-    let origin = if has_sel_handle && (parsed.dragging || parsed.modal) && parsed.param_idx == p_idx { parsed.cur_val } else { live_v };
+    let live_v = if has_sel_handle { vec3(p_row.x, p_row.y, p_row.z) } else { vec3(0.0, 0.85, 0.0) };
+    let origin = if has_sel_handle && (prev.dragging || prev.modal) && prev.param_idx == p_idx { prev.cur_val } else { live_v };
 
-    // 1. Hit-test selected node's 3D Handle FIRST, then unselected sibling spatial DAG nodes!
-    let hov_part = if has_sel_handle && in_world && parsed.lens_synced {
-        h3d_hit_handle(l, origin, ws.world_viewport, vis, src_sz, q, s)
+    let has_aux = !hide_handles && aux_p >= p_count && aux_p < p_end && aux_k >= 1;
+    let aux_row = if has_aux { at(params, aux_p) } else { at(params, 0) };
+    let aux_anch_row = if aux_a >= 0 && aux_a < size(params) { at(params, aux_a) } else { p_row };
+    let aux_origin3 = if has_sel_handle && (prev.dragging || prev.modal) && prev.param_idx == p_idx { prev.cur_val }
+        else if aux_a >= 0 && aux_a < size(params) { vec3(aux_anch_row.x, aux_anch_row.y, aux_anch_row.z) }
+        else { live_v };
+    let aux_live_val = if has_aux { aux_row.value } else { 0.0 };
+    let aux_cur_val = if has_aux && prev.aux_dragging && prev.aux_param == aux_p { prev.aux_val } else { aux_live_val };
+    let dr_vp = pen_world_draw_rect(ws.world_viewport, src_sz);
+    let dr_sz = max(rect_size(dr_vp), vec2(1.0, 1.0));
+    let aux_world_pt = if aux_k == 1 { aux_origin3 + vec3(max(0.15, aux_cur_val), 0.0, 0.0) }
+        else if aux_k == 2 { aux_origin3 + vec3(0.0, max(0.15, aux_cur_val), 0.0) }
+        else if aux_k == 3 { aux_origin3 + normalize(vec3(1.0, 0.75, 1.0)) * max(0.20, aux_cur_val * 1.15) }
+        else { aux_origin3 + normalize(vec3(aux_row.x, aux_row.y, aux_row.z) + vec3(0.0, 0.0001, 0.0)) * h3d_axis_len(pre_lens, aux_origin3) };
+    let aux_scr = if !has_aux { vec3(0.0, 0.0, -1.0) }
+        else if aux_k == 5 { vec3(dr_vp.lo.x + aux_row.x * dr_sz.x, dr_vp.lo.y + aux_row.y * dr_sz.y, 1.0) }
+        else if aux_k == 6 { vec3(dr_vp.lo.x + (aux_anch_row.x + aux_cur_val) * dr_sz.x, dr_vp.lo.y + aux_anch_row.y * dr_sz.y, 1.0) }
+        else if synced_now { h3d_project_vp(pre_lens, aux_world_pt, ws.world_viewport, src_sz) }
+        else { vec3(0.0, 0.0, -1.0) };
+
+    let k = ui_scale(s);
+    let aux_hov = has_aux && in_world && aux_scr.z > 0.02 && !prev.dragging && !prev.modal && prev.cam_drag_mode == 0 && length(q - aux_scr.xy) <= 13.5 * k;
+    let hov_part = if has_sel_handle && in_world && synced_now && !aux_hov && !prev.aux_dragging && prev.cam_drag_mode == 0 {
+        h3d_hit_handle(pre_lens, origin, ws.world_viewport, vis, src_sz, q, s)
     } else { 0 };
-    let hov_node = if in_world && parsed.lens_synced && hov_part == 0 && !parsed.dragging && !parsed.modal {
-        h3d_pick_node_locator(l, nodes, params, p_count, p_end, selected_node, ws.world_viewport, vis, src_sz, q, s)
+    let hov_node = if !hide_handles && is_3d && in_world && synced_now && hov_part == 0 && !aux_hov && !prev.dragging && !prev.modal && !prev.aux_dragging && prev.cam_drag_mode == 0 {
+        h3d_pick_node_locator(pre_lens, nodes, params, ph, p_count, p_end, selected_node, ws.world_viewport, vis, src_sz, q, s)
     } else { -1 };
-    let pick_node = if clicked && hov_node >= 0 { hov_node } else { -1 };
 
-    // 2. Direct arrow/plane drag + modal `G` + `X/Y/Z` axis lock (only when pointer over world & node has 3D handle)
-    let pg = k_g && !prev.prev_g;
-    let px = k_x && !prev.prev_x;
-    let py = k_y && !prev.prev_y;
-    let pz = k_z && !prev.prev_z;
-    let p_ent = k_enter && !prev.prev_enter;
-    let p_esc = k_esc && !prev.prev_esc;
-    let p_rmb = rmb_down && !prev.prev_rmb;
+    // 4. Studio-owned pure-`.ent` Edit Free-Cam (`write { override: true, values }`)
+    //    Empty-space LMB / RMB / Alt+LMB orbits, MMB / Shift+LMB/RMB pans, Wheel zooms!
+    let allow_edit_cam = has_cam && !hide_handles && (st.paused || prev.free_cam);
+    let on_empty = in_world && !aux_hov && hov_part == 0 && hov_node < 0 && !prev.dragging && !prev.aux_dragging && !prev.modal;
+    let rmb_start = rmb_down && !prev.prev_rmb;
+    let cam_orbit_start = allow_edit_cam && on_empty && ((clicked && !shift) || (rmb_start && !shift) || (alt && clicked));
+    let cam_pan_start = allow_edit_cam && on_empty && ((mmb_down && prev.cam_drag_mode == 0) || (clicked && shift) || (rmb_start && shift));
+    let cam_wheel = allow_edit_cam && in_world && abs(wy) > 0.001;
+    let toggle_cam_on = click_cam_btn && !prev.free_cam && has_cam;
+    let toggle_cam_off = (click_cam_btn && prev.free_cam) || entering_play || !has_cam || node_changed;
 
-    let start_direct = has_sel_handle && in_world && !parsed.modal && clicked && hov_part >= 1 && hov_part <= 7;
-    let start_modal = has_sel_handle && in_world && !parsed.dragging && pg;
-    let cancel_op = (parsed.dragging || parsed.modal) && (p_esc || p_rmb || !has_sel_handle || parsed.param_idx != p_idx);
-    let commit_modal = parsed.modal && (clicked || p_ent);
-    let end_direct = parsed.dragging && released;
+    let next_free_cam = if toggle_cam_off { false }
+        else if toggle_cam_on || cam_orbit_start || cam_pan_start || cam_wheel { true }
+        else { prev.free_cam };
+    let just_engaged_free = next_free_cam && !prev.free_cam;
 
-    let next_dragging = if cancel_op || end_direct { false } else if start_direct { true } else { parsed.dragging && down };
-    let next_modal = if cancel_op || commit_modal || start_direct { false } else if start_modal { true } else { parsed.modal };
+    let init_sph = vp_cam_init_from_lens(scene_lens, live_v);
+    let base_yaw = if just_engaged_free { init_sph.x } else { prev.cam_yaw };
+    let base_pitch = if just_engaged_free { init_sph.y } else { prev.cam_pitch };
+    let base_dist = if just_engaged_free { init_sph.z } else { prev.cam_dist };
+    let base_focal = if just_engaged_free { init_sph.w } else { prev.cam_focal };
+    let base_tgt = if just_engaged_free { scene_lens.eye + scene_lens.ahead * init_sph.z } else { prev.cam_target };
+
+    let cam_drag_held = (prev.cam_drag_mode == 1 && (down || rmb_down)) || (prev.cam_drag_mode == 2 && (mmb_down || down || rmb_down));
+    let next_cam_drag = if !next_free_cam { 0 } else if cam_orbit_start { 1 } else if cam_pan_start { 2 } else if cam_drag_held { prev.cam_drag_mode } else { 0 };
+    let cam_drag_started = (cam_orbit_start || cam_pan_start) && next_cam_drag != 0;
+    let c_anchor = if cam_drag_started { q } else { prev.cam_drag_anchor };
+    let c_syaw = if cam_drag_started { base_yaw } else { prev.cam_start_yaw };
+    let c_spitch = if cam_drag_started { base_pitch } else { prev.cam_start_pitch };
+    let c_stgt = if cam_drag_started { base_tgt } else { prev.cam_start_target };
+
+    let next_yaw = if next_cam_drag == 1 { c_syaw - (q.x - c_anchor.x) * 0.0075 } else { base_yaw };
+    let next_pitch = if next_cam_drag == 1 { clamp(c_spitch + (q.y - c_anchor.y) * 0.0075, -1.48, 1.48) } else { base_pitch };
+    let next_dist = if cam_wheel { clamp(base_dist * pow(0.88, wy), 0.35, 120.0) } else { base_dist };
+    let pan_l = vp_cam_to_lens(c_stgt, next_yaw, next_pitch, next_dist, base_focal);
+    let pan_sc = next_dist * 0.0022 / max(0.35, base_focal);
+    let next_tgt = if next_cam_drag == 2 {
+        c_stgt - pan_l.right * ((q.x - c_anchor.x) * pan_sc) + pan_l.up * ((q.y - c_anchor.y) * pan_sc)
+    } else { base_tgt };
+
+    let cam_changed = next_free_cam && (
+        just_engaged_free || abs(next_yaw - base_yaw) > 0.0002 || abs(next_pitch - base_pitch) > 0.0002
+        || abs(next_dist - base_dist) > 0.0005 || length(next_tgt - base_tgt) > 0.0005
+    );
+    let l = if next_free_cam { vp_cam_to_lens(next_tgt, next_yaw, next_pitch, next_dist, base_focal) } else { scene_lens };
+
+    // 5. Reflected Secondary `@handle` & Primary `point3d` Drag Math
+    let rd = if is_3d { h3d_ray_vp(l, q, ws.world_viewport, src_sz) } else { vec3(0.0, 0.0, -1.0) };
+    let start_aux = aux_hov && clicked && !alt;
+    let cancel_aux = prev.aux_dragging && ((k_esc && !prev.prev_esc) || rmb_start || !has_aux || prev.aux_param != aux_p);
+    let next_aux_drag = if cancel_aux || released { false } else if start_aux { true } else { prev.aux_dragging && down };
+    let aux_sval = if start_aux { aux_live_val } else { prev.aux_start_val };
+    var next_aux_val = aux_live_val;
+    if cancel_aux && has_aux && prev.aux_param == aux_p {
+        next_aux_val = aux_sval;
+    } else if next_aux_drag && has_aux {
+        if aux_k == 1 {
+            let hp = h3d_ray_plane(l.eye, rd, aux_origin3, vec3(0.0, 1.0, 0.0));
+            next_aux_val = h3d_clamp_param(aux_row, length(hp.xz - aux_origin3.xz));
+        } else if aux_k == 2 {
+            next_aux_val = h3d_clamp_param(aux_row, h3d_ray_axis_t(l.eye, rd, aux_origin3, vec3(0.0, 1.0, 0.0)));
+        } else if aux_k == 3 {
+            next_aux_val = h3d_clamp_param(aux_row, h3d_ray_axis_t(l.eye, rd, aux_origin3, normalize(vec3(1.0, 0.75, 1.0))) / 1.15);
+        } else if aux_k == 6 {
+            let uv = (q - dr_vp.lo) / dr_sz;
+            next_aux_val = h3d_clamp_param(aux_row, length(uv - vec2(aux_anch_row.x, aux_anch_row.y)));
+        }
+    }
+    let aux_changed = has_aux && (next_aux_drag || cancel_aux) && abs(next_aux_val - prev.aux_val) > 0.001;
+
+    let pick_node = if clicked && !alt && hov_node >= 0 { hov_node } else { -1 };
+    let pg = k_g && !prev.prev_g; let px = k_x && !prev.prev_x; let py = k_y && !prev.prev_y; let pz = k_z && !prev.prev_z;
+    let p_ent = k_enter && !prev.prev_enter; let p_esc = k_esc && !prev.prev_esc;
+
+    let start_direct = has_sel_handle && in_world && !alt && !prev.modal && !start_aux && clicked && hov_part >= 1 && hov_part <= 7;
+    let start_modal = has_sel_handle && in_world && !prev.dragging && !next_aux_drag && pg;
+    let cancel_op = (prev.dragging || prev.modal) && (p_esc || rmb_start || !has_sel_handle || prev.param_idx != p_idx);
+    let commit_modal = prev.modal && (clicked || p_ent);
+    let next_dragging = if cancel_op || (prev.dragging && released) { false } else if start_direct { true } else { prev.dragging && down };
+    let next_modal = if cancel_op || commit_modal || start_direct { false } else if start_modal { true } else { prev.modal };
     let active_op = next_dragging || next_modal;
 
-    let raw_ax = if start_direct { if hov_part == 7 { 0 } else { hov_part } } else if start_modal { 0 } else { parsed.drag_axis };
-    let key_ax = if px { if shift { 6 } else if parsed.drag_axis == 1 { 0 } else { 1 } }
-        else if py { if shift { 5 } else if parsed.drag_axis == 2 { 0 } else { 2 } }
-        else if pz { if shift { 4 } else if parsed.drag_axis == 3 { 0 } else { 3 } }
+    let raw_ax = if start_direct { if hov_part == 7 { 0 } else { hov_part } } else if start_modal { 0 } else { prev.drag_axis };
+    let key_ax = if px { if shift { 6 } else if prev.drag_axis == 1 { 0 } else { 1 } }
+        else if py { if shift { 5 } else if prev.drag_axis == 2 { 0 } else { 2 } }
+        else if pz { if shift { 4 } else if prev.drag_axis == 3 { 0 } else { 3 } }
         else { raw_ax };
     let next_axis = if active_op { key_ax } else { 0 };
-
-    let rd = h3d_ray_vp(l, q, ws.world_viewport, src_sz);
     let started = start_direct || start_modal;
-    let start_val = if started { live_v } else { parsed.drag_start_val };
+    let start_val = if started { live_v } else { prev.drag_start_val };
     let ax_changed = active_op && (started || px || py || pz);
-    let start_t = if ax_changed && next_axis >= 1 && next_axis <= 3 {
-        h3d_ray_axis_t(l.eye, rd, start_val, h3d_axis_vec(next_axis))
-    } else { parsed.drag_start_t };
-    let start_hit = if ax_changed && (next_axis == 0 || next_axis >= 4) {
-        h3d_ray_plane(l.eye, rd, start_val, h3d_plane_normal(l, next_axis))
-    } else { parsed.drag_start_hit };
+    let start_t = if ax_changed && next_axis >= 1 && next_axis <= 3 { h3d_ray_axis_t(l.eye, rd, start_val, h3d_axis_vec(next_axis)) } else { prev.drag_start_t };
+    let start_hit = if ax_changed && (next_axis == 0 || next_axis >= 4) { h3d_ray_plane(l.eye, rd, start_val, h3d_plane_normal(l, next_axis)) } else { prev.drag_start_hit };
 
     let gain = if shift { 0.25 } else { 1.0 };
     var next_val = live_v;
-    if cancel_op && has_sel_handle && parsed.param_idx == p_idx {
+    if cancel_op && has_sel_handle && prev.param_idx == p_idx {
         next_val = start_val;
     } else if active_op {
         if next_axis >= 1 && next_axis <= 3 {
-            let cur_t = h3d_ray_axis_t(l.eye, rd, start_val, h3d_axis_vec(next_axis));
-            next_val = start_val + h3d_axis_vec(next_axis) * ((cur_t - start_t) * gain);
+            next_val = start_val + h3d_axis_vec(next_axis) * ((h3d_ray_axis_t(l.eye, rd, start_val, h3d_axis_vec(next_axis)) - start_t) * gain);
         } else {
-            let cur_h = h3d_ray_plane(l.eye, rd, start_val, h3d_plane_normal(l, next_axis));
-            next_val = start_val + (cur_h - start_hit) * gain;
+            next_val = start_val + (h3d_ray_plane(l.eye, rd, start_val, h3d_plane_normal(l, next_axis)) - start_hit) * gain;
         }
     }
 
-    let val_changed = has_sel_handle && (active_op || cancel_op) && length(next_val - parsed.cur_val) > 0.0005;
-    let cam_moving = in_world && !active_op && !val_changed && (
-        down || rmb_down || button(2)
-        || abs(wheel().x) > 0.001 || abs(wheel().y) > 0.001
-        || key(87) || key(65) || key(83) || key(68) || key(81) || key(69)
-        || key(49) || key(50) || key(51) || key(52)
+    let val_changed = has_sel_handle && (active_op || cancel_op) && length(next_val - prev.cur_val) > 0.0005;
+    let live_track = is_3d && !next_free_cam && !st.paused && !hide_handles && !proto_open && in_world && !active_op && !val_changed;
+    let resync_after = stopping_play || entering_edit_pause || (toggle_cam_off && prev.free_cam);
+    let next_tail = if resync_after { 6 }
+        else if live_track { (prev.poll_tick % 60) + 1 }
+        else { max(0, prev.poll_tick - 1) };
+    let want_poll = is_3d && !next_free_cam && !val_changed && !aux_changed && (
+        !synced_now || (next_tail > 0 && (next_tail % 2) == 0 && !proto_open)
     );
-    let node_changed = l_idx != prev.lens_node_idx;
-    let synced_now = if node_changed { false } else { parsed.lens_synced };
-    let next_tail = if cam_moving { 48 } else { max(0, parsed.poll_tick - 1) };
-    let want_poll = !val_changed && (!synced_now || (next_tail > 0 && (next_tail % 2) == 0));
-    let ckind = if val_changed { 2 } else if want_poll { 1 } else { 0 };
 
-    // Pre-project up to 8 unselected spatial DAG node locators + selected node's 3D Handle ONCE on JIT!
-    var p_cnt = 0;
-    var p_xy = [vec2(0.0, 0.0); 8];
-    var p_nd = [-1; 8];
-    var p_nl = [0; 8];
-    if synced_now && p_end > p_count {
+    let vp_cmd = if entering_play { 1 } else if stopping_play { 2 } else if entering_edit_pause { 3 }
+        else if toggle_cam_off && prev.free_cam { 5 } else if cam_changed { 4 } else { 0 };
+    let ckind = if val_changed { 2 } else if aux_changed { 3 } else if want_poll { 1 } else { 0 };
+
+    // 6. Pre-project ALL screen geometry ONCE on JIT (`domain = 1`) for ultra-fast GPU rendering!
+    var p_cnt = 0; var p_xy = [vec2(0.0, 0.0); 8]; var p_nd = [-1; 8]; var p_nl = [0; 8];
+    if !hide_handles && is_3d && synced_now && p_end > p_count {
         let span = min(max(0, p_end - p_count), 96);
         loop span {
             if p_cnt >= 8 { break; }
             let idx = p_count + index();
             if idx < size(params) {
                 let prm = at(params, idx);
-                if prm.node >= 0 && prm.node != selected_node && prm.node < n_count && h3d_is_spatial_vec3(prm) {
+                if prm.node >= 0 && prm.node != selected_node && prm.node < n_count && h3d_param_handle_kind(prm, ph, idx) == 1 {
                     let nr = at(nodes, prm.node);
                     if !h3d_is_init_node(nr) {
                         let proj = h3d_project_vp(l, vec3(prm.x, prm.y, prm.z), ws.world_viewport, src_sz);
-                        if proj.z > 0.02 {
-                            p_xy[p_cnt] = proj.xy;
-                            p_nd[p_cnt] = prm.node;
-                            p_nl[p_cnt] = clamp(str20_len(nr.id), 1, 12);
-                            p_cnt += 1;
-                        }
+                        if proj.z > 0.02 { p_xy[p_cnt] = proj.xy; p_nd[p_cnt] = prm.node; p_nl[p_cnt] = clamp(str20_len(nr.id), 1, 12); p_cnt += 1; }
                     }
                 }
             }
         }
     }
 
-    var s_ok = false;
-    var s_nl = 0;
-    var s_pts = [vec2(0.0, 0.0); 7];
-    var s_mask = 0;
-    if synced_now && has_sel_handle {
+    var s_ok = false; var s_nl = 0; var s_pts = [vec2(0.0, 0.0); 7]; var s_mask = 0;
+    if !hide_handles && is_3d && synced_now && has_sel_handle {
         let draw_orig = if active_op { next_val } else { live_v };
         let q0 = h3d_project_vp(l, draw_orig, ws.world_viewport, src_sz);
         if q0.z > 0.02 {
@@ -462,175 +504,53 @@ fn h3d_step(
         }
     }
 
+    var a_ok = false; var a_pt = vec2(0.0, 0.0); var a_apt = vec2(0.0, 0.0); var a_ring = [vec2(0.0, 0.0); 16];
+    if !hide_handles && has_aux {
+        let av = if next_aux_drag { next_aux_val } else { aux_live_val };
+        let ao3 = if active_op { next_val } else { aux_origin3 };
+        if is_3d && synced_now && aux_k >= 1 && aux_k <= 4 {
+            let qa = h3d_project_vp(l, ao3, ws.world_viewport, src_sz);
+            let wp = if aux_k == 1 { ao3 + vec3(max(0.15, av), 0.0, 0.0) }
+                else if aux_k == 2 { ao3 + vec3(0.0, max(0.15, av), 0.0) }
+                else if aux_k == 3 { ao3 + normalize(vec3(1.0, 0.75, 1.0)) * max(0.20, av * 1.15) }
+                else { ao3 + normalize(vec3(aux_row.x, aux_row.y, aux_row.z) + vec3(0.0, 0.0001, 0.0)) * h3d_axis_len(l, ao3) };
+            let qp = h3d_project_vp(l, wp, ws.world_viewport, src_sz);
+            if qa.z > 0.02 && qp.z > 0.02 {
+                a_ok = true; a_apt = qa.xy; a_pt = qp.xy;
+                if aux_k == 1 {
+                    let rr = max(0.15, av);
+                    loop 16 {
+                        let i = index();
+                        let ang = float(i) * 0.3926991;
+                        a_ring[i] = h3d_project_vp(l, ao3 + vec3(cos(ang) * rr, 0.0, sin(ang) * rr), ws.world_viewport, src_sz).xy;
+                    }
+                }
+            }
+        } else if !is_3d && (aux_k == 5 || aux_k == 6) {
+            a_ok = true;
+            a_apt = vec2(dr_vp.lo.x + aux_anch_row.x * dr_sz.x, dr_vp.lo.y + aux_anch_row.y * dr_sz.y);
+            a_pt = if aux_k == 5 { vec2(dr_vp.lo.x + aux_row.x * dr_sz.x, dr_vp.lo.y + aux_row.y * dr_sz.y) }
+                else { vec2(dr_vp.lo.x + (aux_anch_row.x + av) * dr_sz.x, dr_vp.lo.y + aux_anch_row.y * dr_sz.y) };
+        }
+    }
+
     return NodeHandle3D {
-        ..parsed,
-        has_3d: true,
-        lens_node_idx: l_idx,
-        lens_node_id: l_id,
-        lens_synced: synced_now,
+        has_3d: is_3d, view_mode: if is_3d { 1 } else { 0 }, lens_node_idx: l_idx, lens_node_id: l_id,
+        lens_synced: synced_now, lens_eye: cur_eye, lens_ahead: cur_ahead, lens_right: cur_right, lens_up: cur_up, lens_focal: cur_focal,
         poll_tick: next_tail,
-        param_idx: p_idx,
-        dragging: next_dragging,
-        modal: next_modal,
-        drag_axis: next_axis,
-        drag_start_val: start_val,
-        drag_start_t: start_t,
-        drag_start_hit: start_hit,
-        cur_val: next_val,
-        hover_part: hov_part,
-        hover_node: hov_node,
-        pick_node: pick_node,
+        free_cam: next_free_cam, cam_target: next_tgt, cam_yaw: next_yaw, cam_pitch: next_pitch, cam_dist: next_dist, cam_focal: base_focal,
+        cam_drag_mode: next_cam_drag, cam_drag_anchor: c_anchor, cam_start_yaw: c_syaw, cam_start_pitch: c_spitch, cam_start_target: c_stgt,
+        play_session: next_play_session, edit_time: next_edit_time, vp_hover_btn: pill_btn, vp_cmd_mode: vp_cmd,
+        param_idx: p_idx, dragging: next_dragging, modal: next_modal, drag_axis: next_axis,
+        drag_start_val: start_val, drag_start_t: start_t, drag_start_hit: start_hit, cur_val: next_val,
+        hover_part: hov_part, hover_node: hov_node, pick_node: pick_node,
+        aux_kind: aux_k, aux_param: aux_p, aux_anchor: aux_a, aux_val: next_aux_val, aux_vec: vec3(aux_row.x, aux_row.y, aux_row.z),
+        aux_start_val: aux_sval, aux_start_t: 0.0, aux_dragging: next_aux_drag, aux_hover: aux_hov,
+        aux_ok: a_ok, aux_pt: a_pt, aux_anchor_pt: a_apt, aux_ring: a_ring,
         prev_g: k_g, prev_x: k_x, prev_y: k_y, prev_z: k_z, prev_enter: k_enter, prev_esc: k_esc, prev_rmb: rmb_down,
-        cmd_kind: ckind,
-        cmd_param: if val_changed { p_idx } else { -1 },
-        cmd_val: next_val,
-        pin_count: p_cnt,
-        pin_xy: p_xy,
-        pin_node: p_nd,
-        pin_nlen: p_nl,
-        sel_ok: s_ok,
-        sel_nlen: s_nl,
-        sel_pts: s_pts,
-        sel_vis_mask: s_mask
+        cmd_kind: ckind, cmd_param: if val_changed { p_idx } else if aux_changed { aux_p } else { -1 },
+        cmd_val: next_val, cmd_scalar: next_aux_val,
+        pin_count: p_cnt, pin_xy: p_xy, pin_node: p_nd, pin_nlen: p_nl,
+        sel_ok: s_ok, sel_nlen: s_nl, sel_pts: s_pts, sel_vis_mask: s_mask
     };
-}
-
-// ---------------------------------------------------------------- pure-GPU 3D Viewport Handle & DAG Node Locator Renderer
-
-fn h3d_draw_arrow(a: Vec2, b: Vec2, col: Vec4, thick: Float, head_r: Float, q: Vec2) -> Vec4 {
-    let dir = b - a;
-    let len = length(dir);
-    if len < 3.0 { return clear(); }
-    let u = dir / len;
-    let n = vec2(-u.y, u.x);
-    let base = b - u * (head_r * 2.1);
-    let shaft = segment(a, base, thick, col, q);
-    let rel = q - b;
-    let along = dot(rel, -u);
-    let perp = abs(dot(rel, n));
-    let hlen = head_r * 2.1;
-    let head = if along >= -1.0 && along <= hlen + 1.0 {
-        faded(col, cover(max(perp - head_r * saturate(along / max(1.0, hlen)), max(-along, along - hlen))))
-    } else { clear() };
-    return over(shaft, head);
-}
-
-fn h3d_draw_orb(atlas: Grid<Float as unorm8>, l: Lens, vis: Rect, s: Float, q: Vec2) -> Vec4 {
-    let k = ui_scale(s);
-    let c = h3d_orb_center(vis, s);
-    let rad = 32.0 * k;
-    if length(q - c) > rad + 6.0 * k { return clear(); }
-    let bg = over(disc(c, rad, vec4(0.05, 0.06, 0.09, 0.62), q), ring(c, rad, 0.9 * k, vec4(0.45, 0.56, 0.72, 0.30), q));
-    let arm = 21.0 * k;
-    let vx = vec3(dot(vec3(1.0, 0.0, 0.0), l.right), -dot(vec3(1.0, 0.0, 0.0), l.up), dot(vec3(1.0, 0.0, 0.0), l.ahead));
-    let vy = vec3(dot(vec3(0.0, 1.0, 0.0), l.right), -dot(vec3(0.0, 1.0, 0.0), l.up), dot(vec3(0.0, 1.0, 0.0), l.ahead));
-    let vz = vec3(dot(vec3(0.0, 0.0, 1.0), l.right), -dot(vec3(0.0, 0.0, 1.0), l.up), dot(vec3(0.0, 0.0, 1.0), l.ahead));
-    let px = c + vx.xy * arm; let py = c + vy.xy * arm; let pz = c + vz.xy * arm;
-    let ch = 8.4 * k; let adv = ttf_advance(ch);
-    let ax = over(over(segment(c, px, 1.3 * k, h3d_col_x(), q), disc(px, 5.4 * k, h3d_col_x(), q)), pen_draw_packed_text(atlas, px - vec2(adv * 0.5, ch * 0.5), ch, 1, ivec4(up_pack4(88, 0, 0, 0), 0, 0, 0), vec4(0.04, 0.04, 0.06, 1.0), q));
-    let ay = over(over(segment(c, py, 1.3 * k, h3d_col_y(), q), disc(py, 5.4 * k, h3d_col_y(), q)), pen_draw_packed_text(atlas, py - vec2(adv * 0.5, ch * 0.5), ch, 1, ivec4(up_pack4(89, 0, 0, 0), 0, 0, 0), vec4(0.04, 0.04, 0.06, 1.0), q));
-    let az = over(over(segment(c, pz, 1.3 * k, h3d_col_z(), q), disc(pz, 5.4 * k, h3d_col_z(), q)), pen_draw_packed_text(atlas, pz - vec2(adv * 0.5, ch * 0.5), ch, 1, ivec4(up_pack4(90, 0, 0, 0), 0, 0, 0), vec4(0.04, 0.04, 0.06, 1.0), q));
-    let sorted = if vx.z >= vy.z && vx.z >= vz.z { if vy.z >= vz.z { over(over(ax, ay), az) } else { over(over(ax, az), ay) } }
-        else if vy.z >= vz.z { if vx.z >= vz.z { over(over(ay, ax), az) } else { over(over(ay, az), ax) } }
-        else { if vx.z >= vy.z { over(over(az, ax), ay) } else { over(over(az, ay), ax) } };
-    return over(bg, sorted);
-}
-
-/// Ultra-fast pure-GPU 3D Viewport overlay (`<= 8` flat iterations/pixel, zero `project()` or `params` scans!).
-fn h3d_eval_viewport(
-    atlas: Grid<Float as unorm8>,
-    h: NodeHandle3D,
-    nodes: Rows<NodeRow>,
-    sel_node: Int,
-    ws: UiWorkspace,
-    dock_edge: Int,
-    collapsed: Bool,
-    s: Float,
-    q: Vec2
-) -> Vec4 {
-    if !h.has_3d || !h.lens_synced { return clear(); }
-    let vis = pen_visible_world_rect(ws, dock_edge, collapsed);
-    if !contains(vis, q) { return clear(); }
-    let l = h3d_state_lens(h);
-    let k = ui_scale(s);
-    let orb = h3d_draw_orb(atlas, l, vis, s, q);
-
-    // 1. Pre-projected cyan 3D DAG node locator diamonds (at most 8 flat checks — `0.00 ms` outside pin rects!)
-    var pins = clear();
-    let pcnt = clamp(h.pin_count, 0, 8);
-    loop pcnt {
-        let i = index();
-        let pp = h.pin_xy[i];
-        if abs(q.x - pp.x) <= 108.0 * k && abs(q.y - pp.y) <= 18.0 * k {
-            let ni = h.pin_node[i];
-            let hov = h.hover_node == ni;
-            let col = if hov { h3d_col_gold() } else { h3d_col_cyan() };
-            let d_dia = abs(q.x - pp.x) + abs(q.y - pp.y) - (if hov { 7.2 } else { 5.4 }) * k;
-            let dia = over(faded(vec4(0.04, 0.05, 0.08, 0.84), cover(d_dia)), faded(col, cover(abs(d_dia) - 1.15 * k)));
-            let dot_c = disc(pp, 2.0 * k, col, q);
-            let nlen = clamp(h.pin_nlen[i], 1, 12);
-            let ch = 10.0 * k;
-            let pw = float(nlen) * ttf_advance(ch) + 10.0 * k;
-            let ph = 15.0 * k;
-            let tr = Rect { lo: vec2(floor(pp.x + 10.0 * k), floor(pp.y - ph * 0.5)), hi: vec2(floor(pp.x + 10.0 * k + pw), floor(pp.y + ph * 0.5)) };
-            var tag = clear();
-            if ni >= 0 && ni < size(nodes) && near_rect(tr, q, 1.5) {
-                let tbg = fill(tr, 3.0 * k, vec4(0.04, 0.05, 0.08, if hov { 0.94 } else { 0.78 }), q);
-                let tbd = outline(tr, 3.0 * k, 1.0, vec4(col.rgb, if hov { 0.95 } else { 0.54 }), q);
-                let txt = pen_draw_packed_text(atlas, vec2(tr.lo.x + 5.0 * k, rect_middle(tr).y - ch * 0.5), ch, nlen, up_pack_arr20_t0(at(nodes, ni).id), if hov { h3d_col_gold() } else { vec4(0.88, 0.95, 1.0, 0.95) }, q);
-                tag = over(over(tbg, tbd), txt);
-            }
-            pins = over(pins, over(over(dia, dot_c), tag));
-        }
-    }
-
-    // 2. Selected DAG node's pre-projected 3D X/Y/Z Handle (`h.sel_ok`)
-    if !h.sel_ok { return over(pins, orb); }
-    let c = h.sel_pts[0];
-    let px = h.sel_pts[1]; let py = h.sel_pts[2]; let pz = h.sel_pts[3];
-    let m = h.sel_vis_mask;
-    let max_arm = max(max(length(px - c), length(py - c)), length(pz - c));
-    let active = h.dragging || h.modal;
-    let bound = max(76.0 * k, max_arm + 32.0 * k);
-    if !active && length(q - c) > bound { return over(pins, orb); }
-
-    var acc = pins;
-    if active && h.drag_axis >= 1 && h.drag_axis <= 3 {
-        let gcol = if h.drag_axis == 1 { h3d_col_x() } else if h.drag_axis == 2 { h3d_col_y() } else { h3d_col_z() };
-        let gtip = if h.drag_axis == 1 { px } else if h.drag_axis == 2 { py } else { pz };
-        let dir = normalize(gtip - c + vec2(0.0001, 0.0));
-        acc = over(acc, segment(c - dir * 900.0, c + dir * 900.0, 0.85 * k, vec4(gcol.rgb, 0.44), q));
-    }
-    if length(q - c) <= bound {
-        let sq = 5.0 * k;
-        if (m / 16) % 2 != 0 { let pxy = h.sel_pts[4]; let r = Rect { lo: pxy - vec2(sq, sq), hi: pxy + vec2(sq, sq) }; let hl = h.hover_part == 4 || h.drag_axis == 4; acc = over(acc, over(fill(r, 1.5 * k, vec4(h3d_col_z().rgb, if hl { 0.55 } else { 0.24 }), q), outline(r, 1.5 * k, 1.0, vec4(h3d_col_z().rgb, if hl { 1.0 } else { 0.72 }), q))); }
-        if (m / 32) % 2 != 0 { let pxz = h.sel_pts[5]; let r = Rect { lo: pxz - vec2(sq, sq), hi: pxz + vec2(sq, sq) }; let hl = h.hover_part == 5 || h.drag_axis == 5; acc = over(acc, over(fill(r, 1.5 * k, vec4(h3d_col_y().rgb, if hl { 0.55 } else { 0.24 }), q), outline(r, 1.5 * k, 1.0, vec4(h3d_col_y().rgb, if hl { 1.0 } else { 0.72 }), q))); }
-        if (m / 64) % 2 != 0 { let pyz = h.sel_pts[6]; let r = Rect { lo: pyz - vec2(sq, sq), hi: pyz + vec2(sq, sq) }; let hl = h.hover_part == 6 || h.drag_axis == 6; acc = over(acc, over(fill(r, 1.5 * k, vec4(h3d_col_x().rgb, if hl { 0.55 } else { 0.24 }), q), outline(r, 1.5 * k, 1.0, vec4(h3d_col_x().rgb, if hl { 1.0 } else { 0.72 }), q))); }
-
-        let dim_a = if active && h.drag_axis >= 1 && h.drag_axis <= 3 { 0.30 } else { 0.94 };
-        let ax_a = if h.hover_part == 1 || h.drag_axis == 1 { 1.0 } else { dim_a };
-        let ay_a = if h.hover_part == 2 || h.drag_axis == 2 { 1.0 } else { dim_a };
-        let az_a = if h.hover_part == 3 || h.drag_axis == 3 { 1.0 } else { dim_a };
-        if (m / 2) % 2 != 0 { acc = over(acc, h3d_draw_arrow(c, px, vec4(h3d_col_x().rgb, ax_a), (if ax_a > 0.98 { 2.4 } else { 1.6 }) * k, (if ax_a > 0.98 { 6.2 } else { 5.0 }) * k, q)); }
-        if (m / 4) % 2 != 0 { acc = over(acc, h3d_draw_arrow(c, py, vec4(h3d_col_y().rgb, ay_a), (if ay_a > 0.98 { 2.4 } else { 1.6 }) * k, (if ay_a > 0.98 { 6.2 } else { 5.0 }) * k, q)); }
-        if (m / 8) % 2 != 0 { acc = over(acc, h3d_draw_arrow(c, pz, vec4(h3d_col_z().rgb, az_a), (if az_a > 0.98 { 2.4 } else { 1.6 }) * k, (if az_a > 0.98 { 6.2 } else { 5.0 }) * k, q)); }
-
-        let hl_c = h.hover_part == 7 || (active && h.drag_axis == 0);
-        acc = over(acc, over(disc(c, 5.0 * k, vec4(0.04, 0.045, 0.07, 0.78), q), ring(c, 7.6 * k, (if hl_c { 2.0 } else { 1.3 }) * k, vec4(h3d_col_gold().rgb, if hl_c { 1.0 } else { 0.85 }), q)));
-
-        if sel_node >= 0 && sel_node < size(nodes) && h.sel_nlen > 0 {
-            let nlen = clamp(h.sel_nlen, 1, 12);
-            let ch = 10.2 * k;
-            let pw = float(nlen) * ttf_advance(ch) + 10.0 * k;
-            let ph = 15.0 * k;
-            let tr = Rect { lo: vec2(floor(c.x - pw * 0.5), floor(c.y + 13.0 * k)), hi: vec2(floor(c.x + pw * 0.5), floor(c.y + 13.0 * k + ph)) };
-            if near_rect(tr, q, 1.5) {
-                let tbg = fill(tr, 3.0 * k, vec4(0.04, 0.045, 0.07, 0.92), q);
-                let tbd = outline(tr, 3.0 * k, 1.0, vec4(h3d_col_gold().rgb, 0.88), q);
-                let txt = pen_draw_packed_text(atlas, vec2(tr.lo.x + 5.0 * k, rect_middle(tr).y - ch * 0.5), ch, nlen, up_pack_arr20_t0(at(nodes, sel_node).id), h3d_col_gold(), q);
-                acc = over(acc, over(over(tbg, tbd), txt));
-            }
-        }
-    }
-    return over(acc, orb);
 }
